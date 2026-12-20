@@ -1,0 +1,324 @@
+#if DEBUG
+    import AppKit
+    import ScreenCaptureKit
+    import SwiftUI
+
+    // Renders the running app with synthetic data for documentation and visual review.
+    // This launch path never starts the indexer or looks up a credential.
+    @MainActor
+    enum AppPreviews {
+        static func render(in path: String, delegate: AppDelegate) async {
+            let directory = URL(filePath: path, directoryHint: .isDirectory).resolvingSymlinksInPath()
+            let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
+            let model = delegate.model
+            let now = Date.now
+            model.now = now
+            model.snapshot = fixture(now)
+            if !Launcher.measuring { model.monitor.preview((0...60).map { systemSample($0) }) }
+            let wallet = APIAccount(provider: .deepSeek, name: "DeepSeek")
+            model.accounts.preview(
+                wallet,
+                value: Quota(
+                    id: wallet.id, title: wallet.name,
+                    source: "api.deepseek.com",
+                    balances: [.init(currency: "CNY", total: 128, toppedUp: 108, granted: 20)],
+                    observed: now.addingTimeInterval(-600)))
+            model.accounts.display["agy"].visible = false
+            model.accounts.display[wallet.id].visible = false
+            await settle()
+            guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) ?? NSApp.mainWindow,
+                let content = window.contentView?.superview
+            else { exit(65) }
+            // Keep the preview out of Stage Manager's thumbnail strip during capture.
+            window.collectionBehavior.subtract([.primary, .auxiliary])
+            window.collectionBehavior.insert(.canJoinAllApplications)
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            NSApp.activate()
+            if let mode = ProcessInfo.processInfo.environment["NEKO_MEASURE"] {
+                do { try await measure(delegate, window: window, mode: mode) } catch {
+                    print("Measurement failed: \(error.localizedDescription)"); exit(67)
+                }
+                NSApp.terminate(nil)
+                return
+            }
+            if let mode = ProcessInfo.processInfo.environment["NEKO_MOTION"] {
+                guard ["standard", "reduced"].contains(mode) else { exit(64) }
+                window.setContentSize(Layout.window)
+                NSApp.appearance = NSAppearance(named: .aqua)
+                do {
+                    try await recordMotion(delegate, window: window, directory: directory, mode: mode)
+                } catch {
+                    print("Recording failed: \(error.localizedDescription)")
+                    exit(66)
+                }
+                NSApp.terminate(nil)
+                return
+            }
+            let frame = window.frame
+            let minimum = CGSize(width: Layout.minWidth, height: Layout.minHeight)
+            for dark in [false, true] {
+                NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                delegate.popover.appearance = NSApp.appearance
+                let theme = dark ? "dark" : "light"
+                window.setContentSize(Layout.window)
+                for (page, name) in [
+                    (Page.overview, "overview"), (.limits, "limits"), (.system, "system"), (.settings, "settings"),
+                ] {
+                    model.page = page
+                    await settle()
+                    guard window.frame.size == Layout.window else {
+                        print("Unexpected default frame on \(page): \(window.frame.size)")
+                        exit(68)
+                    }
+                    await capture(content, window: window, at: directory.appending(path: "\(name)-\(theme).png"))
+                }
+                model.page = .limits
+                model.selectedAccount = "codex"
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "detail-\(theme).png"))
+                model.accounts.display["codex"].style = .ring
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "ring-\(theme).png"))
+                model.accounts.display["codex"].style = .bars
+                model.selectedAccount = nil
+                await settle()
+                model.connecting = true
+                await settle()
+                guard let sheet = window.attachedSheet, let picker = sheet.contentView else { exit(68) }
+                await capture(picker, window: sheet, at: directory.appending(path: "connect-\(theme).png"))
+                model.connecting = false
+                await settle()
+                model.page = .system
+                model.showSystemSettings = true
+                await settle()
+                guard let settings = window.attachedSheet, let controls = settings.contentView else { exit(68) }
+                await capture(controls, window: settings, at: directory.appending(path: "monitor-\(theme).png"))
+                model.showSystemSettings = false
+                await settle()
+                model.page = .overview
+                model.selection.openActivityDay(
+                    Calendar.current.date(byAdding: .day, value: -4, to: model.report.today)!)
+                await settle()
+                model.selection.back()
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "activity-\(theme).png"))
+                model.selection.period = .month
+                model.selection.metric = .cost
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "cost-\(theme).png"))
+                model.selection.period = .all
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "all-\(theme).png"))
+                model.selection.period = .today
+                model.selection.metric = .tokens
+                window.setContentSize(minimum)
+                for page in Page.allCases {
+                    model.page = page
+                    await settle()
+                    let name = String(describing: page)
+                    guard window.frame.size == minimum, window.minSize == minimum else {
+                        print("Unexpected \(name) frame \(window.frame.size), minimum \(window.minSize)")
+                        exit(68)
+                    }
+                    print("\(name) window \(window.frame.size), content \(window.contentLayoutRect.size)")
+                    await capture(content, window: window, at: directory.appending(path: "narrow-\(name)-\(theme).png"))
+                }
+                model.page = .limits
+                model.selectedAccount = "codex"
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "narrow-detail-\(theme).png"))
+                model.selectedAccount = nil
+                model.snapshot.scannedAt = Date.now
+                delegate.togglePopover()
+                await settle()
+                if let view = delegate.popover.contentViewController?.view, delegate.popover.isShown {
+                    await capture(view, window: view.window, at: directory.appending(path: "menu-\(theme).png"))
+                    print("Popover visible at \(view.frame.size)")
+                }
+                if let view = delegate.popover.contentViewController?.view, delegate.popover.isShown {
+                    for code in ["pro", "promax"] {
+                        model.snapshot.quotas[0].plan = code
+                        await settle()
+                        await capture(
+                            view, window: view.window, at: directory.appending(path: "menu-\(code)-\(theme).png"))
+                    }
+                    model.snapshot.quotas[0].plan = "prolite"
+                }
+                delegate.popover.close()
+                await settle()
+                if let button = delegate.item?.button {
+                    await capture(button, window: button.window, at: directory.appending(path: "status-\(theme).png"))
+                }
+            }
+            model.page = .overview
+            let original = model.snapshot
+            let day = Calendar.current.startOfDay(for: now)
+            let example = String(repeating: "example-model-name-", count: 8)
+            model.selection.byModel = true
+            model.snapshot.days = [
+                DailyUsage(
+                    day: day, agent: .codex, model: example,
+                    usage: Usage(tokens: Tokens(input: 30, output: 200, read: 3), requests: 4, cost: 1234567.89)),
+                DailyUsage(
+                    day: day, agent: .pi, model: "no-price",
+                    usage: Usage(tokens: Tokens(input: 15, output: 3), requests: 2, unpriced: 2)),
+            ]
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "overflow.png"))
+            model.selection.metric = .cost
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "partial-price.png"))
+            model.selection.client = .pi
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "missing-price.png"))
+            model.selection.client = .claude
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "empty-filter.png"))
+            model.selection = UsageSelection()
+            model.snapshot = Snapshot()
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "empty.png"))
+            model.snapshot.sources[.codex] = SourceStatus(accessible: false)
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "inaccessible.png"))
+            model.page = .system
+            model.monitor.preview([SystemSample(time: 61, cpu: 15, memory: 21 * 1_073_741_824, offline: true)])
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "offline.png"))
+            model.preferences.enabled = false
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "disabled.png"))
+            model.snapshot = original
+            model.accounts.display["codex"].owner = "unverified"
+            model.page = .limits
+            model.selectedAccount = "codex"
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "unverified.png"))
+            window.setFrame(frame, display: true)
+            window.performClose(nil)
+            await settle()
+            guard !window.isVisible && NSApp.activationPolicy() == .accessory else { exit(68) }
+            print("Dashboard closed: \(!window.isVisible), accessory: \(NSApp.activationPolicy() == .accessory)")
+            delegate.show(.limits)
+            await settle()
+            let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "main" }
+            print("Dashboard reopened: \(visible), regular: \(NSApp.activationPolicy() == .regular)")
+            guard visible && NSApp.activationPolicy() == .regular else { exit(68) }
+            NSApp.terminate(nil)
+        }
+
+        private static func settle() async {
+            try? await Task.sleep(for: .milliseconds(370))
+        }
+
+        private static func capture(_ view: NSView, window: NSWindow?, at url: URL) async {
+            view.layoutSubtreeIfNeeded()
+            // Limit system-composited renders to this process's exact preview window.
+            if let window, let shareable = try? await SCShareableContent.currentProcess,
+                let source = shareable.windows.first(where: { Int($0.windowID) == window.windowNumber })
+            {
+                let config = SCStreamConfiguration()
+                config.width = Int(window.frame.width * window.backingScaleFactor)
+                config.height = Int(window.frame.height * window.backingScaleFactor)
+                config.showsCursor = false
+                config.ignoreShadowsSingleWindow = true
+                config.ignoreGlobalClipSingleWindow = true
+                let filter = SCContentFilter(desktopIndependentWindow: source)
+                if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                {
+                    let rep = NSBitmapImageRep(cgImage: image)
+                    save(rep, to: url)
+                    print("Window render: \(url.lastPathComponent)")
+                    return
+                }
+            }
+            print(
+                "View-only render: \(url.lastPathComponent), visible: \(window?.isVisible == true), on screen: \(window?.occlusionState.contains(.visible) == true)"
+            )
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(66) }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            save(rep, to: url)
+        }
+
+        private static func save(_ rep: NSBitmapImageRep, to url: URL) {
+            guard let data = rep.representation(using: .png, properties: [:]) else { exit(66) }
+            do { try data.write(to: url) } catch { exit(66) }
+        }
+
+        static func systemSample(_ index: Int) -> SystemSample {
+            let t = Double(index)
+            let cpu = 18 + 6 * sin(t * 0.65) + 5 * cos(2.0 * t) + 17 * pow(max(0, sin(t * 1.21)), 4)
+            let memory = 21.2 + 0.45 * sin(0.28 * t) + 0.24 * cos(0.65 * t) + sin(t * 0.13)
+            let down = 190_000 + 3_100_000 * pow(max(0, sin(t * 0.55)), 5) + 1_150_000 * pow(sin(0.12 * t), 2)
+            let up = 125_000 + 620_000 * pow(max(0, cos(0.31 * t)), 4)
+            return SystemSample(
+                time: t, cpu: index == 60 ? 18 : cpu,
+                memory: UInt64((index == 60 ? 21.2 : memory) * 1_073_741_824), pressure: .normal,
+                upload: index == 60 ? 126000 : up, download: index == 60 ? 3200000 : down, networkName: "Wi-Fi")
+        }
+
+        private static func fixture(_ now: Date) -> Snapshot {
+            var result = Snapshot()
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: now)
+            let clients: [(Agent, String)] = [
+                (.claude, "claude-opus-5-5"), (.codex, "gpt-6.3-astra"), (.agy, "gemini-4-carbon"),
+                (.pi, "gpt-6.3-astra"),
+                (.dsh, "deepseek-flash"), (.zcode, "glm-5.4"), (.kimi, "k3-256k"),
+                (.opencode, "deepseek-v4.1-flash-free"),
+                (.hermes, "gpt-6.2-sol"), (.cursor, "auto"), (.workbuddy, "minimax-m4"),
+            ]
+            for offset in 0..<365 {
+                if offset > 6 && (offset % 5 == 2 || offset % 9 == 3) { continue }
+                let day = calendar.date(byAdding: .day, value: -offset, to: today)!
+                for (i, pair) in clients.enumerated() {
+                    let (agent, model) = pair
+                    if offset == 0 && i >= 3 || i >= 4 && (offset < 7 || (i + offset) % 3 != 0) { continue }
+                    let weight =
+                        offset == 0 ? [21, 53, 6][i] : max(1, ((offset * offset * 37 + i * 19) % 79 + 2) / (i + 1))
+                    let counts = Tokens(
+                        input: weight * 10647, output: weight * 5921, read: weight * 414234,
+                        write: i == 0 ? weight * 16014 : 0, reasoning: weight * 2134)
+                    let rate = RateCard.lookup(model, prompt: counts.prompt / (weight * 7), at: day)
+                    let free = agent == .opencode
+                    let usage = Usage(
+                        tokens: counts, requests: weight * 7,
+                        cost: rate?.cost(counts, hourWrites: 0) ?? 0,
+                        unpriced: rate == nil && !free ? weight * 7 : 0,
+                        pricing: Pricing(
+                            free: free ? weight * 7 : 0, explained: rate == nil ? 0 : weight * 7,
+                            cacheCost: rate?.cost(Tokens(read: counts.read, write: counts.write), hourWrites: 0) ?? 0,
+                            cacheSavings: Double(counts.read) * ((rate?.input ?? 0) - (rate?.read ?? 0)) / 1_000_000))
+                    result.days.append(.init(day: day, agent: agent, model: model, usage: usage))
+                    if result.sources[agent] == nil {
+                        result.sources[agent] = SourceStatus(files: (i + 1) * 23, latest: offset == 0 ? now : day)
+                    }
+                }
+            }
+            result.quotas = [
+                Quota(
+                    id: "codex", title: "Codex", source: "本机会话", plan: "prolite", codexOrigin: .session,
+                    windows: [
+                        .init(
+                            name: "每周", used: 32, reset: now.addingTimeInterval(146000), minutes: 10080, scope: "codex")!
+                    ], observed: now),
+                Quota(
+                    id: "claude", title: "Claude Code", source: "Claude Code 状态栏",
+                    windows: [
+                        .init(name: "5 小时", used: 88, reset: now.addingTimeInterval(2280))!,
+                        .init(name: "每周", used: 58, reset: now.addingTimeInterval(307800))!,
+                    ], observed: now.addingTimeInterval(-120)),
+                Quota(
+                    id: "agy", title: "Antigravity", source: "agy 状态栏",
+                    windows: [
+                        .init(name: "Gemini 周", used: 17, reset: now.addingTimeInterval(86000))!,
+                        .init(name: "Claude 周", used: 39, reset: now.addingTimeInterval(232000))!,
+                    ], observed: now),
+            ]
+            result.scannedAt = now
+            return result
+        }
+    }
+#endif

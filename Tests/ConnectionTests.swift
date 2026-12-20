@@ -1,0 +1,384 @@
+import Foundation
+import Testing
+
+@MainActor
+struct ConnectionTests {
+    private let now = Date(timeIntervalSince1970: 1_797_740_000)
+
+    private func quota(
+        _ code: String? = "prolite", used: Double = 32, duration: Int = 10_080,
+        observed: Date? = nil, reset: Date? = nil
+    ) throws -> Quota {
+        let window = CodexLimits.Period(
+            window_minutes: duration, used_percent: used,
+            resets_at: (reset ?? now.addingTimeInterval(86400)).timeIntervalSince1970)
+        return try #require(CodexLimits(plan_type: code, primary: window).quota(at: observed ?? now))
+    }
+
+    @Test func knownOfficialEnumsAreExactAndThirdPartyLabelsStayLiteral() throws {
+        let plans = [
+            "prolite": "Pro 100", "pro": "Pro 200", "promax": "Pro 500", "plus": "Plus",
+            "team": "Business", "self_serve_business_prolite": "Business Premium",
+            "business": "Enterprise", "edu": "Edu", "edu_pro": "Edu Pro", "edu_plus": "Edu Plus",
+            "sci_plus": "Academic Researchers Plus", "enterprise_cbp_automation": "Enterprise (Automation)",
+        ]
+        for (code, label) in plans {
+            let result = try quota(code)
+            #expect(result.planName == label)
+            #expect(result.plan == code)
+            #expect(result.codexWeek(at: now)?.remaining == 68)
+        }
+        #expect(try quota(nil).planName == nil)
+        #expect(try quota("future_pro_lite").planName == nil)
+        #expect(try quota("unknown").planName == nil)
+        #expect(try quota("pro").sharedWeeklyPlan)
+        #expect(try !quota("edu_pro").sharedWeeklyPlan)
+        let thirdParty = SnapshotReader.parse(
+            ["plan": "Pro", "five_hour": ["used_percentage": 12]],
+            id: "hud", title: "Claude", source: "HUD", fallbackDate: now)
+        #expect(thirdParty?.planName == "Pro")
+        #expect(try quota(used: 117).codexWeek(at: now)?.remaining == 0)
+        let camel = Data(#"{"planType":"promax","secondary":{"window_minutes":10080,"used_percent":32}}"#.utf8)
+        #expect(try JSONDecoder().decode(CodexLimits.self, from: camel).quota(at: now)?.planName == "Pro 500")
+        let mismatched = CodexLimits(limit_id: "other", primary: .init(window_minutes: 10080, used_percent: 30))
+        #expect(mismatched.quota(at: now) == nil)
+        let glm = APIAccount(provider: .glmPlan, name: "GLM")
+        let json =
+            #"{"data":{"planName":"GLM Coding Plan Max","limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":20}]}}"#
+        #expect(try glm.parse(Data(json.utf8), observed: now).planName == "GLM Coding Plan Max")
+    }
+
+    @Test func selectionOrderVisibilityAndExpiryAreIndependentOfUtilization() throws {
+        var value = try quota(reset: now.addingTimeInterval(60))
+        let short = try quota(used: 95, duration: 300).windows[0]
+        value.windows.insert(short, at: 0)
+        var row = Connection(id: "codex", quota: value, options: .init())
+        #expect(row.windows(at: now).map(\.name) == ["每周", "5 小时"])
+        #expect(value.nextChange(after: now) == now.addingTimeInterval(60))
+        #expect(value.codexWeek(at: now.addingTimeInterval(60)) == nil)
+        #expect(row.windows(at: now.addingTimeInterval(60)).map(\.remaining) == [5])
+        row.options.order = value.windows.map(\.id)
+        #expect(row.windows(at: now).map(\.name) == ["5 小时", "每周"])
+        row.options.hiddenPeriods = [short.id]
+        #expect(row.windows(at: now, inPopover: true).map(\.name) == ["每周"])
+        #expect(row.windows(at: now).count == 2)
+        #expect(!row.visibleInPopover(at: now.addingTimeInterval(60)))
+        let stale = try quota(observed: now.addingTimeInterval(-3600))
+        #expect(stale.activeWindows(at: now).count == 1)
+        #expect(stale.codexWeek(at: now) == nil)
+        let noReset = try #require(CodexLimits(primary: .init(window_minutes: 10080, used_percent: 10)).quota(at: now))
+        #expect(noReset.activeWindows(at: now.addingTimeInterval(3600)).isEmpty)
+        #expect(try quota(duration: 300).codexWeek(at: now) == nil)
+    }
+
+    @Test func accountSwitchAndFailureRetainOnlyOneObservation() async throws {
+        let accounts = Accounts(bundleID: "test", defaults: nil)
+        var signedIn = try quota("pro", duration: 300)
+        signedIn.codexOrigin = .appServer
+        signedIn.accountFingerprint = "first"
+        await accounts.read("codex") { signedIn }
+        accounts.display["codex"].hiddenPeriods = [signedIn.windows[0].id]
+        let local = try quota("promax", observed: now.addingTimeInterval(1))
+        let rows = accounts.display.rows(
+            local: [local], active: accounts.latest, saved: [], now: now.addingTimeInterval(2))
+        #expect(rows.count == 1)
+        #expect(rows.first?.conflict == true)
+        #expect(rows.first?.quota?.planName == "Pro 200")
+        #expect(rows.first?.quota?.codexWeek(at: now) == nil)
+        await accounts.read("codex") { throw CodexAccount.Failure.timeout }
+        #expect(accounts.latest["codex"] == signedIn)
+        #expect(accounts.errors["codex"] == CodexAccount.Failure.timeout.localizedDescription)
+        #expect(accounts.loading.isEmpty)
+        var other = local
+        other.accountFingerprint = "second"
+        other.codexOrigin = .appServer
+        await accounts.read("codex") { other }
+        #expect(accounts.display["codex"].hiddenPeriods.isEmpty)
+        #expect(accounts.latest["codex"]?.planName == "Pro 500")
+        #expect(accounts.latest["codex"]?.windows.count == 1)
+        #expect(accounts.errors.isEmpty)
+    }
+
+    @Test func localRemovalSurvivesRescanAndExplicitReconnect() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let local = try quota()
+        let accounts = Accounts(bundleID: suite, defaults: defaults)
+        let rows = accounts.display.rows(local: [local], active: [:], saved: [], now: now)
+        let row = try #require(rows.first)
+        accounts.display["codex"].paused = true
+        await accounts.read("codex") {
+            Issue.record("Paused account was queried"); return local
+        }
+        #expect(accounts.latest.isEmpty)
+        #expect(await accounts.remove(row))
+        let reopened = Accounts(bundleID: suite, defaults: defaults)
+        #expect(reopened.display.rows(local: [local], active: [:], saved: [], now: now).isEmpty)
+        reopened.display.connect("codex")
+        #expect(reopened.display.rows(local: [local], active: [:], saved: [], now: now).count == 1)
+        #expect(reopened.display.pinned.isEmpty)
+    }
+
+    @Test func readingsAnimateOnlyAcrossComparableSnapshots() throws {
+        func identity(_ item: Quota, at time: Date? = nil) -> ReadingIdentity {
+            ReadingIdentity(quota: item, window: item.windows[0], now: time ?? now)
+        }
+        let before = try quota()
+        #expect(try identity(before) == identity(quota(used: 59)))
+        #expect(try identity(before) != identity(quota(reset: now.addingTimeInterval(7200))))
+        #expect(try identity(before) != identity(quota("promax")))
+        #expect(identity(before) != identity(before, at: now.addingTimeInterval(3600)))
+        var switched = before
+        switched.accountFingerprint = "new"
+        #expect(identity(before) != identity(switched))
+        #expect(Timestamp.parse("2026-12-20T08:00:00.000+08:00") == Timestamp.parse("2026-12-20T00:00:00Z"))
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["NEKO_TEST_KEYCHAIN"] == "1"))
+    func replacesKeysOnlyForTheExplicitEndpoint() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let account = APIAccount(provider: .compatible, name: "first", customURL: "https://example.invalid/usage")
+        let accounts = Accounts(bundleID: suite, defaults: defaults)
+        let client = QuotaClient(bundleID: suite)
+        var changed = account
+        changed.customURL = "https://billing.invalid/usage"
+        var renamed = account
+        renamed.name = "renamed"
+        let secret = UUID().uuidString, replacement = UUID().uuidString
+        do {
+            try await accounts.save(account, key: secret)
+            try await accounts.save(renamed, key: "", replacing: account)
+            #expect(try APIAccount.saved(in: defaults) == [renamed])
+            try await accounts.save(renamed, key: replacement, replacing: renamed)
+            let request = try await client.authorizedRequest(renamed)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + replacement)
+            await #expect(throws: QuotaError.self) { try await accounts.save(changed, key: "", replacing: renamed) }
+            // Simulate interruption after the new endpoint key was written.
+            try await client.save(UUID().uuidString, for: changed)
+            try await accounts.save(changed, key: secret, replacing: renamed)
+            await #expect(throws: QuotaError.self) { try await client.authorizedRequest(renamed) }
+            let target = try await client.authorizedRequest(changed)
+            #expect(target.url?.host == "billing.invalid")
+            #expect(target.value(forHTTPHeaderField: "Authorization") == "Bearer " + secret)
+            let connection = Connection(id: changed.id, api: changed, options: .init())
+            #expect(await accounts.remove(connection))
+            #expect(try APIAccount.saved(in: defaults).isEmpty)
+            await #expect(throws: QuotaError.self) { try await client.authorizedRequest(changed) }
+        } catch {
+            try? await client.remove(account)
+            try? await client.remove(changed)
+            throw error
+        }
+    }
+}
+
+extension UsageTests {
+    @Test func suspendedQuotasDoNotBlockUsageOrLoseTheLastSnapshotOnResume() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        try log(
+            """
+            {"type":"event_msg","timestamp":"2026-12-01T12:20:00Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":12,"output_tokens":8}},"rate_limits":{"plan_type":"pro","primary":{"window_minutes":10080,"used_percent":42}}}}
+            """ + "\n", in: home, path: ".codex/sessions/status.jsonl")
+        try log(
+            #"{"updated_at":"2026-12-01T12:00:00Z","five_hour":{"used_percentage":4}}"#,
+            in: home, path: ".claude/tokenscope-usage.json")
+        let suspended = try await index.refresh(excludingQuotas: ["codex", "claude"])
+        #expect(suspended.quotas.isEmpty)
+        #expect(suspended.days.totalUsage.tokens.total == 20)
+        let resumed = try await index.refresh()
+        #expect(resumed.days == suspended.days)
+        #expect(resumed.quotas.map(\.id) == ["codex", "claude"])
+        #expect(resumed.quotas.first?.observed == Timestamp.parse("2026-12-01T12:20:00Z"))
+        #expect(try await index.refresh().quotas == resumed.quotas)
+    }
+}
+
+extension ConnectionTests {
+    @Test func confirmedLogoutAndIdentityConflictSuppressResidentReadingsAcrossRestart() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = Accounts(bundleID: suite, defaults: defaults)
+        var first = try quota()
+        first.codexOrigin = .appServer
+        first.accountFingerprint = "first"
+        await store.read("codex") { first }
+        store.display["codex"].alias = "First account"
+        store.display["codex"].hiddenPeriods = ["codex:10080"]
+        let later = try quota(observed: now.addingTimeInterval(1))
+        let conflict = store.display.rows(local: [later], active: store.latest, saved: [], now: now).first
+        #expect(conflict?.statusQuota(at: now) == nil)
+        #expect(conflict?.alias == nil)
+        #expect(conflict?.needsVerification == true)
+        #expect(conflict?.options.hiddenPeriods.isEmpty == true)
+        #expect(store.display["codex"].hiddenPeriods == ["codex:10080"])
+        let reloaded = Accounts(bundleID: suite, defaults: defaults)
+        let unsigned = reloaded.display.rows(local: [later], active: [:], saved: [], now: now).first
+        #expect(unsigned?.needsVerification == true && unsigned?.conflict == false)
+        await reloaded.read("codex") { first }
+        let matched = reloaded.display.rows(local: [], active: reloaded.latest, saved: [], now: now).first
+        #expect(matched?.needsVerification == false && matched?.alias == "First account")
+        #expect(matched?.options.hiddenPeriods == ["codex:10080"])
+        await store.read("codex") { throw CodexAccount.Failure.signedOut }
+        #expect(store.latest["codex"] == first)
+        let old = store.display.rows(local: [], active: store.latest, saved: [], now: now).first
+        #expect(old?.conflict == true)
+        #expect(old?.statusQuota(at: now) == nil)
+        let second = Accounts(bundleID: suite, defaults: defaults)
+        let local = second.display.rows(local: [later], active: [:], saved: [], now: now).first
+        #expect(local?.alias == nil)
+        #expect(local?.statusQuota(at: now) == nil)
+        var changed = first
+        changed.accountFingerprint = "second"
+        await second.read("codex") { changed }
+        #expect(second.display["codex"].alias == nil && second.display["codex"].hiddenPeriods.isEmpty)
+        let current = second.display.rows(local: [], active: second.latest, saved: [], now: now).first
+        #expect(current?.needsVerification == false)
+        #expect(current?.statusQuota(at: now)?.codexWeek(at: now)?.remaining == 68)
+    }
+
+    @Test func incompatibleUnitsAndInvalidResetsAreNotInvented() throws {
+        let api = APIAccount(provider: .compatible, name: "Test", customURL: "https://example.invalid/balance")
+        let usd = try api.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: now)
+        #expect(usd.balances.first?.currency == "USD")
+        #expect(throws: QuotaError.self) { try api.parse(Data(#"{"balance":15}"#.utf8), observed: now) }
+        #expect(throws: QuotaError.self) {
+            try api.parse(Data(#"{"currency":"123","balance":15}"#.utf8), observed: now)
+        }
+        let malformed = CodexLimits(primary: .init(window_minutes: 10080, used_percent: 12, resets_at: -1))
+        #expect(malformed.quota(at: now) == nil)
+        for document in [
+            #"{"quota":{"weekly":{"remaining_fraction":true}}}"#,
+            #"{"quota":{"weekly":{"remaining_fraction":0.75,"reset_in_seconds":1e100}}}"#,
+        ] {
+            let data = try #require(JSONSerialization.jsonObject(with: Data(document.utf8)) as? LogObject)
+            #expect(throws: QuotaError.self) { try Antigravity.parse(data, observed: now, source: "test") }
+        }
+    }
+
+    @Test func hudRejectsCredentialsAndAliasesToThemEvenWithValidUsageFields() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: home) }
+        let hud = home.appending(path: ".claude/plugins/claude-hud")
+        try fm.createDirectory(at: hud, withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appending(path: ".codex"), withIntermediateDirectories: true)
+        let target = home.appending(path: ".codex/auth.json")
+        try Data(#"{"five_hour":{"used_percentage":4}}"#.utf8).write(to: target)
+        try fm.createSymbolicLink(at: home.appending(path: "other.json"), withDestinationURL: target)
+        try Data(
+            #"{"display":{"externalUsagePath":"~/.codex/auth.json","externalUsageWritePath":"~/other.json"}}"#.utf8
+        )
+        .write(to: hud.appending(path: "config.json"))
+        #expect(SnapshotReader.local(home: home, folder: home).isEmpty)
+    }
+}
+
+// Simulate denied and retried keychain operations without prompting for real credentials.
+private actor LockedAccounts: APIAccountClient {
+    var locked = true
+    private(set) var queries = 0
+
+    func lock(_ value: Bool) { locked = value }
+
+    func save(_ key: String, for account: APIAccount) throws {
+        if locked { throw QuotaError.keychain }
+    }
+
+    func update(_ old: APIAccount, to account: APIAccount, key: String) throws {
+        if locked { throw QuotaError.keychain }
+    }
+
+    func remove(_ account: APIAccount) throws {
+        if locked { throw QuotaError.keychain }
+    }
+
+    func copyKey(for account: APIAccount, from oldBundleID: String) throws {
+        #expect(oldBundleID == LegacyMigration.legacyID)
+        if locked { throw QuotaError.keychain }
+    }
+
+    func query(_ account: APIAccount) async throws -> Quota {
+        queries += 1
+        if locked { throw QuotaError.keychain }
+        return try account.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: .now)
+    }
+}
+
+extension ConnectionTests {
+    @Test func deniedCredentialChangesLeaveTheSavedAccountAndBalanceRetryable() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        let entry = APIAccount(
+            provider: .compatible, name: "Imported", customURL: "https://example.invalid/balance", needsLegacyKey: true)
+        defaults.set(try JSONEncoder().encode([entry]), forKey: "accounts.v1")
+        let store = Accounts(client: client, defaults: defaults)
+        func row() throws -> Connection {
+            try #require(store.display.rows(local: [], active: store.latest, saved: store.saved, now: .now).first)
+        }
+
+        await store.migrateKey(entry)
+        #expect(store.errors[entry.id] != nil && store.loading.isEmpty)
+        #expect(try APIAccount.saved(in: defaults) == [entry])
+        await store.query(try row())
+        #expect(await client.queries == 0)
+
+        await client.lock(false)
+        await store.migrateKey(entry)
+        let active = try #require(store.saved.first)
+        #expect(active.needsLegacyKey == nil && store.errors.isEmpty)
+        await store.query(try row())
+        #expect(await client.queries == 1)
+        let reading = try #require(store.latest[entry.id])
+        #expect(reading.balances.first?.total == 12.34)
+
+        await client.lock(true)
+        var renamed = active
+        renamed.name = "Changed"
+        await #expect(throws: QuotaError.self) { try await store.save(renamed, key: "fixture", replacing: active) }
+        let added = APIAccount(provider: .bigModel, name: "Another")
+        await #expect(throws: QuotaError.self) { try await store.save(added, key: "fixture") }
+        let connection = try row()
+        #expect(await !store.remove(connection))
+        #expect(store.errors[entry.id] != nil)
+        #expect(store.latest[entry.id] == reading)
+        #expect(store.saved == [active] && store.loading.isEmpty)
+        #expect(try APIAccount.saved(in: defaults) == [active])
+        await client.lock(false)
+        #expect(await store.remove(connection))
+        #expect(store.saved.isEmpty && store.latest.isEmpty && store.errors.isEmpty)
+        #expect(try APIAccount.saved(in: defaults).isEmpty)
+    }
+
+    @Test func damagedConnectionPreferencesCannotResumePausedCollection() throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(try Connections.saved(in: defaults) == Connections())
+        for damaged in ["not data" as Any, Data("[".utf8)] {
+            defaults.set(damaged, forKey: Connections.defaultsKey)
+            #expect(throws: (any Error).self) { try Connections.saved(in: defaults) }
+            let store = Accounts(bundleID: suite, defaults: defaults)
+            #expect(store.loadFailed && store.excludedIDs == ["codex", "agy", "claude", "hud"])
+        }
+    }
+
+    @Test func accountIdentifiersCannotCollideWithLocalServices() throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let bad = APIAccount(id: "codex", provider: .deepSeek, name: "Invalid")
+        let bytes = try JSONEncoder().encode([bad])
+        defaults.set(bytes, forKey: "accounts.v1")
+        let store = Accounts(bundleID: suite, defaults: defaults)
+        #expect(store.loadFailed && store.saved.isEmpty)
+        #expect(defaults.data(forKey: "accounts.v1") == bytes)
+    }
+}

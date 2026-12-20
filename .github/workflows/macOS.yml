@@ -1,0 +1,40 @@
+name: macOS
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      compare_prices:
+        description: Check standard rates against the public OpenAI and Claude tables
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Show build environment
+        run: xcodebuild -version
+      - name: Check formatting, offline tests, universal build and update signatures
+        run: make check
+      - name: Compare the offline price list with published standard rates
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_prices
+        run: make prices
+      - name: Keep the build and checksum
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Neko-macOS
+          path: |
+            dist/Neko/*.zip
+            dist/Neko/SHA256SUMS
+          if-no-files-found: error

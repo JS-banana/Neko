@@ -1,0 +1,154 @@
+import Foundation
+import Testing
+
+@MainActor
+struct MonitorTests {
+    @Test func legacyModesPreserveSavedReadingsUntilDefaultsAreRestored() throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(MonitorPreferences.load(defaults) == MonitorPreferences())
+        for legacy in [MenuMode.tokens, .cost, .limits] {
+            defaults.set(legacy.rawValue, forKey: "menuMode")
+            let result = MonitorPreferences.load(defaults)
+            #expect(result.menuMode == legacy)
+            #expect(result.bar.isEmpty)
+        }
+        defaults.set("仅图标", forKey: "menuMode")
+        var icon = MonitorPreferences.load(defaults)
+        #expect(icon.iconOnly)
+        #expect(StatusLayout(icon).width == StatusLayout.cat)
+        icon.restoreBar()
+        #expect(icon == MonitorPreferences())
+        icon.panel = [.memory, .cpu, .memory]
+        icon.bar = [.network, .network, .cpu]
+        defaults.set(try JSONEncoder().encode(icon), forKey: MonitorPreferences.key)
+        let restored = MonitorPreferences.load(defaults)
+        #expect(restored.panel == [.memory, .cpu] && restored.bar == [.network, .cpu])
+    }
+
+    @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
+        var preferences = MonitorPreferences()
+        let normal = StatusLayout(preferences)
+        #expect(!normal.shortUnits && normal.mode == .week && normal.metrics == [.network])
+        let tighter = StatusLayout(preferences, available: normal.width + StatusLayout.padding - 1)
+        #expect(tighter.shortUnits && tighter.metrics == [.network])
+        let narrow = StatusLayout(preferences, available: tighter.width + StatusLayout.padding - 1)
+        #expect(narrow.metrics.isEmpty && narrow.mode == .week)
+        let icon = StatusLayout(preferences, available: 10)
+        #expect(icon.metrics.isEmpty && icon.mode == .off && icon.width == 20)
+        preferences.bar = [.cpu, .network, .memory]
+        #expect(StatusLayout(preferences, available: 150).metrics == [.cpu])
+    }
+
+    @Test func demandStopsWhenHiddenDisabledOrAsleep() {
+        var settings = MonitorPreferences()
+        func demand(_ detail: Bool = false, _ popover: Bool = false, asleep: Bool = false) -> SampleDemand? {
+            settings.demand(
+                detail: detail, popover: popover, visibleBar: StatusLayout(settings).metrics, asleep: asleep)
+        }
+        #expect(demand() == SampleDemand(metrics: [.network], seconds: 2))
+        #expect(demand(true) == SampleDemand(metrics: [.cpu, .memory, .network], seconds: 1))
+        #expect(demand(false, true) == demand(true))
+        #expect(demand(true, true, asleep: true) == nil)
+        settings.panel = [.memory]
+        #expect(demand(false, true) == SampleDemand(metrics: [.memory, .network], seconds: 1))
+        settings.iconOnly = true
+        #expect(demand() == nil)
+        #expect(demand(false, true) == SampleDemand(metrics: [.memory], seconds: 1))
+        settings.enabled = false
+        #expect(demand(true, true) == nil)
+    }
+
+    @Test func stoppingTheRealMonitorDropsDelayedWork() async throws {
+        let monitor = SystemMonitor()
+        let demand = SampleDemand(metrics: [.cpu, .memory], seconds: 1)
+        for _ in 0..<20 {
+            monitor.configure(demand)
+            monitor.configure(nil)
+        }
+        monitor.configure(demand)
+        let deadline = ContinuousClock.now + .seconds(6)
+        while monitor.latest?.cpu == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let reading = try #require(monitor.latest)
+        #expect(reading.memory != nil && reading.cpu != nil)
+        #expect(reading.upload == nil && reading.download == nil)
+        #expect(monitor.history.count >= 2)
+        let times = monitor.history.map(\.time)
+        #expect(zip(times, times.dropFirst()).allSatisfy { $1 - $0 >= 0.9 })
+        monitor.configure(nil)
+        let history = monitor.history
+        try await Task.sleep(for: .milliseconds(1100))
+        #expect(monitor.history == history && monitor.latest == nil)
+        monitor.configure(demand)
+        let resumed = ContinuousClock.now + .seconds(3)
+        while monitor.latest == nil && ContinuousClock.now < resumed {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        let first = try #require(monitor.latest)
+        #expect(first.cpu == nil && first.memory != nil)
+        monitor.configure(nil)
+    }
+
+    @Test func atMostOneMinuteOfReadingsIsKept() {
+        #if DEBUG
+            let monitor = SystemMonitor()
+            monitor.preview((0...3_600).map { SystemSample(time: Double($0), cpu: 10) })
+            #expect(monitor.history.first?.time == 3540 && monitor.history.last?.time == 3600)
+            #expect(monitor.history.count == 61)
+            monitor.preview((1...500).map { SystemSample(time: 3600 + Double($0) / 10, cpu: 20) })
+            #expect(monitor.history.count == 64)
+        #endif
+    }
+}
+
+extension MonitorTests {
+    @Test func steadyTransfersAverageTwoIntervalsWhileChangesInEitherDirectionPublishImmediately() throws {
+        var speeds = StatusSpeeds()
+        var previous: CounterSnapshot?
+        func push(_ time: Double, _ sent: UInt64, _ received: UInt64) -> SystemSample? {
+            let raw = CounterSnapshot(time: time, network: [1: .init(name: "Wi-Fi", sent: sent, received: received)])
+            defer { previous = raw }
+            return speeds.consume(raw, point: raw.sample(since: previous))
+        }
+        #expect(push(0, 0, 0)?.download == nil)
+        #expect(push(2, 0, 400_000)?.download == 200_000)
+        #expect(push(4, 100, 800_000) == nil)
+        let steady = try #require(push(6.5, 450, 1_350_000))
+        #expect(steady.upload == 100)
+        #expect(steady.download == 950_000 / 4.5)
+        #expect(push(8.5, 650, 1_750_000) == nil)
+        let upload = try #require(push(10.5, 240_650, 2_150_000))
+        #expect(upload.upload == 120_000 && upload.download == 200_000)
+        #expect(push(12.5, 480_650, 2_550_000) == nil)
+        #expect(push(14.5, 720_650, 8_550_000)?.download == 3_000_000)
+        #expect(push(16.5, 720_650, 8_550_000)?.download == 0)
+        #expect(push(18.5, 720_650, 8_614_000)?.download == 32_000)
+        #expect(push(20.5, 720_650, 8_677_998)?.download == 31_999)
+        let reset = push(22.5, 50, 10)
+        #expect(reset != nil && reset?.upload == nil && reset?.download == nil)
+    }
+
+    @Test func quietStatusUpdatesUseRealElapsedTimeAndDoNotDelayABurst() {
+        var speeds = StatusSpeeds()
+        var previous: CounterSnapshot?
+        func push(_ time: Double, _ received: UInt64) -> SystemSample? {
+            let raw = CounterSnapshot(time: time, network: [1: .init(name: "Wi-Fi", sent: 100, received: received)])
+            defer { previous = raw }
+            return speeds.consume(raw, point: raw.sample(since: previous))
+        }
+        #expect(push(0, 50)?.download == nil)
+        #expect(push(2, 150)?.download == 50)
+        #expect(push(4, 390) == nil)
+        #expect(push(6, 450) == nil)
+        #expect(push(8, 800) == nil)
+        #expect(push(10.5, 1000)?.download == 100)
+        #expect(push(12.5, 1001) == nil)
+        #expect(push(14.5, 401_001)?.download == 200_000)
+        #expect(push(16.5, 401_001)?.download == 0)
+        let reset = push(18.5, 0)
+        #expect(reset != nil && reset?.download == nil)
+    }
+}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>SUFeedURL</key>
+    <string>https://raw.githubusercontent.com/JS-banana/Neko/mac-updates/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>IemKHkUgSz3BOgVxw1D1PMlNmQ06tB5aRDO8wIg1fTY=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUAutomaticallyUpdate</key><false/>
+    <key>SUEnableSystemProfiling</key><false/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUAllowsPackageUpdates</key><false/>
+    <key>SUAllowsKeyRotationBeforeExtraction</key><false/>
+    <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
+</dict>
+</plist>

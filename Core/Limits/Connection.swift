@@ -1,0 +1,188 @@
+import Foundation
+
+nonisolated enum QuotaStyle: String, CaseIterable, Codable, Sendable {
+    case bars, ring, number
+    var title: String {
+        switch self {
+        case .bars: "分段条"
+        case .ring: "圆环"
+        case .number: "数字"
+        }
+    }
+}
+
+nonisolated enum LocalService: String, CaseIterable, Sendable, Identifiable {
+    case codex, claude, hud, agy
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .codex: "Codex"
+        case .claude: "Claude Code"
+        case .hud: "Claude HUD"
+        case .agy: "Antigravity"
+        }
+    }
+    var agent: Agent {
+        switch self {
+        case .codex: .codex
+        case .claude, .hud: .claude
+        case .agy: .agy
+        }
+    }
+}
+
+nonisolated struct AccountOptions: Codable, Equatable, Sendable {
+    var alias: String?
+    var owner: String?
+    var identityInvalidatedAt: Date?
+    var connected = false
+    var removed = false
+    var paused = false
+    var visible = true
+    var hiddenPeriods: Set<String> = []
+    var order: [String] = []
+    var style = QuotaStyle.bars
+
+    func ordered(_ windows: [Quota.Window]) -> [Quota.Window] {
+        func rank(_ window: Quota.Window) -> Int {
+            if let index = order.firstIndex(of: window.id) { return index }
+            if window.minutes == 10_080 || window.name.hasSuffix("每周") { return order.count }
+            if window.minutes == 300 || window.name.hasSuffix("5 小时") { return order.count + 1 }
+            return order.count + 2
+        }
+        return windows.sorted { rank($0) < rank($1) }
+    }
+}
+
+nonisolated struct Connection: Identifiable, Sendable {
+    let id: String
+    var api: APIAccount?
+    var quota: Quota?
+    var options: AccountOptions
+    var conflict = false
+    var local: LocalService? { LocalService(rawValue: id) }
+    var service: String {
+        if let local { return local.title }
+        if api?.provider == .bigModel || api?.provider == .glmPlan { return "GLM" }
+        return api?.provider.title ?? quota?.title ?? "API"
+    }
+    var alias: String? {
+        let label = options.alias ?? api?.name
+        return label == service || label == api?.provider.title ? nil : label
+    }
+    var agent: Agent? { local?.agent ?? (api?.provider == .deepSeek ? .dsh : nil) }
+    var title: String { alias ?? service }
+    var paused: Bool { options.paused }
+    var needsVerification: Bool {
+        conflict || (options.owner != nil && options.owner != quota?.accountFingerprint)
+    }
+
+    func statusQuota(at now: Date) -> Quota? {
+        guard !paused, !conflict, let quota, !quota.isStale(at: now) else { return nil }
+        return quota
+    }
+
+    func windows(at now: Date, inPopover: Bool = false) -> [Quota.Window] {
+        guard let quota, !paused else { return [] }
+        let windows = options.ordered(quota.activeWindows(at: now))
+        return inPopover ? windows.filter { !options.hiddenPeriods.contains($0.id) } : windows
+    }
+
+    func visibleInPopover(at now: Date) -> Bool {
+        guard options.visible, !paused, let quota else { return false }
+        return !windows(at: now, inPopover: true).isEmpty || !quota.activeAllowances(at: now).isEmpty
+            || !quota.balances.isEmpty || quota.balanceLabel != nil
+    }
+}
+
+// Resolve whole snapshots. A more recent anonymous log cannot confirm a change
+// of identity or refill a missing window on a signed-in account.
+nonisolated struct Connections: Codable, Equatable, Sendable {
+    static let defaultsKey = "connections.v1"
+    var options: [String: AccountOptions] = [:]
+    var pinned = LocalService.codex.id
+
+    static func saved(in defaults: UserDefaults) throws -> Self {
+        guard let value = defaults.object(forKey: defaultsKey) else { return Self() }
+        guard let data = value as? Data else { throw CocoaError(.fileReadCorruptFile) }
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    subscript(_ id: String) -> AccountOptions {
+        get { options[id] ?? AccountOptions() }
+        set { options[id] = newValue }
+    }
+
+    var excludedIDs: Set<String> {
+        Set(options.compactMap { key, value in value.removed || value.paused ? key : nil })
+    }
+
+    mutating func remove(_ id: String) {
+        options[id] = LocalService(rawValue: id) == nil ? nil : AccountOptions(removed: true)
+        if pinned == id { pinned = "" }
+    }
+
+    mutating func connect(_ id: String) {
+        self[id].connected = true
+        self[id].removed = false
+        self[id].paused = false
+    }
+
+    func rows(local: [Quota], active: [String: Quota], saved: [APIAccount], now: Date) -> [Connection] {
+        var result: [Connection] = []
+        for service in LocalService.allCases {
+            let id = service.id
+            let settings = self[id]
+            guard !settings.removed else { continue }
+            let snapshot = local.first { $0.id == id }
+            let queried = active[id]
+            guard settings.connected || snapshot != nil || queried != nil else { continue }
+            var latest = queried ?? snapshot
+            var conflict = false
+            if let snapshot, let queried, snapshot.observed > queried.observed {
+                if service == .codex {
+                    conflict = true
+                    if queried.isStale(at: now) { latest = snapshot }
+                } else {
+                    latest = snapshot
+                }
+            }
+            if let invalidated = settings.identityInvalidatedAt {
+                if let snapshot, snapshot.observed > invalidated {
+                    latest = snapshot
+                } else {
+                    conflict = true
+                }
+            }
+            var row = Connection(id: id, quota: latest, options: settings, conflict: conflict)
+            if row.needsVerification {
+                row.options.alias = nil
+                row.options.hiddenPeriods = []
+                row.options.order = []
+            }
+            result.append(row)
+        }
+        return result + saved.map { Connection(id: $0.id, api: $0, quota: active[$0.id], options: self[$0.id]) }
+    }
+}
+
+// Only readings of the same period, identity and freshness may interpolate.
+nonisolated struct ReadingIdentity: Hashable {
+    let service: String
+    let account: String?
+    let plan: String?
+    let source: String
+    let period: String
+    let reset: Date?
+    let stale: Bool
+
+    init(quota: Quota, window: Quota.Window, now: Date) {
+        service = quota.id
+        account = quota.accountFingerprint
+        plan = quota.plan
+        source = quota.source
+        period = window.id
+        reset = window.reset
+        stale = quota.isStale(at: now)
+    }
+}

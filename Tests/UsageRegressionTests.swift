@@ -1,0 +1,161 @@
+import Foundation
+import Testing
+
+extension UsageTests {
+    @Test func codexPricesRequestsBeforeRollupAndToleratesIncompleteSnapshots() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let file = try log(
+            """
+            {"type":"turn_context","timestamp":"2026-12-01T12:00:00Z","payload":{"model":"gpt-6.3-astra"}}
+            {"type":"token_usage_record","timestamp":"2026-12-01T12:00:01Z","payload":{"response_id":"long","usage":{"input_tokens":300000,"cached_input_tokens":290000,"output_tokens":1000,"reasoning_output_tokens":100}}}
+            {"type":"event_msg","timestamp":"2026-12-01T12:00:02Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":300000,"output_tokens":1000},"total_token_usage":{"total_tokens":301000}}}}
+            """ + "\n", in: home, path: ".codex/sessions/test.jsonl")
+        let long = try await index.refresh().days.totalUsage
+        #expect(long.requests == 1)
+        #expect(long.tokens == Tokens(input: 10000, output: 900, read: 290000, reasoning: 100))
+        #expect(long.pricing.longRequests == 1)
+        #expect(abs(long.cost - 0.452) < 1e-12)
+        #expect(abs(long.pricing.surcharge - 0.216) < 1e-12)
+        #expect(abs(long.pricing.cacheCost - 0.232) < 1e-12)
+
+        // The same total split into two calls is entirely in the ordinary tier.
+        let halves = """
+            {"type":"event_msg","timestamp":"2026-12-01T12:00:03Z","payload":{"type":"token_count","info":{"model":"gpt-6.3-astra","last_token_usage":{"input_tokens":150000,"cached_input_tokens":145000,"output_tokens":500,"reasoning_output_tokens":50}},"rate_limits":{"primary":{"used_percent":"bad"}}}}
+            {"type":"token_usage_record","timestamp":"2026-12-01T12:00:04Z","payload":{"response_id":"short","model":"gpt-6.3-astra","usage":{"input_tokens":150000,"cached_input_tokens":145000,"output_tokens":500,"reasoning_output_tokens":50}}}
+            """
+        try halves.write(to: file, atomically: true, encoding: .utf8)
+        let split = try await index.refresh()
+        let short = split.days.totalUsage
+        #expect(short.requests == 2)
+        #expect(short.tokens == long.tokens)
+        #expect(short.pricing.longRequests == 0)
+        #expect(abs(short.cost - 0.236) < 1e-12)
+        #expect(abs(long.cost - long.pricing.surcharge - short.cost) < 1e-12)
+        #expect(!split.incomplete && split.quotas.isEmpty)
+    }
+
+    @Test func streamingReplyKeepsTheFinalDayAndMatchesColdRebuild() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let partial =
+            #"{"type":"assistant","timestamp":"2026-10-01T10:00:00Z","message":{"role":"assistant","id":"reply","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":3}}}"#
+        let file = try log(partial + "\n", in: home, path: ".claude/projects/test/session.jsonl")
+        #expect(try await index.refresh().days.totalUsage.tokens.total == 5)
+        let final = partial.replacingOccurrences(of: "10-01", with: "10-02")
+            .replacingOccurrences(of: #""output_tokens":3"#, with: #""output_tokens":7"#)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((final + "\n").utf8))
+        try handle.close()
+        let warm = try await index.refresh()
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        let date = try #require(Timestamp.parse("2026-10-02T10:00:00Z"))
+        #expect(warm.days == cold.days)
+        #expect(warm.days.count == 1)
+        #expect(warm.days.first?.day == Calendar.current.startOfDay(for: date))
+        #expect(warm.days.totalUsage.tokens.total == 9)
+        #expect(warm.days.totalUsage.requests == 1)
+    }
+
+    @Test func codexDistinguishesAdvancingTotalsFromSparseReplays() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try log(
+            """
+            {"type":"token_usage_record","timestamp":"2026-12-01T00:00:01Z","payload":{"response_id":"first","usage":{"input_tokens":20,"cached_input_tokens":18,"output_tokens":4},"thread_token_usage":{"input_tokens":20,"output_tokens":4}}}
+            {"type":"event_msg","timestamp":"2026-12-01T00:00:02Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":4},"total_token_usage":{"input_tokens":40,"output_tokens":8,"total_tokens":48}}}}
+            {"type":"event_msg","timestamp":"2026-12-01T00:00:03Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":4},"total_token_usage":{"total_tokens":48}}}}
+            """, in: home, path: ".codex/sessions/example.jsonl")
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let total = try await index.refresh().days.totalUsage
+        #expect(total.requests == 2)
+        #expect(total.tokens == Tokens(input: 22, output: 8, read: 18))
+    }
+
+    @Test func interruptedRefreshDoesNotReuseAnOutdatedRollup() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let row =
+            #"{"type":"token_usage_record","timestamp":"2026-12-01T00:00:01Z","payload":{"response_id":"first","usage":{"input_tokens":8}}}"#
+        try log(row, in: home, path: ".codex/sessions/first.jsonl")
+        #expect(try await index.refresh().days.totalUsage.requests == 1)
+        for name in ["second", "third"] {
+            try log(row.replacingOccurrences(of: "first", with: name), in: home, path: ".codex/sessions/\(name).jsonl")
+        }
+        let db = try SQLite(folder.appending(path: "usage-v4.sqlite"))
+        try db.execute(
+            """
+            CREATE TRIGGER stop_scan BEFORE INSERT ON files WHEN (SELECT COUNT(*) FROM files)=2
+            BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+            """)
+        await #expect(throws: SQLite.Failure.self) { try await index.refresh() }
+        try db.execute("DROP TRIGGER stop_scan")
+        let saved = try UsageStore(folder: folder).entries()
+        #expect(saved.count == 2)
+        // Leave only the files whose transactions committed. The retry will
+        // have no changes to parse but must include both committed events.
+        let unsaved = try #require(SourceFile.discover(home: home).files.first { saved[$0.key] == nil })
+        try FileManager.default.removeItem(at: unsaved.url)
+        let retry = try await index.refresh()
+        #expect(retry.days.totalUsage.requests == 2)
+    }
+
+    @Test func revisionChangesRepriceByEventTimeAndProtectOriginalAmounts() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let old = try log("old cache", in: home, path: "index/usage-v3.sqlite")
+        let index = UsageIndex(home: home, folder: folder)
+        try log(
+            """
+            {"type":"message","id":"before","timestamp":"2026-12-31T23:59:59Z","message":{"role":"assistant","model":"gemini-3.8-flash","usage":{"input":1000000}}}
+            {"type":"message","id":"after","timestamp":"2027-01-01T00:00:00Z","message":{"role":"assistant","model":"gemini-3.8-flash","usage":{"input":1000000}}}
+            {"type":"message","id":"client","timestamp":"2027-01-01T00:00:01Z","message":{"role":"assistant","model":"gpt-6.3-astra","usage":{"input":300000,"cost":{"total":0.25}}}}
+            {"type":"message","id":"free","timestamp":"2027-01-01T00:00:02Z","message":{"role":"assistant","model":"gpt-6.3-astra","usage":{"input":300000,"cost":{"total":0,"totalFromProvider":true}}}}
+            {"type":"message","id":"unknown","timestamp":"2027-01-01T00:00:03Z","message":{"role":"assistant","model":"unknown","usage":{"input":10}}}
+            """, in: home, path: ".pi/agent/sessions/test.jsonl")
+        try log(
+            #"{"type":"assistant","timestamp":"2026-12-01T00:00:01Z","message":{"role":"assistant","model":"claude-opus-5-5","usage":{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":40}}}}"#,
+            in: home, path: ".claude/projects/test/test.jsonl")
+        let csv = try log(
+            "Date,Model,Input Tokens,Output Tokens,Cost\n2026-12-01T00:00:00Z,auto,10,20,0.42\n",
+            in: home, path: "cursor.csv")
+        #expect(try await index.importCursor(csv) == 1)
+        let first = try await index.refresh()
+        let total = first.days.totalUsage
+        #expect(abs(total.cost - (0.75 + 1.5 + 0.25 + 0.00062 + 0.42)) < 1e-12)
+        #expect(total.requests == 7 && total.partial && total.unpriced == 1)
+        #expect(total.pricing.reported == 1 && total.pricing.free == 1 && total.pricing.clientEstimated == 1)
+        #expect(total.pricing.longRequests == 0 && total.pricing.explained == 3)
+
+        let db = try SQLite(folder.appending(path: "usage-v4.sqlite"))
+        try db.execute(
+            """
+            UPDATE revisions SET rate_card='outdated';
+            UPDATE events SET cost=50, cache_cost=10 WHERE price_source=0;
+            CREATE TRIGGER no_reparse BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'unexpected reparse'); END;
+            CREATE TRIGGER stop_reprice BEFORE INSERT ON revisions BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+            """)
+        await #expect(throws: SQLite.Failure.self) { try await index.refresh() }
+        let previous = try db.prepare("SELECT rate_card, (SELECT COUNT(*) FROM events WHERE cost=50) FROM revisions")
+        #expect(try previous.step())
+        #expect(previous.text(0) == "outdated" && previous.int(1) == 4)
+        #expect(try !previous.step())
+        try db.execute("DROP TRIGGER stop_reprice")
+        #expect(try await index.refresh().days == first.days)
+        #expect(try !UsageStore(folder: folder).revisionsChanged)
+
+        // A parser change must rebuild even unchanged files, without trying
+        // to decode obsolete cursors or touching a prior version's database.
+        try db.execute("DROP TRIGGER no_reparse; UPDATE revisions SET parser=0; UPDATE files SET cursor='obsolete'")
+        #expect(try await index.refresh().days == first.days)
+        #expect(try await index.importCursor(csv) == 1)
+        #expect(try await index.refresh().days == first.days)
+        #expect(try String(contentsOf: old, encoding: .utf8) == "old cache")
+    }
+}

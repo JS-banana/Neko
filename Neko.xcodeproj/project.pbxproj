@@ -1,0 +1,294 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 71;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		9A9EC5D606DC4614B3D11011 /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 9A9EC5D606DC4614B3D11001 /* libzstd */; };
+		9A9EC5D606DC4614B3D11012 /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 9A9EC5D606DC4614B3D11002 /* libzstd */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1405DF66CBE219B0BF6355BC /* Config/Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Base.xcconfig; sourceTree = "<group>"; };
+		9E55CCE217D033018C11521C /* NekoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NekoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABD1A5D0137A7BB33C6156CA /* Neko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Neko.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		49FD95CD032EF842D70FF423 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = App; sourceTree = "<group>"; };
+		5CD1A383A7404637B55B9754 /* Core */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Core; sourceTree = "<group>"; };
+		BC7EB76B251822782DA55566 /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Tests; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		D4D8649437FEA343395BA15B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A9EC5D606DC4614B3D11012 /* libzstd in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA9430158B62EB037FF32E27 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9A9EC5D606DC4614B3D11011 /* libzstd in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		B28B7AF69320201D1CF206EB = {
+			isa = PBXGroup;
+			children = (
+				5CD1A383A7404637B55B9754 /* Core */,
+				49FD95CD032EF842D70FF423 /* App */,
+				BC7EB76B251822782DA55566 /* Tests */,
+				1405DF66CBE219B0BF6355BC /* Config/Base.xcconfig */,
+				FBDC4F23F93125BBEEAE800C /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		FBDC4F23F93125BBEEAE800C /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				ABD1A5D0137A7BB33C6156CA /* Neko.app */,
+				9E55CCE217D033018C11521C /* NekoTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1400171C04811E375327B581 /* NekoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C7E9EBA8CE56CDA7CB04776A /* Build configuration list for PBXNativeTarget "NekoTests" */;
+			buildPhases = (
+				D55A2B00F8E1330BA26204BE /* Sources */,
+				D4D8649437FEA343395BA15B /* Frameworks */,
+				8E95D5544B6EDD8E30B911AB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5CD1A383A7404637B55B9754 /* Core */,
+				BC7EB76B251822782DA55566 /* Tests */,
+			);
+			name = NekoTests;
+			packageProductDependencies = (9A9EC5D606DC4614B3D11002 /* libzstd */, );
+			productName = NekoTests;
+			productReference = 9E55CCE217D033018C11521C /* NekoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		27D0266E73126522FCB212A2 /* Neko */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5F2E9AFAE095A8F45B64A84F /* Build configuration list for PBXNativeTarget "Neko" */;
+			buildPhases = (
+				3220E1354BBB464421338783 /* Sources */,
+				FA9430158B62EB037FF32E27 /* Frameworks */,
+				7E66221BCC22818D90A294EE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				49FD95CD032EF842D70FF423 /* App */,
+				5CD1A383A7404637B55B9754 /* Core */,
+			);
+			name = Neko;
+			packageProductDependencies = (9A9EC5D606DC4614B3D11001 /* libzstd */, );
+			productName = "Neko";
+			productReference = ABD1A5D0137A7BB33C6156CA /* Neko.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		98F54143AB4E86B28C3AFEE0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2630;
+			};
+			buildConfigurationList = 49EA05A46B1A86EA7E413B43 /* Build configuration list for PBXProject "Neko" */;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+				"zh-Hans",
+			);
+			mainGroup = B28B7AF69320201D1CF206EB;
+			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			packageReferences = (9A9EC5D606DC4614B3D11000 /* zstd */, );
+			targets = (
+				27D0266E73126522FCB212A2 /* Neko */,
+				1400171C04811E375327B581 /* NekoTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7E66221BCC22818D90A294EE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8E95D5544B6EDD8E30B911AB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3220E1354BBB464421338783 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D55A2B00F8E1330BA26204BE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		0DC6B28F9E6D28C5F6D7263F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1405DF66CBE219B0BF6355BC /* Config/Base.xcconfig */;
+			buildSettings = {
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+			};
+			name = Debug;
+		};
+		82D9D1FBF96B11BF4638266C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = Neko;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko.dev;
+				INFOPLIST_KEY_CFBundleDisplayName = "Neko Dev";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+			};
+			name = Debug;
+		};
+		A5F4E6A066C591309BAA7BE4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko.tests;
+				PRODUCT_NAME = NekoTests;
+			};
+			name = Debug;
+		};
+		D15700000000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 1405DF66CBE219B0BF6355BC /* Config/Base.xcconfig */;
+			buildSettings = {
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				COPY_PHASE_STRIP = YES;
+			};
+			name = Release;
+		};
+		D15700000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = Neko;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko;
+				DEPLOYMENT_POSTPROCESSING = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
+				STRIP_STYLE = debugging;
+				INFOPLIST_KEY_CFBundleDisplayName = "Neko";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+			};
+			name = Release;
+		};
+		D15700000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko.tests;
+				PRODUCT_NAME = NekoTests;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		49EA05A46B1A86EA7E413B43 /* Build configuration list for PBXProject "Neko" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0DC6B28F9E6D28C5F6D7263F /* Debug */,
+				D15700000000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5F2E9AFAE095A8F45B64A84F /* Build configuration list for PBXNativeTarget "Neko" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				82D9D1FBF96B11BF4638266C /* Debug */,
+				D15700000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		C7E9EBA8CE56CDA7CB04776A /* Build configuration list for PBXNativeTarget "NekoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A5F4E6A066C591309BAA7BE4 /* Debug */,
+				D15700000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		9A9EC5D606DC4614B3D11000 /* zstd */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/meta/zstd.git";
+			requirement = {kind = exactVersion; version = 1.6.0; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		9A9EC5D606DC4614B3D11001 /* libzstd */ = {isa = XCSwiftPackageProductDependency; package = 9A9EC5D606DC4614B3D11000 /* zstd */; productName = libzstd; };
+		9A9EC5D606DC4614B3D11002 /* libzstd */ = {isa = XCSwiftPackageProductDependency; package = 9A9EC5D606DC4614B3D11000 /* zstd */; productName = libzstd; };
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 98F54143AB4E86B28C3AFEE0 /* Project object */;
+}

@@ -1,0 +1,289 @@
+#if DEBUG
+    import AppKit
+    import AVFoundation
+    import ScreenCaptureKit
+    import SwiftUI
+
+    // Record only this build's own windows. No desktop, audio, credentials or user logs.
+    @MainActor
+    private final class PreviewRecorder: NSObject, SCRecordingOutputDelegate {
+        private var finished = false
+        private var failed = false
+
+        nonisolated func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
+            Task { @MainActor in finished = true }
+        }
+
+        nonisolated func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: any Error) {
+            Task { @MainActor in failed = true }
+        }
+
+        func record(window: NSWindow, content: NSView? = nil, to url: URL, perform: () async throws -> Void)
+            async throws
+        {
+            if #available(macOS 26.0, *), !window.occlusionState.contains(.visible),
+                let view = content ?? window.contentView?.superview
+            {
+                try await recordView(view, to: url, perform: perform)
+                return
+            }
+            let content = try await SCShareableContent.currentProcess
+            guard let source = content.windows.first(where: { Int($0.windowID) == window.windowNumber }) else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            let config = SCStreamConfiguration()
+            config.width = 2 * Int(window.frame.width)
+            config.height = 2 * Int(window.frame.height)
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            config.ignoreGlobalClipSingleWindow = true
+            let stream = SCStream(
+                filter: SCContentFilter(desktopIndependentWindow: source),
+                configuration: config, delegate: nil)
+            let output = SCRecordingOutputConfiguration()
+            output.outputURL = url
+            try stream.addRecordingOutput(SCRecordingOutput(configuration: output, delegate: self))
+            try await stream.startCapture()
+            do {
+                try await perform()
+            } catch {
+                try? await stream.stopCapture()
+                throw error
+            }
+            try await stream.stopCapture()
+            let deadline = ContinuousClock.now + .seconds(6)
+            while !finished && !failed && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            guard finished, !failed else { throw CocoaError(.fileWriteUnknown) }
+            print("Recorded " + url.lastPathComponent)
+        }
+
+        // The window server may stop delivering frames for an occluded window.
+        // Mirror the still-preview fallback and label these view-only replays.
+        @available(macOS 26.0, *)
+        private func recordView(_ view: NSView, to url: URL, perform: () async throws -> Void) async throws {
+            let scale = view.bounds.height < 64 ? 2.0 : 1.0
+            let width = max(64, Int(ceil(view.bounds.width * scale / 2)) * 2)
+            let height = Int(ceil(view.bounds.height * scale / 2)) * 2
+            let status = view as? NSStatusBarButton
+            let prefix = status == nil ? "view-" : "artwork-"
+            let destination = url.deletingLastPathComponent().appending(path: prefix + url.lastPathComponent)
+            let writer = try AVAssetWriter(outputURL: destination, fileType: .mp4)
+            let input = AVAssetWriterInput(
+                mediaType: .video,
+                outputSettings: [
+                    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+                ])
+            let receiver = writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: nil)
+            try writer.start()
+            writer.startSession(atSourceTime: .zero)
+            let rect = CGRect(x: 0, y: 0, width: width, height: height)
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            guard
+                let surface = CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8,
+                    bytesPerRow: 0, space: colorSpace, bitmapInfo: bitmapInfo)
+            else { throw CocoaError(.fileWriteUnknown) }
+            func frame() throws -> CVReadOnlyPixelBuffer {
+                view.layoutSubtreeIfNeeded()
+                if let status {
+                    // The system highlight needs a live menu bar behind it. When occluded,
+                    // capture the exact template supplied to AppKit, before system tinting.
+                    guard let rep = status.image?.representations.first as? NSBitmapImageRep, let image = rep.cgImage
+                    else { throw CocoaError(.fileWriteUnknown) }
+                    surface.setFillColor(gray: 0.96, alpha: 1)
+                    surface.fill(rect)
+                    surface.draw(
+                        image,
+                        in: CGRect(
+                            x: (width - image.width) / 2, y: (height - image.height) / 2,
+                            width: image.width, height: image.height))
+                } else {
+                    surface.setFillColor(gray: 0.42, alpha: 1)
+                    surface.fill(rect)
+                    surface.saveGState()
+                    surface.scaleBy(x: scale, y: scale)
+                    view.displayIgnoringOpacity(view.bounds, in: NSGraphicsContext(cgContext: surface, flipped: false))
+                    surface.restoreGState()
+                }
+                var buffer: CVPixelBuffer?
+                guard let image = surface.makeImage(),
+                    CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
+                        == kCVReturnSuccess,
+                    let buffer, CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess
+                else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                guard
+                    let context = CGContext(
+                        data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height,
+                        bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                        space: colorSpace, bitmapInfo: bitmapInfo)
+                else { CVPixelBufferUnlockBaseAddress(buffer, []); throw CocoaError(.fileWriteUnknown) }
+                context.draw(image, in: rect)
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                return CVReadOnlyPixelBuffer(unsafeBuffer: buffer)
+            }
+            let start = ProcessInfo.processInfo.systemUptime
+            let recording = Task { @MainActor in
+                var frames = 0
+                repeat {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let time = CMTime(seconds: frames == 0 ? 0 : now - start, preferredTimescale: 600)
+                    let pixels = try autoreleasepool { try frame() }
+                    try await receiver.append(pixels, with: time)
+                    frames += 1
+                    try? await Task.sleep(for: .milliseconds(16))
+                } while !Task.isCancelled
+                return frames
+            }
+            do {
+                try await perform()
+                recording.cancel()
+                let frames = try await recording.value
+                receiver.finish()
+                await writer.finishWriting()
+                guard frames > 1, writer.status == .completed else { throw CocoaError(.fileWriteUnknown) }
+                print("View-only replay: \(destination.lastPathComponent), \(frames) frames")
+            } catch {
+                recording.cancel()
+                writer.cancelWriting()
+                throw error
+            }
+        }
+    }
+
+    extension AppPreviews {
+        static func recordMotion(_ delegate: AppDelegate, window: NSWindow, directory: URL, mode: String) async throws {
+            let model = delegate.model
+            let start = ContinuousClock.now
+            func pause(_ ms: Int, _ event: String) async throws {
+                try await Task.sleep(for: .milliseconds(ms))
+                print("\(start.duration(to: .now)) \(event)")
+            }
+            model.page = .limits
+            model.selectedAccount = "codex"
+            let source = model.snapshot.quotas[0]
+            let week = source.windows[0]
+            var sample = source
+            sample.accountFingerprint = "fixture"
+            sample.codexOrigin = .appServer
+            await model.accounts.read("codex") { sample }
+            try await pause(400, "ready")
+            try await PreviewRecorder().record(window: window, to: directory.appending(path: "window-\(mode).mp4")) {
+                try await pause(520, "ring")
+                model.accounts.display["codex"].style = .ring
+                try await pause(650, "number")
+                model.accounts.display["codex"].style = .number
+                try await pause(450, "bars")
+                model.accounts.display["codex"].style = .bars
+                try await pause(480, "refresh")
+                await model.accounts.read("codex") {
+                    try await pause(390, "success")
+                    sample.windows = [
+                        Quota.Window(name: "每周", used: 54, reset: week.reset, minutes: 10080, scope: "codex")!
+                    ]
+                    return sample
+                }
+                try await pause(650, "retry")
+                await model.accounts.read("codex") {
+                    try await pause(300, "failure")
+                    throw CodexAccount.Failure.timeout
+                }
+                guard model.accounts.latest["codex"]?.windows.first?.remaining == 46 else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                try await pause(720, "recover")
+                await model.accounts.read("codex") { sample }
+                try await pause(400, "close details")
+                model.selectedAccount = nil
+                try await pause(620, "overview")
+                model.page = .overview
+                try await pause(720, "monthly trend")
+                model.selection.trendPeriod = .week
+                try await pause(500, "restore trend")
+                model.selection.trendPeriod = .month
+                try await pause(450, "open activity day")
+                let day = Calendar.current.date(byAdding: .day, value: -3, to: model.report.today)!
+                model.selection.openActivityDay(day)
+                try await pause(620, "back to activity")
+                model.selection.back()
+                try await pause(620, "weekly habits")
+                model.selection.metric = .cost
+                try await pause(650, "tokens")
+                model.selection.metric = .tokens
+                try await pause(400, "quota")
+                model.page = .limits
+                try await pause(390, "interrupt")
+                model.selectedAccount = "codex"
+                try await pause(95, "switch")
+                model.selectedAccount = "claude"
+                try await pause(75, "close")
+                model.selectedAccount = nil
+                try await pause(450, "system")
+                model.page = .system
+                for index in 61...63 {
+                    try await pause(1000, "sample")
+                    model.monitor.preview([systemSample(index)])
+                }
+                try await pause(700, "settings")
+                model.page = .settings
+                try await pause(600, "done")
+            }
+            guard let button = delegate.item?.button else { throw CocoaError(.fileReadNoSuchFile) }
+            button.performClick(nil)
+            try await pause(370, "popover")
+            guard delegate.popover.isShown, let panel = delegate.popover.contentViewController?.view.window else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            try await PreviewRecorder().record(
+                window: panel, content: delegate.popover.contentViewController?.view,
+                to: directory.appending(path: "popover-\(mode).mp4")
+            ) {
+                try await pause(450, "popover refresh")
+                await model.accounts.read("codex") {
+                    try await pause(280, "popover success")
+                    sample.windows = source.windows
+                    return sample
+                }
+                model.monitor.preview([systemSample(64)])
+                try await pause(850, "close")
+            }
+            await model.accounts.read("codex") {
+                try await pause(85, "close during refresh")
+                delegate.popover.close()
+                try await pause(310, "response while closed")
+                sample.windows = [
+                    Quota.Window(name: "每周", used: 39, reset: week.reset, minutes: 10080, scope: "codex")!
+                ]
+                return sample
+            }
+            try await pause(360, "menu bar")
+            guard !delegate.popover.isShown, !model.popoverVisible, model.codexWeek?.remaining == 61 else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            if let status = button.window {
+                try await PreviewRecorder().record(
+                    window: status, content: button, to: directory.appending(path: "status-\(mode).mp4")
+                ) {
+                    try await pause(470, "open")
+                    button.performClick(nil)
+                    try await pause(800, "close")
+                    guard delegate.popover.isShown, model.popoverVisible, model.codexWeek?.remaining == 61 else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    button.performClick(nil)
+                    try await pause(360, "settled")
+                    guard !delegate.popover.isShown, !model.popoverVisible else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                }
+            } else {
+                print("A separate status window is unavailable for capture.")
+            }
+        }
+    }
+#endif

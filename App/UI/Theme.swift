@@ -1,0 +1,409 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    var nekoReduceMotion: Bool {
+        accessibilityReduceMotion || Layout.previewReducedMotion
+    }
+}
+
+enum Layout {
+    #if DEBUG
+        nonisolated static let previewReducedMotion = ProcessInfo.processInfo.environment["NEKO_MOTION"] == "reduced"
+    #else
+        nonisolated static let previewReducedMotion = false
+    #endif
+    static let minWidth: CGFloat = 868
+    static let minHeight: CGFloat = 590
+    static let window = CGSize(width: 1100, height: 805)
+    static let tiny: CGFloat = 4
+    static let small: CGFloat = 8
+    static let medium: CGFloat = 12
+    static let regular: CGFloat = 16
+    static let large: CGFloat = 20
+    static let section: CGFloat = 24
+    static let inset: CGFloat = 32
+    static let corner: CGFloat = 16
+    static let sidebar: CGFloat = 194
+    static let maxDetail: CGFloat = 1060
+    static let symbol: CGFloat = 20
+    static let compactSymbol: CGFloat = 16
+    static let chartHeight: CGFloat = 134
+    static let amountWidth: CGFloat = 104
+    static let tokenWidth: CGFloat = 96
+    static let selectorWidth: CGFloat = 132
+    static let hero: Font = .system(size: 54, weight: .bold).monospacedDigit()
+    static let heroUnit: Font = .system(size: 25, weight: .semibold)
+    static let reading: Font = .system(size: 46, weight: .bold).monospacedDigit()
+    static let buttonSize: CGFloat = 32
+    static let inspectorWidth: CGFloat = 304
+    static let iconTile: CGFloat = 32
+    static let tileCorner: CGFloat = 9
+    static let stat: Font = .system(size: 22, weight: .semibold, design: .rounded)
+    static let heading: Font = .system(size: 16, weight: .semibold)
+    static let row: Font = .system(size: 14, weight: .medium)
+    static let label: Font = .system(size: 12, weight: .medium)
+    static let detail: Font = .system(size: 12)
+    static let value: Font = .system(size: 14, weight: .semibold).monospacedDigit()
+    static let cardInset: CGFloat = 18
+    static let track: CGFloat = 6
+    static let menuWidth: CGFloat = 366
+    static let panelInset: CGFloat = 18
+    static let menuHero: Font = .system(size: 27, weight: .semibold, design: .rounded)
+    static let menuStat: Font = .system(size: 20, weight: .semibold, design: .rounded)
+    static let ease = Animation.easeInOut(duration: 0.16)
+    static let press = Animation.easeOut(duration: 0.09)
+    static let expand = Animation.easeInOut(duration: 0.22)
+    static let readingChange = Animation.easeInOut(duration: 0.24)
+    static let fadeDuration = 0.12
+    static let advanceDuration = 0.16
+    static let fade = Animation.easeOut(duration: fadeDuration)
+    static let blink: Duration = .milliseconds(200)
+    static let loadingDelay: Duration = .milliseconds(180)
+}
+
+extension Agent {
+    var tint: Color {
+        switch self {
+        case .claude: Color(.inkClay)
+        case .codex: Color(.inkBlue)
+        case .agy: Color(.inkTeal)
+        case .pi: Color(.inkViolet)
+        case .dsh: Color(.inkAzure)
+        case .zcode: Color(.inkPlum)
+        case .kimi: Color(.inkPink)
+        case .opencode: Color(.inkSlate)
+        case .hermes: Color(.inkAmber)
+        case .cursor: Color(.inkIndigo)
+        case .workbuddy: Color(.inkLeaf)
+        }
+    }
+    static func modelMark(_ raw: String) -> Agent? {
+        guard let name = raw.lowercased().split(separator: "/").last else { return nil }
+        if name.hasPrefix("claude-") { return .claude }
+        if name.hasPrefix("deepseek-") { return .dsh }
+        if name.hasPrefix("kimi-") || ["k3", "k3-256k", "k3.1-pro"].contains(String(name)) { return .kimi }
+        return nil
+    }
+
+    var logo: ImageResource {
+        switch self {
+        case .claude: .claudeCode
+        case .codex: .codex
+        case .agy: .antigravity
+        case .pi: .pi
+        case .dsh: .deepSeek
+        case .zcode: .zCode
+        case .kimi: .kimi
+        case .opencode: .openCode
+        case .hermes: .hermes
+        case .cursor: .cursor
+        case .workbuddy: .workBuddy
+        }
+    }
+}
+
+struct AgentMark: View {
+    let agent: Agent
+    var size: CGFloat = Layout.symbol
+
+    var body: some View {
+        Image(agent.logo).resizable().renderingMode(.template)
+            .scaledToFit().frame(width: size, height: size)
+            .foregroundStyle(agent.tint).accessibilityHidden(true)
+    }
+}
+
+struct Surface<Content: View>: View {
+    var inset: CGFloat = Layout.cardInset
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content
+            .padding(inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.surface), in: RoundedRectangle(cornerRadius: Layout.corner))
+            .overlay {
+                RoundedRectangle(cornerRadius: Layout.corner)
+                    .strokeBorder(.primary.opacity(0.075), lineWidth: 0.8)
+            }
+            .shadow(color: .black.opacity(0.025), radius: Layout.tiny, y: 2)
+    }
+}
+
+struct SectionTitle: View {
+    let title: String
+    var detail: String? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Layout.small) {
+            Text(title).font(Layout.heading)
+            if let detail { Text(detail).font(Layout.detail).foregroundStyle(Color(.muted)) }
+        }
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+enum Format {
+    static func date(_ day: Date, year: Bool = false) -> String {
+        let date = day.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_Hans_CN")))
+        return year ? "\(Calendar.current.component(.year, from: day))年" + date : date
+    }
+
+    static func shortDate(_ day: Date, monthly: Bool = false) -> String {
+        let parts = Calendar.current.dateComponents([.month, .day], from: day)
+        return monthly ? "\(parts.month!)月" : "\(parts.month!)/\(parts.day!)"
+    }
+
+    static func range(_ dates: ClosedRange<Date>) -> String {
+        let first = dates.lowerBound, last = dates.upperBound
+        if Calendar.current.isDate(first, equalTo: last, toGranularity: .year) {
+            return "\(Calendar.current.component(.year,from:first))年 \(shortDate(first)) – \(shortDate(last))"
+        }
+        let style = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits).locale(
+            Locale(identifier: "zh_CN"))
+        return first.formatted(style) + " – " + last.formatted(style)
+    }
+
+    static func clock(_ date: Date) -> String {
+        date.formatted(
+            .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
+    }
+
+    static func tokens(_ value: Int) -> String {
+        if value < 10_000 { return value.formatted() }
+        let divisor = value >= 100_000_000 ? 100_000_000.0 : 10_000.0
+        let amount = Double(value) / divisor
+        let text = amount.formatted(.number.precision(.fractionLength(0...(amount >= 100 ? 1 : 2))))
+        return text + (divisor == 10_000 ? "万" : "亿")
+    }
+
+    static func dollars(_ amount: Double) -> String {
+        if amount > 0 && amount < 0.01 { return "<$0.01" }
+        return "$" + amount.formatted(.number.precision(.fractionLength(2)))
+    }
+
+    static func requests(_ usage: Usage) -> String {
+        usage.requests.formatted() + (usage.aggregates > 0 ? " 条记录" : " 次请求")
+    }
+
+    static func cost(_ usage: Usage) -> String {
+        guard usage.hasPrice || usage.requests == 0 else { return "未定价" }
+        if usage.partial && usage.cost < 0.01 {
+            return "≥ $" + usage.cost.formatted(.number.precision(.fractionLength(2...9)))
+        }
+        return (usage.partial ? "≥ " : "") + dollars(usage.cost)
+    }
+
+    static func percent(_ ratio: Double) -> String {
+        if ratio > 0 && ratio < 0.001 { return "<0.1%" }
+        if ratio < 1 && ratio > 0.999 { return ">99.9%" }
+        return ratio.formatted(.percent.precision(.fractionLength(0...1)))
+    }
+}
+
+struct PressFeedback: ButtonStyle {
+    @Environment(\.nekoReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    var corner = Layout.tileCorner
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                .primary.opacity(configuration.isPressed ? 0.09 : hovering && enabled ? 0.045 : 0),
+                in: RoundedRectangle(cornerRadius: corner)
+            )
+            .onHover { hovering = $0 }
+            .opacity(enabled ? 1 : 0.45)
+            .animation(reduceMotion ? nil : Layout.press, value: hovering)
+            .animation(reduceMotion ? nil : Layout.press, value: configuration.isPressed)
+    }
+}
+
+struct MarkTile: View {
+    let agent: Agent?
+    var size: CGFloat = Layout.iconTile
+    var fallback = "cpu"
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: Layout.tileCorner).fill(Color(.inset))
+            if let agent {
+                AgentMark(agent: agent, size: size * 0.65)
+            } else {
+                Image(systemName: fallback).font(.system(size: size * 0.5)).foregroundStyle(Color(.muted))
+            }
+        }.frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+// Keep the native buttons and focus ring, moving only the selection background.
+struct Segments<Value: Hashable, Label: View>: View {
+    let values: [Value]
+    @Binding var selection: Value
+    var height: CGFloat = 27
+    @ViewBuilder var label: (Value) -> Label
+    @Environment(\.nekoReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Namespace private var highlight
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(values, id: \.self) { value in
+                let selected = value == selection
+                Button {
+                    selection = value
+                } label: {
+                    label(value)
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Color.primary : Color(.muted))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: height - 4)
+                        .contentShape(Capsule())
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(Color(.selection))
+                                    .overlay(
+                                        Capsule().strokeBorder(.primary.opacity(contrast == .increased ? 0.5 : 0.04))
+                                    )
+                                    .shadow(color: .black.opacity(0.09), radius: 1.5, y: 1)
+                                    .matchedGeometryEffect(id: "selection", in: highlight)
+                            }
+                        }
+                }
+                .buttonStyle(PressFeedback(corner: height / 2))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Color(.inset), in: Capsule())
+        .animation(reduceMotion ? nil : Layout.ease, value: selection)
+    }
+}
+
+extension Format {
+    static func tokenReading(_ count: Int) -> (number: String, unit: String) {
+        let text = tokens(count)
+        if let suffix = text.last, suffix == "万" || suffix == "亿" {
+            return (String(text.dropLast()), String(suffix) + " Token")
+        }
+        return (text, "Token")
+    }
+}
+
+struct ScanButton: View {
+    @Environment(AppModel.self) private var app
+    @State private var waiting = false
+    @State private var completed = false
+    var toolbar = false
+
+    private var title: String { app.page == .limits && toolbar ? "重读本机额度" : "刷新本地用量" }
+    private var problem: Bool { app.scanError != nil || app.snapshot.incomplete }
+    private var help: String {
+        var lines = [title + "  ⌘R"]
+        if let time = app.snapshot.scannedAt { lines.append("上次扫描  " + Format.observed(time, now: app.now)) }
+        if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
+            lines.append("最近用量  " + Format.observed(latest, now: app.now))
+        }
+        if let error = app.scanError { lines.append(error) }
+        if app.snapshot.incomplete { lines.append("部分记录未能读取，可在设置中查看数据来源。") }
+        return lines.joined(separator: "\n")
+    }
+
+    var body: some View {
+        Button {
+            app.refresh()
+            completed = true
+        } label: {
+            ZStack {
+                Image(
+                    systemName: problem
+                        ? "exclamationmark.triangle" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
+                )
+                .foregroundStyle(problem ? Color(.inkLow) : Color.primary).opacity(waiting ? 0 : 1)
+                if waiting { ProgressView().controlSize(.small) }
+            }
+            .frame(width: toolbar ? 20 : 24, height: 24)
+            .contentShape(Rectangle())
+        }
+        .disabled(app.isScanning)
+        .help(help)
+        .accessibilityLabel(title)
+        .accessibilityValue(app.isScanning ? "正在扫描" : help)
+        .task(id: app.isScanning) {
+            if app.isScanning {
+                try? await Task.sleep(for: Layout.loadingDelay)
+                if !Task.isCancelled { waiting = true }
+            } else {
+                waiting = false
+                if completed {
+                    try? await Task.sleep(for: .milliseconds(850))
+                    if !Task.isCancelled { completed = false }
+                }
+            }
+        }
+    }
+}
+
+struct SwitchRow: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    init(_ title: String, isOn: Binding<Bool>) {
+        self.title = title
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title).font(.body).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch).controlSize(.small).tint(.accentColor)
+        .frame(minHeight: Layout.section)
+    }
+}
+
+struct InfoRow: View {
+    let title: String
+    let value: String
+
+    init(_ title: String, value: String) {
+        self.title = title
+        self.value = value
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Layout.medium) {
+            Text(title).fixedSize()
+            Spacer(minLength: 0)
+            Text(value).foregroundStyle(Color(.muted)).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.body)
+        .frame(minHeight: Layout.large)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// Reveal the new value in place. Drawing the outgoing number over the
+// incoming one briefly creates a third, unreadable number.
+extension View {
+    func reveal<Value: Equatable & Sendable>(on value: Value, reduced: Bool) -> some View {
+        modifier(ReadingFade(value: value, reduced: reduced))
+    }
+}
+
+private struct ReadingFade<Value: Equatable & Sendable>: ViewModifier {
+    let value: Value
+    let reduced: Bool
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: 1.0, trigger: reduced ? nil : value) { view, opacity in
+            view.opacity(opacity)
+        } keyframes: { _ in
+            MoveKeyframe(reduced ? 1.0 : 0.55)
+            LinearKeyframe(1.0, duration: Layout.fadeDuration)
+        }
+    }
+}
