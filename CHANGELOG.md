@@ -1,45 +1,45 @@
-# Neko 更新记录
+# Neko changelog
 
 ## 0.4.0
 
-- 新增通用 DMG 安装包。打开镜像后将 Neko 拖入「应用程序」即可安装，原生支持 Apple 芯片和 Intel Mac。保留 ZIP 下载及应用内更新。
-- 连接服务优先展示本机已经使用的客户端。确认后，Codex 和 Antigravity 通过官方 CLI 立即查询。Antigravity 的状态栏配置移入接入方式。
-- 联网额度默认每 3 分钟刷新，可全局选择 1、3、5、10、15 分钟或手动。旧账户需要重新确认联网授权。DeepSeek 和 GLM 支持选择本机环境变量中的 API Key。
-- 本地用量默认按文件变化增量刷新，保留已有的定时或手动设置。
-- 菜单栏加载时猫眼会左右看。弹层隐藏空卡片，服务连接入口保留在主窗口。网速首次显示后，漏采、换网和离线时保留原位置。
-- 内存曲线随系统压力变色，压力很高时曲线末端轻微明暗变化。剩余额度低于 15% 时，进度条与圆环改为琥珀色。开启「减少动态效果」后使用静态提示。
+- Install Neko from a universal disk image. Open `Neko-macOS-universal.dmg` and drag `Neko.app` to Applications. The same installer runs natively on Apple silicon and Intel Macs. ZIP downloads and in-app updates remain available.
+- The connection picker lists detected clients first. Once you approve a connection, Neko checks Codex or Antigravity quotas immediately through the official CLI. Antigravity's optional status line setup is now in the connection details.
+- Online quota checks default to every 3 minutes. Choose 1, 3, 5, 10, or 15 minutes, or refresh manually. The setting applies to all connected accounts. Existing accounts need your approval before background checks begin. DeepSeek and GLM can use API keys from environment variables available to Neko.
+- Local usage now refreshes incrementally when log files change. Neko preserves your existing scheduled or manual refresh setting.
+- The menu bar cat glances sideways while loading. The popover hides empty cards, and you can connect services from the main window. Once network speeds appear, they keep their place during missed samples, network changes, and disconnections.
+- The memory graph changes color with system pressure. At critical pressure, a subtle halo pulses at the end of the line. Quota bars and rings turn amber below 15% remaining. With Reduce Motion enabled, these cues stay still.
 
 ## 0.3.1
 
-- 修复 Mac 跨过午夜时 Neko 可能意外退出的问题。修改系统时间或切换时区时，也会在主线程刷新日期和用量。
-- 新安装包中的应用统一命名为 `Neko.app`，保留原有应用标识、数据和更新通道。
+- Fixed a crash that could occur when the Mac crossed midnight. Neko also refreshes dates and usage on the main thread after changes to the system clock or time zone.
+- New downloads use the filename `Neko.app`. The bundle identifier, local data, and update channel are unchanged.
 
-从 0.3.0 在应用内更新会保留原文件名 `Neko Monitor.app`。如需统一名称，请退出应用，确认同一目录没有其他 `Neko.app` 后再改名。手动安装时请先退出旧版，确认新版可用后再移走旧版。安装路径变化后，已配置的 Claude Code 或 Antigravity 状态栏命令需要重新复制。
+**Upgrading from 0.3.0.** In-app updates keep the filename `Neko Monitor.app`. To rename it, quit Neko and first check that the same folder contains no other `Neko.app`. For a manual upgrade, quit the old version and keep it until you have confirmed the new one works. If the app path changes, copy the status line commands again for Claude Code or Antigravity.
 
-适用于 macOS 15 及以上的 Apple Silicon 和 Intel Mac。下载 `Neko-macOS.zip` 和 `SHA256SUMS`，在同一目录执行 `shasum -a 256 -c SHA256SUMS` 校验。本版使用 ad hoc 签名，未经 Apple 公证。首次打开如遇提示，请核对来源后参阅 [Apple 的说明](https://support.apple.com/102445)。
+**Installation.** Requires macOS 15 or later on Apple silicon or Intel. Download `Neko-macOS.zip` and `SHA256SUMS` into the same folder and run `shasum -a 256 -c SHA256SUMS` there. This build is ad hoc signed and has not been notarized by Apple. If macOS blocks the first launch, verify the source and follow [Apple's guidance](https://support.apple.com/102445).
 
 ## 0.3.0
 
-适用于 macOS 15 及以上的 Apple Silicon 和 Intel Mac。下载 `Neko-macOS.zip` 和 `SHA256SUMS`，在同一目录运行 `shasum -a 256 -c SHA256SUMS` 核对后解压，将 `Neko Monitor.app` 移到「应用程序」。本版使用 ad hoc 签名，未经 Apple 公证。首次打开如遇提示，请核对来源后参阅 [Apple 的说明](https://support.apple.com/102445)。
+**Installation.** Requires macOS 15 or later on Apple silicon or Intel. Download `Neko-macOS.zip` and `SHA256SUMS` into the same folder. Run `shasum -a 256 -c SHA256SUMS` there, then unzip the archive and move `Neko Monitor.app` to Applications. This build is ad hoc signed and has not been notarized by Apple. If macOS blocks the first launch, verify the source and follow [Apple's guidance](https://support.apple.com/102445).
 
-- TokenScope 更名为 Neko。首次请手动安装，新应用会复制旧版偏好、账户配置、Cursor 导入和额度快照，旧目录保留。密钥按账户确认后迁移，状态栏命令需重新复制。
-- 黑猫旁默认显示 Codex 每周剩余和网络上传、下载速率。点开弹层可查看今日用量、其他账户和整机状态。
-- 新增 CPU、内存和网络的 60 秒趋势，最小窗口也可同时查看。可分别选择菜单栏和弹层显示的指标，支持关闭采样及系统「减少动态效果」。
-- 通过 Rosetta 打开时按整机页大小计算内存，并使用原生更新助手。
-- 用量总览支持 11 个客户端。总览与明细默认今天，按客户端堆叠的趋势和 Token 构成分别默认 30 天。年度活动和每周习惯常驻展开。按日下钻可返回，CSV 沿用顶部总览的筛选。
-- 改用适配系统蒙版的黑猫图标。修正快速切换账户时的文字重叠，并将 CPU 与内存分组供旁白读取。
-- 额度页集中管理账户，可置顶、暂停、恢复、移除和调整周期显示。确认后可通过本机官方 Codex 查询当前账号。套餐与周期以来源为准。
-- 按单次请求核对缓存与长上下文加价，区分未定价、免费和日志金额。首次启动重建用量索引。费率调整时按原事件时间重算估算部分。
+- Renamed TokenScope to Neko. Install Neko manually the first time. Neko copies preferences, account settings, Cursor imports, and quota snapshots while preserving the original directory. Approve key transfers for each account and copy the status line commands again.
+- The menu bar shows the remaining weekly Codex quota and upload and download speeds beside the cat by default. Click the cat to see today's usage, other accounts, and system activity.
+- Added 60-second CPU, memory, and network graphs that fit together even at the smallest window size. Choose metrics separately for the menu bar and popover, or turn sampling off. Neko respects the system Reduce Motion setting.
+- When running under Rosetta, Neko uses the host page size to calculate memory usage and launches the native update helper.
+- The dashboard supports 11 clients. The overview and breakdown default to today. The usage trend stacks values by client, and both the trend and token composition default to 30 days with independent date controls. Annual activity and weekly habits stay visible. You can return from a day’s details, and CSV exports use the overview filters.
+- Updated the cat icon to fit the macOS icon mask. Fixed overlapping text when switching accounts quickly and grouped CPU and memory readings for VoiceOver.
+- Manage accounts on the Quotas page. Pin, pause, resume, or remove accounts and customize which quota periods appear. With your approval, Neko can query the current account through the official local Codex client. Plan names and quota periods come from the provider.
+- Cost estimates now account for caching and long-context surcharges per request. Neko distinguishes requests with unknown prices, free requests, and costs recorded in logs. The usage index rebuilds on first launch. When rates change, Neko recalculates estimates using the rates that applied at the time of each event.
 
 ## 0.2.1
 
-- 支持在应用内检查更新。默认自动检查，可在设置中关闭，或开启自动下载与安装。
-- 使用独立的更新助手，验证更新清单、应用标识和安装包签名。
-- 首次使用带更新功能的版本需要手动安装。请先退出旧版，再打开新版。
+- Added in-app update checks. Automatic checks are on by default. In Settings, you can turn them off or enable automatic downloads and installation.
+- A separate update helper verifies the update feed, app identity, and package signature.
+- Install the first version with in-app updates manually. Quit the old app before opening the new one.
 
 ## 0.2.0
 
-- 修正 Codex 的压缩响应、Pi 的分支复制和 Antigravity CLI 检查点计数。
-- 新增 DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent、Cursor 和 WorkBuddy 的用量支持。
-- 支持昨天、自定日期、按月查看、跨客户端核对模型和查看计价依据。
-- 首次打开会重新扫描本机用量，旧版索引保留。
+- Corrected usage counts for Codex compaction responses, copies of branched Pi sessions, and Antigravity CLI checkpoints.
+- Added usage tracking for DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, Cursor, and WorkBuddy.
+- Added filters for yesterday, custom dates, and monthly views. Compare model usage across clients and inspect how costs were calculated.
+- The first launch rescans local usage and preserves the previous index.

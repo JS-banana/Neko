@@ -37,7 +37,7 @@ TokenScope 用户先退出旧版，再手动安装一次 Neko。将 `Neko.app` �
 
 ## 准备本地候选
 
-1. 在 [Base.xcconfig](../Config/Base.xcconfig) 确认版本号，严格递增构建号。在 [CHANGELOG.md](../CHANGELOG.md) 顶部写同名的 `## X.Y.Z` 章节。先提交变更再从干净检出打包。以下命令以 0.4.0 为例，使用新的输出目录。
+1. 在 [Base.xcconfig](../Config/Base.xcconfig) 确认版本号，严格递增构建号。[CHANGELOG.md](../CHANGELOG.md) 全文用英文维护，新版本写在顶部，标题为 `## X.Y.Z`。先提交变更再从干净检出打包。以下命令以 0.4.0 为例，使用新的输出目录。
 2. 运行完整检查。源码来自干净 Git 检出且不存在 `Config/Local.xcconfig` 时，打包器会在签名前写入 `NekoSourceRevision`。未提交的工作区或没有 Git 历史的源码仍可本地构建，但不具备正式发布所需的提交标识。
 
    ```sh
