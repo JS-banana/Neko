@@ -13,7 +13,7 @@ Neko 是本地优先的 macOS 菜单栏应用。客户端日志回答“用了�
 | 菜单栏、弹层或系统图表 | [MonitorPreferences](../Core/MonitorPreferences.swift) → [SystemMonitor](../Core/SystemMonitor.swift) → [StatusArtwork](../App/Platform/StatusArtwork.swift)、[MenuPanel](../App/UI/MenuPanel.swift)、[SystemPage](../App/UI/SystemPage.swift) | [采样与布局](../Tests/MonitorTests.swift)、[计数器](../Tests/SystemCounterTests.swift) |
 | 升级、迁移或分发 | [LegacyMigration](../Core/LegacyMigration.swift)、[MacUpdates](../Core/MacUpdates.swift)、[更新助手](../MacUpdater/main.m)、[发布流程](UPDATES.md) | [迁移](../Tests/MigrationTests.swift)、[更新](../Tests/UpdateTests.swift)、[打包与发布](../scripts/test_updates.py) |
 
-当前功能与安装方式见[项目首页](../README.zh.md)，版本变化见[英文更新记录](../CHANGELOG.md)。[首版设计档案](PLAN.md)保留早期决策和素材。分支、待合入任务、构建及公开版本分别查 Git、[PR](https://github.com/JS-banana/Neko/pulls)、[Actions](https://github.com/JS-banana/Neko/actions) 和 [Releases](https://github.com/JS-banana/Neko/releases)。
+功能和安装方式见[项目首页](../README.zh.md)，版本变化见[更新记录](../CHANGELOG.md)。待合入的改动、构建结果和公开版本分别见 [PR](https://github.com/JS-banana/Neko/pulls)、[Actions](https://github.com/JS-banana/Neko/actions) 和 [Releases](https://github.com/JS-banana/Neko/releases)。
 
 ## 界面与调度
 
@@ -51,7 +51,8 @@ Neko 是本地优先的 macOS 菜单栏应用。客户端日志回答“用了�
 - `history` 只在内存保留最近 60 秒、最多 64 个原始样本。图表留出实际中断，使用 `ContinuousClock` 计入睡眠时间。`statusSample` 供读数显示，同一链路短暂漏采时可保留距最近有效采样不超过 4.5 秒的速度。路径通知先复查物理接口，确认离线、换网或计数器回退时弃用旧速度。
 - 核对菜单时区分首次缺失、漏采和真实零值。网速首次显示后，恢复和离线图标占用同一位置。空间不足先缩短速率单位，再收起次要指标和主读数。实际可见性要在桌面核实，不能只看 `NSStatusItem.isVisible`。
 - 内存曲线高度表示已用比例，颜色表示系统当前压力。警告用琥珀色，严重用珊瑚色，未知状态不推断。低额度通过进度条、圆环或数字提示。保留悬停和辅助功能说明。
-- 首次扫描或等待缺失读数超过 180 毫秒时移动瞳孔，加载结束即停。点击只眨眼一次。严重压力时仅曲线端点的光晕变化。减少动态效果时保留静态信息，Dock 图标始终静止。
+- `StatusArtwork` 按[单色猫图标](../App/Resources/Assets.xcassets/NekoCat.imageset/NekoCat.svg)的 40 × 32 坐标绘制菜单栏图案。[Dock 图标](../App/Resources/AppIcon.icon/icon.json)始终静止。
+- 首次扫描或等待缺失读数超过 180 毫秒时移动瞳孔，加载结束即停。点击只眨眼一次。严重压力时仅曲线端点的光晕变化。减少动态效果时保留静态信息。
 - 弹层右上角依次打开今日总览、刷新本机用量和退出 Neko。左上角菜单提供设置、额度、系统状态及用量显示选项。缺失的订阅、用量和费用收起，真实的 0% 和零网速保留。服务连接在主窗口完成。
 
 ## 身份、存储与回退
@@ -92,8 +93,8 @@ Neko 以非沙盒方式只读访问客户端记录，Release 启用 Hardened Run
 
 - [界面预览](../App/Previews.swift)检查浅色、深色、默认外框和最小外框（868 × 590 pt），覆盖缺失数据、恢复、关闭驻留、后台日期通知和重开。[动效回放](../App/PreviewMotion.swift)先跟随系统偏好，再强制减少动态效果。若系统已经开启，两次都减少动效。检查刷新失败与恢复、切号、中断、下钻与返回的中间帧。
 - macOS 26 以上有两种备用回放。`view-` 录制本进程视图，`artwork-` 录制菜单栏模板图。两者都不能证明系统实际合成效果。交互验收要在真实开发窗口检查焦点、鼠标、键盘、辅助功能、导入与 CSV。使用合成数据和独立测试身份，先核对实际写入位置，避免修改在用应用或用户数据。
-- [采样测量](../App/PreviewPerformance.swift)使用真实整机计数器，关闭用量扫描和额度查询。检查每段首尾的界面状态与采样需求是否匹配。短测、模拟休眠和合成换网只覆盖对应路径。索引扫描、真实网络、实体 Intel 设备、最低系统和线上升级要分别验证。
-- 仅改 Markdown、设计档案或文档图片时，按[工作流路径规则](../.github/workflows/macOS.yml)核对是否跳过 CI。检查本地链接、锚点、图片、双语说明和示例命令。修改版本标题时用 `scripts/updates.py` 的 `release_notes` 核对实际提取结果。
+- [采样测量](../App/PreviewPerformance.swift)使用真实整机计数器，关闭用量扫描和额度查询。核对每段首尾的界面状态与采样需求。用同一轮的 `bar` 减去 `off`，记录进程 CPU 和内存增量、架构和时长。一小时常驻趋势单独报告。索引扫描、真实休眠与换网、实体 Intel 设备、最低系统和线上升级要分别验证。
+- 纯文档改动按[工作流路径规则](../.github/workflows/macOS.yml)核对是否跳过 CI。检查本地链接、锚点、图片、双语说明和示例命令。修改版本标题时用 `scripts/updates.py` 的 `release_notes` 核对实际提取结果。
 
 ### 在 Apple Silicon 上补测 Intel 架构
 
