@@ -12,22 +12,22 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview.png" alt="Neko usage dashboard showing today’s token usage, estimated API costs, cache hit rate, per-tool breakdown, and 30-day trend">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/overview-dark.png">
+  <img src="docs/images/readme/overview.png" alt="Neko usage dashboard showing today’s token usage, estimated API costs, cache hit rate, per-tool breakdown, and 30-day trend">
 </picture>
 
 <p align="center"><sub>
-  <a href="docs/images/overview.png">Light</a> ·
-  <a href="docs/images/overview-dark.png">Dark</a> ·
-  <a href="docs/images/menu.png">Menu bar</a> ·
-  <a href="docs/images/activity.png">Activity</a> ·
-  <a href="docs/images/system.png">System</a> ·
+  <a href="docs/images/readme/overview.png">Light</a> ·
+  <a href="docs/images/readme/overview-dark.png">Dark</a> ·
+  <a href="docs/images/readme/menu.png">Menu bar</a> ·
+  <a href="docs/images/readme/activity.png">Activity</a> ·
+  <a href="docs/images/readme/system.png">System</a> ·
   Sample data from a development build
 </sub></p>
 
 ## Usage & costs
 
-Neko tracks 11 coding tools — reading local logs automatically from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy, and importing CSV or JSON exports for Cursor under **Settings → Local Usage** (设置 → 本机用量).
+Neko automatically reads local logs from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy, and imports CSV or JSON exports from Cursor under **Settings → Local Usage** (设置 → 本机用量).
 
 - **Breakdowns & trends.** Filter by date range, tool, or model to see what drove a spike, review 30-day trends and a 365-day activity heatmap, and export filtered results to CSV.
 - **API-equivalent cost estimates.** Honors logged costs when available and estimates the rest using public API rates so you can compare spend across tools. Actual subscription bills may differ.
@@ -35,7 +35,7 @@ Neko tracks 11 coding tools — reading local logs automatically from Claude Cod
 
 ## Quotas & menu bar
 
-![Neko Quotas view showing Codex, Claude Code, and Antigravity subscription limits, a DeepSeek API balance, and the menu bar preview](docs/images/limits.png)
+![Neko Quotas view showing Codex, Claude Code, and Antigravity subscription limits, a DeepSeek API balance, and the menu bar preview](docs/images/readme/limits.png)
 
 Pin a weekly quota and live network speeds beside the black cat in your menu bar. Click the cat anytime for a compact popover with today’s usage, active quotas, and system vitals.
 
@@ -72,4 +72,4 @@ The dev build uses a separate bundle ID and index, and skips update checks. See 
 
 Docs (中文): [Usage & pricing](docs/SOURCES.md) · [Architecture & testing](docs/ARCHITECTURE.md) · [Updates & signing](docs/UPDATES.md) · [Changelog](CHANGELOG.md)
 
-[MIT License](LICENSE) · [Third-party notices](App/Resources/ThirdPartyNotices.txt)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE) · [Third-party notices](App/Resources/ThirdPartyNotices.txt)

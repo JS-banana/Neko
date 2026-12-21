@@ -12,22 +12,22 @@
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview.png" alt="Neko 用量总览，展示今日 Token 用量、API 估算费用、缓存命中率、各工具占比与 30 天趋势">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/overview-dark.png">
+  <img src="docs/images/readme/overview.png" alt="Neko 用量总览，展示今日 Token 用量、API 估算费用、缓存命中率、各工具占比与 30 天趋势">
 </picture>
 
 <p align="center"><sub>
-  <a href="docs/images/overview.png">浅色</a> ·
-  <a href="docs/images/overview-dark.png">深色</a> ·
-  <a href="docs/images/menu.png">菜单栏弹层</a> ·
-  <a href="docs/images/activity.png">年度活动</a> ·
-  <a href="docs/images/system.png">系统状态</a> ·
+  <a href="docs/images/readme/overview.png">浅色</a> ·
+  <a href="docs/images/readme/overview-dark.png">深色</a> ·
+  <a href="docs/images/readme/menu.png">菜单栏弹层</a> ·
+  <a href="docs/images/readme/activity.png">年度活动</a> ·
+  <a href="docs/images/readme/system.png">系统状态</a> ·
   开发版截图，使用模拟数据
 </sub></p>
 
 ## 用量与费用
 
-Neko 支持 11 款编程工具：自动读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机记录；Cursor 用户在「设置 → 本机用量」导入 CSV 或 JSON 即可。
+Neko 会自动读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机记录；Cursor 用户在「设置 → 本机用量」导入 CSV 或 JSON 即可。
 
 - **明细与趋势**。按日期、客户端或模型筛选排查用量波动，查看 30 天趋势与 365 天热力图，并支持导出筛选后的 CSV。
 - **API 等价估算**。优先采用日志中的真实金额，其余按公开 API 单价折算，方便横向对比消耗；实际订阅扣费以账单为准。
@@ -35,7 +35,7 @@ Neko 支持 11 款编程工具：自动读取 Claude Code、Codex、Antigravity 
 
 ## 额度与菜单栏
 
-![Neko 额度页，展示 Codex、Claude Code 和 Antigravity 订阅额度、DeepSeek API 余额以及菜单栏预览](docs/images/limits.png)
+![Neko 额度页，展示 Codex、Claude Code 和 Antigravity 订阅额度、DeepSeek API 余额以及菜单栏预览](docs/images/readme/limits.png)
 
 把周额度和实时网速固定在菜单栏黑猫旁，抬眼可见；点开黑猫弹层，今日用量、各账户额度与整机状态一目了然。
 
@@ -72,4 +72,4 @@ make run
 
 详细文档：[用量与计价](docs/SOURCES.md) · [工程与本地验收](docs/ARCHITECTURE.md) · [更新与签名](docs/UPDATES.md) · [更新记录](CHANGELOG.md)
 
-[MIT 许可](LICENSE) · [第三方许可](App/Resources/ThirdPartyNotices.txt)
+[参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [MIT 许可](LICENSE) · [第三方许可](App/Resources/ThirdPartyNotices.txt)
