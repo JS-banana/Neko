@@ -5,20 +5,15 @@ nonisolated enum Antigravity {
         if let status = document["status"] as? String, status != "SUCCESS" { throw QuotaError.cliFailed }
         var quota = Quota(id: "agy", title: "Antigravity CLI", source: source, observed: observed)
 
-        let data = document.object("command").object("data")
+        let command = document["command"] as? LogObject
+        let data = command?["data"] as? LogObject ?? document
         let plan =
             data.string("planName") ?? data.string("plan") ?? document.string("planName") ?? document.string("plan")
         quota.plan = plan.map { String($0.prefix(64)) }
 
-        func number(_ raw: Any?) -> Double? {
-            guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(),
-                value.doubleValue.isFinite
-            else { return nil }
-            return value.doubleValue
-        }
-
-        func add(_ item: [String: Any], group: String, id: String) {
+        func add(_ item: LogObject, id: String, label: String = "") {
             guard item["disabled"] as? Bool != true else { return }
+            let group = id.hasPrefix("gemini-") ? "Gemini" : id.hasPrefix("3p-") ? "Claude / GPT" : label
             let period = item["window"] as? String ?? id
             let window: String
             if period.hasSuffix("weekly") {
@@ -31,21 +26,19 @@ nonisolated enum Antigravity {
             let name = String((group.isEmpty ? window : group + " · " + window).prefix(80))
             var reset = Timestamp.parse(item["reset_time"] as? String ?? item["resetTime"] as? String)
             if reset == nil, let raw = item["reset_in_seconds"], !(raw is NSNull) {
-                guard let seconds = number(raw), seconds >= 0,
+                guard let seconds = quotaNumber(raw), seconds >= 0,
                     seconds < 4_102_444_800 - observed.timeIntervalSince1970
                 else { return }
                 reset = observed.addingTimeInterval(seconds)
             }
-            if let fraction = number(item["remaining_fraction"] ?? item["remainingFraction"]),
+            if let fraction = quotaNumber(item["remaining_fraction"] ?? item["remainingFraction"]),
                 (0...1).contains(fraction),
                 let reading = Quota.Window(
                     name: name, used: (1 - fraction) * 100, reset: reset, scope: String(id.prefix(96))),
                 !quota.windows.contains(where: { $0.id == reading.id })
             {
                 quota.windows.append(reading)
-            } else if let amount = number(item["remaining_amount"] ?? item["remainingAmount"]),
-                amount.isFinite, amount >= 0
-            {
+            } else if let amount = quotaNumber(item["remaining_amount"] ?? item["remainingAmount"]), amount >= 0 {
                 if quota.allowances == nil { quota.allowances = [] }
                 quota.allowances?.append(.init(name: name, remaining: amount, reset: reset))
             }
@@ -53,23 +46,16 @@ nonisolated enum Antigravity {
 
         if let local = document["quota"] as? [String: [String: Any]] {
             for id in local.keys.sorted().prefix(24) {
-                let name = id.hasPrefix("gemini-") ? "Gemini" : id.hasPrefix("3p-") ? "Claude / GPT" : ""
-                if let item = local[id] { add(item, group: name, id: id) }
+                if let item = local[id] { add(item, id: id) }
             }
         } else {
-            if let command = document["command"] as? [String: Any], command["name"] as? String != "usage" {
-                throw QuotaError.cliFailed
-            }
-            let command = document["command"] as? [String: Any]
-            let data = command?["data"] as? [String: Any] ?? document
+            if let command, command["name"] as? String != "usage" { throw QuotaError.cliFailed }
             guard let groups = data["groups"] as? [[String: Any]] else { throw QuotaError.cliFailed }
             for group in groups.prefix(12) {
                 let buckets = group["buckets"] as? [[String: Any]] ?? []
+                let label = group["name"] as? String ?? ""
                 for item in buckets.prefix(10) {
-                    let id = item["id"] as? String ?? ""
-                    let label = group["name"] as? String ?? ""
-                    let name = id.hasPrefix("gemini-") ? "Gemini" : id.hasPrefix("3p-") ? "Claude / GPT" : label
-                    add(item, group: name, id: id)
+                    add(item, id: item["id"] as? String ?? "", label: label)
                 }
             }
         }

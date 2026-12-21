@@ -67,7 +67,7 @@ struct LimitsPage: View {
                 Button("连接并查询") { app.authorizeAndQuery(row.id) }
                 Button("仅查一次") {
                     Task {
-                        await app.accounts.query(row)
+                        await app.accounts.query(row, mode: .once)
                         app.updateClock()
                     }
                 }

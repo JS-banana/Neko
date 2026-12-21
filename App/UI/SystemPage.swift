@@ -262,7 +262,6 @@ struct SystemGraph: View {
     }
 }
 
-// The solid endpoint stays readable while only the surrounding halo fades.
 private struct PressureHalo: View {
     @State private var bright = false
 

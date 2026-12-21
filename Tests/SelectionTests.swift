@@ -8,10 +8,13 @@ struct SelectionTests {
         #expect(selection.trendPeriod == .month && selection.compositionPeriod == .month)
         selection.trendPeriod = .week
         selection.compositionPeriod = .all
-        selection.period = .yesterday
+        selection.selectPeriod(.yesterday)
         selection.openActivityDay(Calendar.current.startOfDay(for: .now))
         selection.back()
         #expect(selection.period == .yesterday)
+        selection.openActivityDay(Calendar.current.startOfDay(for: .now))
+        selection.selectPeriod(.today)
+        #expect(selection.focus == nil && selection.backTitle == nil)
         #expect(selection.trendPeriod == .week && selection.compositionPeriod == .all)
     }
 
@@ -25,7 +28,7 @@ struct SelectionTests {
         }
         var selection = UsageSelection()
         selection.client = .codex
-        selection.period = .custom(day(4, in: east)...day(16, in: east))
+        selection.selectPeriod(.custom(day(4, in: east)...day(16, in: east)))
         selection.selectDay(day(8, in: east))
         selection.openActivityDay(day(9, in: east))
         selection.changeTimeZone(from: east.timeZone, to: west.timeZone)
@@ -51,7 +54,7 @@ struct SelectionTests {
         let rows = [row(-365, .codex), row(-364, .codex), row(-75, .codex), row(-75, .pi), row(0, .pi)]
         var selection = UsageSelection()
         selection.client = .codex
-        selection.period = .all
+        selection.selectPeriod(.all)
         selection.metric = .cost
         let initial = selection.report(in: rows, now: today)
         #expect(initial.monthly)

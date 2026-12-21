@@ -51,6 +51,10 @@ nonisolated struct SourceFile: Sendable {
         }
     }
 
+    static func isCursorCache(_ name: String) -> Bool {
+        name.hasPrefix("usage.") && (name.hasSuffix(".csv") || name.hasSuffix(".json"))
+    }
+
     static func discover(home: URL, imports: URL? = nil, only: Set<Agent>? = nil) -> (
         files: [SourceFile], status: [Agent: SourceStatus]
     ) {
@@ -136,11 +140,9 @@ nonisolated struct SourceFile: Sendable {
         }
         let cursor = home.appending(path: ".config/tokens/cursor-cache")
         collect(.cursor, cursor) { url in
-            let name = url.lastPathComponent
-            guard name.hasPrefix("usage.") else { return false }
+            guard isCursorCache(url.lastPathComponent) else { return false }
             return url.pathExtension == "json"
-                || (url.pathExtension == "csv"
-                    && !fm.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("json").path))
+                || !fm.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("json").path)
         }
         if let imports { collect(.cursor, imports) { $0.pathExtension == "scopeusage" } }
         let agy = home.appending(path: ".gemini/antigravity-cli")

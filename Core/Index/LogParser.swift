@@ -124,7 +124,6 @@ private nonisolated struct AgyRow: Decodable {
     let step_index, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens: Int?
 }
 
-// Reject implausible counters before combining data from untrusted local logs.
 nonisolated func validCount(_ value: Int?) -> Int {
     guard let value, (0...1_000_000_000).contains(value) else { return 0 }
     return value

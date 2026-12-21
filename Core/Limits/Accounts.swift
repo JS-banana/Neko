@@ -131,21 +131,24 @@ final class Accounts {
         guard let quota = row.quota else { return floor }
         let reference = max(completed[id] ?? .distantPast, quota.observed)
         var due = reference.addingTimeInterval(Double(minutes) * 60)
-        let resets = quota.windows.compactMap(\.reset) + (quota.allowances ?? []).compactMap(\.reset)
-        if let reset = resets.filter({ $0 > reference }).min() {
+        if let reset = quota.resetDates.filter({ $0 > reference }).min() {
             due = min(due, reset.addingTimeInterval(5))
         }
         return max(floor, due)
     }
 
-    func query(_ connection: Connection, background: Bool = false) async {
+    enum Query {
+        case once, refresh, scheduled
+    }
+
+    func query(_ connection: Connection, mode: Query) async {
         let id = connection.id
         guard defaults != nil, !loadFailed, !loading.contains(id), !display.excludedIDs.contains(id),
-            !background || (connection.canRefresh && display[id].queryApproved == true)
+            connection.canQuery, mode == .once || (connection.canRefresh && display[id].queryApproved == true)
         else { return }
         if let api = connection.api {
-            guard saved.contains(api), api.needsLegacyKey != true else { return }
-            await read(api.id) { try await self.client.query(api, background: background) }
+            guard saved.contains(api) else { return }
+            await read(id) { try await self.client.query(api, background: mode == .scheduled) }
         } else if connection.local == .codex {
             await read(connection.id) { try await CodexAccount.query() }
         } else if connection.local == .agy {

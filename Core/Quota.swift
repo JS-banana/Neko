@@ -91,8 +91,14 @@ nonisolated struct Quota: Codable, Equatable, Identifiable, Sendable {
         codexOrigin != nil && ["prolite", "pro", "promax"].contains(plan ?? "")
     }
 
+    private var expiresAt: Date { observed.addingTimeInterval(3600) }
+
+    var resetDates: [Date] {
+        windows.compactMap(\.reset) + (allowances ?? []).compactMap(\.reset)
+    }
+
     func activeWindows(at now: Date) -> [Window] {
-        windows.filter { ($0.reset ?? observed.addingTimeInterval(3600)) > now }
+        windows.filter { ($0.reset ?? expiresAt) > now }
     }
 
     func codexWeek(at now: Date) -> Window? {
@@ -101,18 +107,14 @@ nonisolated struct Quota: Codable, Equatable, Identifiable, Sendable {
     }
 
     func nextChange(after now: Date) -> Date? {
-        let expiration = observed.addingTimeInterval(3600)
-        var dates = windows.map { $0.reset ?? expiration }
-        dates += (allowances ?? []).map { $0.reset ?? expiration }
-        dates.append(expiration)
-        return dates.filter { $0 > now }.min()
+        (resetDates + [expiresAt]).filter { $0 > now }.min()
     }
 
     func activeAllowances(at now: Date) -> [Allowance] {
-        (allowances ?? []).filter { ($0.reset ?? observed.addingTimeInterval(3600)) > now }
+        (allowances ?? []).filter { ($0.reset ?? expiresAt) > now }
     }
 
-    func isStale(at now: Date) -> Bool { now.timeIntervalSince(observed) >= 3600 }
+    func isStale(at now: Date) -> Bool { now >= expiresAt }
     var hasData: Bool { !windows.isEmpty || !balances.isEmpty || allowances?.isEmpty == false || balanceLabel != nil }
 
     static func windowName(minutes: Int?) -> String {
@@ -122,6 +124,12 @@ nonisolated struct Quota: Codable, Equatable, Identifiable, Sendable {
         if minutes.isMultiple(of: 60) { return "\(minutes / 60) 小时" }
         return "\(minutes) 分钟"
     }
+}
+
+nonisolated func quotaNumber(_ raw: Any?) -> Double? {
+    guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID(), value.doubleValue.isFinite
+    else { return nil }
+    return value.doubleValue
 }
 
 nonisolated enum Timestamp {
@@ -171,23 +179,43 @@ nonisolated struct CodexLimits: Decodable, Sendable {
 // their projections, never account credentials or the interactive CLI.
 nonisolated enum SnapshotReader {
     static func local(home: URL, folder: URL, excluding disabled: Set<String> = []) -> [Quota] {
-        var snapshots = claude(home: home, excluding: disabled)
-        for id in ["agy", "claude"] where !disabled.contains(id) {
-            let file = folder.appending(path: id + "-limits.json")
-            guard
-                let details = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
-                details.isRegularFile == true, details.isSymbolicLink != true,
-                (details.fileSize ?? Int.max) <= 128 * 1024,
-                let data = try? Data(contentsOf: file),
-                let quota = try? JSONDecoder().decode(Quota.self, from: data), quota.id == id
-            else { continue }
-            if let index = snapshots.firstIndex(where: { $0.id == id }) {
+        var snapshots: [Quota] = []
+        func include(_ quota: Quota) {
+            if let index = snapshots.firstIndex(where: { $0.id == quota.id }) {
                 if snapshots[index].observed < quota.observed { snapshots[index] = quota }
             } else {
                 snapshots.append(quota)
             }
         }
+        if !disabled.isSuperset(of: ["claude", "hud"]) {
+            for (url, id, source) in claudeFiles(home: home) where !disabled.contains(id) {
+                guard let doc = read(url) else { continue }
+                let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                if let quota = parse(doc, id: id, title: "Claude Code", source: source, fallbackDate: modified) {
+                    include(quota)
+                }
+            }
+        }
+        for agent in capturedAgents where !disabled.contains(agent.rawValue) {
+            if let quota = try? captured(in: folder, agent: agent) { include(quota) }
+        }
         return snapshots
+    }
+
+    static let capturedAgents: [Agent] = [.agy, .claude]
+
+    static func captureURL(in folder: URL, client: String) -> URL {
+        folder.appending(path: client + "-limits.json")
+    }
+
+    static func captured(in folder: URL, agent: Agent) throws -> Quota {
+        let url = captureURL(in: folder, client: agent.rawValue)
+        guard let file = SourceFile(url, agent: agent), file.size <= 128 * 1024 else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let quota = try JSONDecoder().decode(Quota.self, from: Data(contentsOf: url))
+        guard quota.id == agent.rawValue else { throw CocoaError(.fileReadCorruptFile) }
+        return quota
     }
 
     static func capture(_ body: Data, client: String, folder: URL) throws {
@@ -209,39 +237,22 @@ nonisolated enum SnapshotReader {
         }
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let file = folder.appending(path: client + "-limits.json")
+        let file = captureURL(in: folder, client: client)
         try JSONEncoder().encode(quota).write(to: file, options: .atomic)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
-    private static func claude(home: URL, excluding disabled: Set<String>) -> [Quota] {
-        if disabled.isSuperset(of: ["claude", "hud"]) { return [] }
+    static func claudeFiles(home: URL) -> [(url: URL, id: String, source: String)] {
         let root = home.appending(path: ".claude/plugins/claude-hud")
-        var result: [Quota] = []
-        func inspect(_ url: URL, id: String, source: String) {
-            guard !disabled.contains(id), let doc = read(url) else { return }
-            let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            if let snapshot = parse(doc, id: id, title: "Claude Code", source: source, fallbackDate: modified) {
-                if let index = result.firstIndex(where: { $0.id == id }) {
-                    if result[index].observed < snapshot.observed { result[index] = snapshot }
-                } else {
-                    result.append(snapshot)
-                }
-            }
-        }
-        inspect(root.appending(path: "heartbeat.json"), id: "claude", source: "Claude Code 状态栏")
-        inspect(home.appending(path: ".claude/tokenscope-usage.json"), id: "claude", source: "Claude Code 状态栏")
-        for (url, external) in hudFiles(home: home) {
-            inspect(url, id: external ? "hud" : "claude", source: external ? "Claude HUD · 外部用量" : "Claude HUD · 订阅")
-        }
-        return result
-    }
-
-    static func hudFiles(home: URL) -> [(URL, Bool)] {
-        let root = home.appending(path: ".claude/plugins/claude-hud")
-        var files: [(URL, Bool)] = []
+        var files = [
+            (root.appending(path: "heartbeat.json"), "claude", "Claude Code 状态栏"),
+            (home.appending(path: ".claude/tokenscope-usage.json"), "claude", "Claude Code 状态栏"),
+        ]
         if let display = read(root.appending(path: "config.json"))?["display"] as? [String: Any] {
-            for key in ["externalUsagePath", "externalUsageWritePath"] {
+            for (key, id, source) in [
+                ("externalUsagePath", "hud", "Claude HUD · 外部用量"),
+                ("externalUsageWritePath", "claude", "Claude HUD · 订阅"),
+            ] {
                 guard var path = display[key] as? String else { continue }
                 for prefix in ["~/", "$HOME/", "${HOME}/"] where path.hasPrefix(prefix) {
                     path = home.appending(path: String(path.dropFirst(prefix.count))).path
@@ -255,7 +266,7 @@ nonisolated enum SnapshotReader {
                 guard url.pathExtension == "json", !blocked.contains(file),
                     url.path.hasPrefix(home.resolvingSymlinksInPath().standardizedFileURL.path + "/")
                 else { continue }
-                files.append((url, key == "externalUsagePath"))
+                files.append((url, id, source))
             }
         }
         return files
@@ -272,15 +283,11 @@ nonisolated enum SnapshotReader {
     static func parse(
         _ doc: [String: Any], id: String, title: String, source: String, fallbackDate: Date?
     ) -> Quota? {
-        func number(_ raw: Any?) -> Double? {
-            guard let value = raw as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
-            return value.doubleValue
-        }
         let payload = doc["stdin"] as? [String: Any] ?? doc
         let limits = payload["rate_limits"] as? [String: Any] ?? payload
         let observed =
             Timestamp.parse(doc["updated_at"] as? String)
-            ?? Timestamp.epoch(number(doc["at"])) ?? fallbackDate
+            ?? Timestamp.epoch(quotaNumber(doc["at"])) ?? fallbackDate
         guard let observed else { return nil }
         var snapshot = Quota(id: id, title: title, source: source, observed: observed)
         let plan =
@@ -288,8 +295,8 @@ nonisolated enum SnapshotReader {
             ?? payload.string("planName") ?? payload.string("plan_name") ?? payload.string("plan")
         snapshot.plan = plan.map { String($0.prefix(64)) }
         func add(_ raw: [String: Any], title: String) {
-            let used = number(raw["used_percentage"]) ?? number(raw["utilization"])
-            let reset = Timestamp.epoch(number(raw["resets_at"])) ?? Timestamp.parse(raw["resets_at"] as? String)
+            let used = quotaNumber(raw["used_percentage"]) ?? quotaNumber(raw["utilization"])
+            let reset = Timestamp.epoch(quotaNumber(raw["resets_at"])) ?? Timestamp.parse(raw["resets_at"] as? String)
             if raw["resets_at"] != nil && !(raw["resets_at"] is NSNull) && reset == nil { return }
             if let window = Quota.Window(name: title, used: used, reset: reset),
                 !snapshot.windows.contains(where: { $0.id == window.id })

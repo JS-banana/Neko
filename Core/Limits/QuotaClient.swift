@@ -11,7 +11,6 @@ private nonisolated final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-// Keep account state independent of keychain prompts and service responses.
 nonisolated protocol APIAccountClient: Actor {
     func save(_ key: String, for account: APIAccount) throws
     func update(_ old: APIAccount, to account: APIAccount, key: String) throws

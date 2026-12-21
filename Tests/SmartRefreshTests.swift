@@ -80,6 +80,20 @@ extension UsageTests {
         #expect(try await index.refresh(changes: edits).days.isEmpty)
     }
 
+    @Test func cursorCacheDiscoveryAndFileEventsAgree() throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let routes = UsageLocations(home: home, folder: home.appending(path: "index"))
+        for name in ["usage.csv", "usage.json", "usage.month.csv", "usage-old.csv", "usage.txt"] {
+            let file = try log("", in: home, path: ".config/tokens/cursor-cache/" + name)
+            var changes = UsageChanges()
+            routes.record(file.path, flags: 0, in: &changes)
+            #expect(changes.rescan.contains(.cursor) == ["usage.csv", "usage.json", "usage.month.csv"].contains(name))
+        }
+        let files = SourceFile.discover(home: home, only: [.cursor]).files
+        #expect(Set(files.map { $0.url.lastPathComponent }) == ["usage.json", "usage.month.csv"])
+    }
+
     @Test func ongoingWritesAreReportedBeforeTheFileIsClosed() async throws {
         let home = try temporaryHome().resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: home) }

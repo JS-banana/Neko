@@ -70,13 +70,8 @@ nonisolated struct APIAccount: Identifiable, Codable, Equatable, Sendable {
         var quota = Quota(id: id, title: name, source: source, observed: observed)
         let payload = json["data"] as? [String: Any] ?? json
         func number(_ raw: Any?) -> Double? {
-            let value: Double?
-            if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
-                value = n.doubleValue
-            } else {
-                value = (raw as? String).flatMap(Double.init)
-            }
-            return value?.isFinite == true ? value : nil
+            if let text = raw as? String, let value = Double(text), value.isFinite { return value }
+            return quotaNumber(raw)
         }
 
         func currency(_ raw: Any?) -> String? {

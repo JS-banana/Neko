@@ -67,17 +67,13 @@ nonisolated enum LegacyMigration {
                 }
             }
         } catch { failures += 1 }
-        for id in ["claude", "agy"] {
+        for agent in SnapshotReader.capturedAgents {
             do {
-                let name = id + "-limits.json"
-                let source = old.appending(path: name)
-                let destination = folder.appending(path: name)
+                let source = SnapshotReader.captureURL(in: old, client: agent.rawValue)
+                let destination = SnapshotReader.captureURL(in: folder, client: agent.rawValue)
                 guard fm.fileExists(atPath: source.path), !fm.fileExists(atPath: destination.path) else { continue }
-                guard let file = SourceFile(source, agent: id == "agy" ? .agy : .claude), file.size <= 128 * 1024 else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                let quota = try JSONDecoder().decode(Quota.self, from: Data(contentsOf: source))
-                guard quota.id == id, quota.hasData else { throw CocoaError(.fileReadCorruptFile) }
+                let quota = try SnapshotReader.captured(in: old, agent: agent)
+                guard quota.hasData else { throw CocoaError(.fileReadCorruptFile) }
                 // A callback may write a newer file concurrently. Publish only if the name is still free.
                 let staged = folder.appending(path: "." + UUID().uuidString)
                 defer { try? fm.removeItem(at: staged) }

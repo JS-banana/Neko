@@ -116,7 +116,6 @@ nonisolated enum MenuReading: Identifiable, Sendable {
     }
 }
 
-// Reserve a stable width per available reading, independent of its value.
 nonisolated struct StatusLayout: Equatable, Sendable {
     var mode: MenuMode
     var metrics: [SystemMetric]
