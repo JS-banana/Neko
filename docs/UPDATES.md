@@ -10,6 +10,15 @@ TokenScope 用户先退出旧版，再手动安装一次 Neko。将 `Neko.app` �
 - 当前分发包使用 ad hoc 签名，未经 Developer ID 签名或公证。ad hoc 签名不提供开发者身份证明。下载后先核对来源与校验和，再按 [Apple 安装说明](https://support.apple.com/102445)操作。更换构建后，系统可能重新询问权限。
 - [签名更新清单](https://raw.githubusercontent.com/JS-banana/Neko/mac-updates/appcast.xml)随正式版本更新，应用从 [GitHub Releases](https://github.com/JS-banana/Neko/releases) 下载对应安装包。
 
+### 旧版源码追溯
+
+统一提交信息后，以下两个标签的源码树与发布时相同，已签名的 ZIP 保留原 `NekoSourceRevision`。在新标签上复核旧包时，提交号检查会失败。后续发布仍须严格匹配提交号，不要重签旧包。
+
+| 版本 | ZIP 内的原提交号 | 当前标签指向 |
+| --- | --- | --- |
+| v0.3.0 | `89ade76e4a7d1c153d786532504db87944c4eb4b` | `6fe022526b0970778a4c904e162aa400e70a35b8` |
+| v0.3.1 | `7864b1182538ad1dd67323b2d25759abd748b970` | `0aac776c55a0fc813b2b51fed8817b2d58e7c447` |
+
 ## 信任边界
 
 [打包器](../scripts/updates.py)核对 [Sparkle 2.11.0](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0) 官方发行包的 SHA-256 和框架代码签名，保留嵌套签名。宿主和助手均启用 Hardened Runtime。主应用不链接 Sparkle，保持库验证。仅助手带有库验证例外，并用[库加载约束](https://developer.apple.com/videos/play/wwdc2023/10266/)限定该框架两种架构的 CDHash。
