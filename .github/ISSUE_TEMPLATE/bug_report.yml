@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a crash, incorrect usage count, quota issue, or UI bug.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** attach real session logs, API keys, credentials, personal paths, or screenshots of real accounts. Use synthetic or redacted examples instead.
+  - type: input
+    id: neko-version
+    attributes:
+      label: Neko version
+      placeholder: e.g. 0.3.1 (build 10) or source commit
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version & chip
+      placeholder: e.g. macOS 15.4, Apple M3 Pro (or Intel)
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Neko
+        2. ...
+  - type: textarea
+    id: sample
+    attributes:
+      label: Synthetic / redacted sample data (optional)
+      description: For log parsing or cost discrepancies, include a minimal synthetic record and the expected totals.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy check
+      options:
+        - label: I confirmed this report contains no real session text, API keys, credentials, or personal account data.
+          required: true
