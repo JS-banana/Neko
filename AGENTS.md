@@ -3,6 +3,7 @@
 原生 macOS 15+ 应用，使用 Swift 6。新增 Swift 文件放入 Xcode 同步目录，Core 同时编入应用与无宿主测试目标。
 
 - 先读与改动有关的[工程说明](docs/ARCHITECTURE.md)、[数据口径](docs/SOURCES.md)或[软件更新](docs/UPDATES.md)。[首版设计记录](docs/PLAN.md)保留 2.1 版决策和验收范围。入口、存储、命令变化时同步对应文档。[英文首页](README.md)与[中文版](README.zh.md)的功能、要求和链接保持一致。
+- [CHANGELOG.md](CHANGELOG.md) 全文使用英文，按版本从新到旧维护。版本标题保留 `## X.Y.Z` 格式，供发布脚本提取更新说明。
 - 提交信息用英文，遵循 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)，例如 `fix(menu): refresh the weekly quota`。范围可省略，破坏性变更在冒号前加 `!`，正文与标题空一行。首次克隆后用 `git config --local core.hooksPath .githooks` 启用[提交检查](.githooks/commit-msg)。CI 检查提交历史，合并时也要使用规范标题。
 - `make run` 启动独立开发版，`make test` 跑离线测试，`make check` 检查格式、测试、通用包和验签。已有产物时指定新目录，例如 `make check DIST=dist/candidate`。打包不发布。
 - 用合成数据覆盖去重、增量、缺失字段与失败恢复。计量或价格变更须考虑索引失效与历史重算。`make prices` 只对照公开费率。`usage-v4.sqlite` 是可重建索引，`Cursor/*.scopeusage` 是用户导入数据。保留旧版目录和索引，只有正式 Neko 身份可迁移 TokenScope。

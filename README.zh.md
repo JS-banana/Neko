@@ -5,7 +5,7 @@
   <p>在 Mac 菜单栏一站查看 AI 编程工具的 Token 用量、预估费用、剩余额度与实时系统状态。</p>
   <p>
     <a href="https://github.com/JS-banana/Neko/releases/latest"><strong>下载 Mac 版</strong></a> ·
-    <a href="CHANGELOG.md">更新记录</a>
+    <a href="CHANGELOG.md">更新记录（英文）</a>
   </p>
   <p><sub>macOS 15+ · Apple 芯片与 Intel · 简体中文界面 · MIT 开源</sub></p>
 </div>

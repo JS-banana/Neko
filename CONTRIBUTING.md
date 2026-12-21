@@ -30,7 +30,11 @@ fix(menu): refresh the weekly quota
 docs(readme): clarify Cursor import steps
 ```
 
-Both `.githooks/commit-msg` and GitHub Actions check the commit history on every push and pull request.
+The local hook checks each commit message. GitHub Actions checks the commit history when CI runs.
+
+## Changelog
+
+Write all entries in [CHANGELOG.md](CHANGELOG.md) in English, with the newest version first. Use a heading such as `## 0.4.0` with no prefix or date. The release workflow reads the first section for the configured version. Describe changes users will notice and include any upgrade steps they need to take.
 
 ## Verification
 

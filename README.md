@@ -5,7 +5,7 @@
   <p>Track AI coding tokens, API costs, quotas, and Mac vitals from your menu bar.</p>
   <p>
     <a href="https://github.com/JS-banana/Neko/releases/latest"><strong>Download for Mac</strong></a> ·
-    <a href="CHANGELOG.md">Changelog (中文)</a>
+    <a href="CHANGELOG.md">Changelog</a>
   </p>
   <p><sub>macOS 15+ · Apple silicon &amp; Intel · Simplified Chinese UI · MIT License</sub></p>
 </div>
