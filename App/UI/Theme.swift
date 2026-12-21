@@ -298,22 +298,35 @@ struct ScanButton: View {
     @State private var completed = false
     var toolbar = false
 
-    private var title: String { app.page == .limits && toolbar ? "刷新额度" : "刷新本地用量" }
-    private var problem: Bool { app.scanError != nil || app.snapshot.incomplete }
+    private var problem: Bool {
+        toolbar && app.page == .overview && (app.scanError != nil || app.snapshot.incomplete)
+    }
+    private var title: String {
+        if problem { return "查看用量异常来源" }
+        return app.page == .limits && toolbar ? "刷新额度" : "刷新本地用量"
+    }
     private var help: String {
-        var lines = [title + "  ⌘R"]
+        var lines = [problem ? title : title + "  ⌘R"]
+        if problem {
+            if let error = app.scanError { lines.append(error) }
+            let affected = Agent.allCases.filter { app.snapshot.sources[$0]?.incomplete == true }
+            if !affected.isEmpty { lines.append(affected.map(\.title).joined(separator: "、")) }
+            lines.append("刷新本地用量  ⌘R")
+        }
         if toolbar && app.page == .limits { lines.append("重读本机快照并查询已授权的账户") }
         if let time = app.snapshot.scannedAt { lines.append("上次扫描  " + Format.observed(time, now: app.now)) }
         if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
             lines.append("最近用量  " + Format.observed(latest, now: app.now))
         }
-        if let error = app.scanError { lines.append(error) }
-        if app.snapshot.incomplete { lines.append("部分记录未能读取，可在设置中查看数据来源。") }
         return lines.joined(separator: "\n")
     }
 
     var body: some View {
         Button {
+            if problem {
+                app.showUsageSources = true
+                return
+            }
             if toolbar { app.refreshPage() } else { app.refresh() }
             completed = true
         } label: {
@@ -322,16 +335,16 @@ struct ScanButton: View {
                     systemName: problem
                         ? "folder.badge.questionmark" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
                 )
-                .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting ? 0 : 1)
-                if waiting { ProgressView().controlSize(.small) }
+                .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting && !problem ? 0 : 1)
+                if waiting && !problem { ProgressView().controlSize(.small) }
             }
             .frame(width: toolbar ? 20 : 24, height: 24)
             .contentShape(Rectangle())
         }
-        .disabled(app.isScanning)
+        .disabled(app.isScanning && !problem)
         .help(help)
         .accessibilityLabel(title)
-        .accessibilityValue(app.isScanning ? "正在扫描" : help)
+        .accessibilityValue(app.isScanning && !problem ? "正在扫描" : help)
         .task(id: app.isScanning) {
             if app.isScanning {
                 try? await Task.sleep(for: Layout.loadingDelay)

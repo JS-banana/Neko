@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 struct SettingsPage: View {
     @Environment(AppModel.self) private var app
-    @State private var sources = false
     @State private var showsNotices = false
 
     var body: some View {
@@ -60,7 +59,7 @@ struct SettingsPage: View {
                     }.frame(minHeight: 46).help("关闭主窗口后仍保留 Dock 图标")
                 }
                 group("数据与监控") {
-                    destination("本机用量", detail: scanDescription) { sources = true }
+                    destination("本机用量", detail: scanDescription) { app.showUsageSources = true }
                     Divider()
                     destination("系统采样", detail: app.preferences.enabled ? "已开启" : "已关闭") {
                         app.showSystemSettings = true
@@ -124,7 +123,6 @@ struct SettingsPage: View {
             .frame(maxWidth: Layout.maxDetail).padding(Layout.inset).frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .sheet(isPresented: $sources) { UsageSources().environment(app) }
         .sheet(isPresented: $showsNotices) {
             VStack(alignment: .leading, spacing: Layout.regular) {
                 Text("第三方许可").font(.title2.bold())
@@ -255,12 +253,43 @@ struct MonitorSettings: View {
     }
 }
 
-private struct UsageSources: View {
+private extension SourceStatus {
+    var issue: String? {
+        if !accessible { return "无法读取目录，请检查权限" }
+        guard failed > 0 || skippedLines > 0 else { return nil }
+        return [
+            failed > 0 ? "\(failed) 个文件读取失败" : nil,
+            skippedLines > 0 ? "跳过 \(skippedLines) 行" : nil,
+        ].compactMap { $0 }.joined(separator: "，")
+    }
+}
+
+struct UsageSources: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var importing = false
     @State private var importStatus: String?
     @State private var reading = false
+
+    private var orderedAgents: [Agent] {
+        let sources = app.snapshot.sources
+        return Agent.allCases.sorted { sources[$0]?.incomplete == true && sources[$1]?.incomplete != true }
+    }
+
+    private var cursorImport: some View {
+        Section("Cursor 用量") {
+            HStack {
+                Text("从 Cursor 的用量页导出 CSV 或 JSON，导入后可与其他客户端一起查看。")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(reading ? "正在读取…" : "导入用量…") { importing = true }
+                    .disabled(reading)
+            }
+            if let importStatus { Text(importStatus).font(.callout).textSelection(.enabled) }
+            Text("仅保留时间、模型、Token 和费用，按用量记录去重。不会登录 Cursor。")
+                .font(.caption).foregroundStyle(Color(.muted))
+        }
+    }
 
     var body: some View {
         @Bindable var app = app
@@ -283,39 +312,24 @@ private struct UsageSources: View {
                         Text(app.watchingFailed ? "暂时无法监听文件，已改为每 5 分钟核对一次。" : "日志变化后合并刷新，每 30 分钟完整核对一次。")
                             .font(Layout.detail).foregroundStyle(Color(.muted))
                     }
-                    ScanStatus()
-                }
-                Section("Cursor 用量") {
                     HStack {
-                        Text("从 Cursor 的用量页导出 CSV 或 JSON，导入后可与其他客户端一起查看。")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button(reading ? "正在读取…" : "导入用量…") { importing = true }
-                            .disabled(reading)
+                        ScanStatus()
+                        Button("刷新本地用量") { app.refresh() }.disabled(app.isScanning)
                     }
-                    if let importStatus { Text(importStatus).font(.callout).textSelection(.enabled) }
-                    Text("仅保留时间、模型、Token 和费用，按用量记录去重。不会登录 Cursor。")
-                        .font(.caption).foregroundStyle(Color(.muted))
                 }
-
+                if app.page == .settings { cursorImport }
                 Section {
-                    ForEach(Agent.allCases) { agent in
+                    ForEach(orderedAgents) { agent in
                         let source = app.snapshot.sources[agent] ?? SourceStatus()
+                        let count =
+                            source.files > 0 ? "\(source.files.formatted()) 个文件" : (app.isScanning ? "正在查找…" : "未找到记录")
+                        let detail = source.issue ?? source.latest.map { "最近活动  " + Format.observed($0, now: app.now) }
                         LabeledContent {
                             VStack(alignment: .trailing, spacing: Layout.tiny) {
-                                if !source.accessible {
-                                    Text("无法读取目录，请检查权限")
-                                } else if source.files == 0 {
-                                    Text(app.isScanning ? "正在查找…" : "未找到记录")
-                                } else {
-                                    Text("\(source.files.formatted()) 个文件")
-                                    if source.failed > 0 || source.skippedLines > 0 {
-                                        Text("\(source.failed) 个文件读取失败，跳过 \(source.skippedLines) 行")
-                                            .font(.caption).foregroundStyle(Color(.inkClay))
-                                    } else if let date = source.latest {
-                                        Text("最近活动  \(Format.observed(date, now: app.now))")
-                                            .font(.caption).foregroundStyle(Color(.muted))
-                                    }
+                                if source.accessible { Text(count) }
+                                if let detail {
+                                    Text(detail).font(.caption)
+                                        .foregroundStyle(source.incomplete ? Color(.inkClay) : Color(.muted))
                                 }
                             }
                         } label: {
@@ -328,22 +342,25 @@ private struct UsageSources: View {
                                 }
                             }
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(agent.title)
+                        .accessibilityValue(
+                            [source.accessible ? count : nil, detail].compactMap { $0 }.joined(separator: "，")
+                        )
+                        .accessibilityHint(agent.location)
                     }
-                    HStack {
-                        if let duration = app.lastScan {
-                            Text(
-                                "上次扫描用时 \(duration.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 2))))"
-                            )
-                            .foregroundStyle(Color(.muted))
-                        }
-                        Spacer()
-                        Button("刷新本地用量") { app.refresh() }.disabled(app.isScanning)
+                    if let duration = app.lastScan {
+                        Text(
+                            "上次扫描用时 \(duration.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 2))))"
+                        ).foregroundStyle(Color(.muted))
                     }
                 } header: {
                     Text("本地数据来源")
                 } footer: {
                     Text("仅在本机统计。索引不保存对话正文、文件路径或登录凭证。")
                 }
+
+                if app.page != .settings { cursorImport }
 
                 Section("统计口径") {
                     Text("总 Token = 非缓存输入 + 普通输出 + 缓存读取 + 缓存写入 + 推理。推理已从输出中扣除。")

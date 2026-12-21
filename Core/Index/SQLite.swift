@@ -4,6 +4,10 @@ import SQLite3
 nonisolated final class SQLite {
     struct Failure: Error {
         let code: Int32
+
+        var canRetryRead: Bool {
+            code == SQLITE_CANTOPEN || code == SQLITE_BUSY || code == SQLITE_LOCKED || code == SQLITE_READONLY
+        }
     }
 
     private let handle: OpaquePointer
@@ -28,6 +32,56 @@ nonisolated final class SQLite {
         if !readOnly {
             try execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON")
         }
+    }
+
+    // A read-only connection may fail to open a checkpointed WAL database without its sidecars.
+    // Deserialize only a bounded, stable copy. Never disable locking on the live source.
+    init(checkpointedWAL file: SourceFile) throws {
+        let unavailable = Failure(code: SQLITE_CANTOPEN)
+        guard (100...64 * 1024 * 1024).contains(file.size) else { throw unavailable }
+        let path = file.url.path
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { throw unavailable }
+        defer { close(fd) }
+        var original = stat()
+        guard fstat(fd, &original) == 0, original.st_mode & S_IFMT == S_IFREG,
+            Int(truncatingIfNeeded: original.st_ino) == file.inode, original.st_size == file.size
+        else { throw unavailable }
+
+        func stable() -> Bool {
+            var info = stat()
+            for suffix in ["-wal", "-shm", "-journal"] {
+                guard lstat(path + suffix, &info) != 0, errno == ENOENT else { return false }
+            }
+            return lstat(path, &info) == 0 && info.st_dev == original.st_dev && info.st_ino == original.st_ino
+                && info.st_size == original.st_size && info.st_ctimespec.tv_sec == original.st_ctimespec.tv_sec
+                && info.st_ctimespec.tv_nsec == original.st_ctimespec.tv_nsec
+                && Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9 == file.modified
+        }
+
+        guard stable() else { throw unavailable }
+        var db: OpaquePointer?
+        let opened = sqlite3_open(":memory:", &db)
+        guard opened == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            throw Failure(code: opened)
+        }
+        handle = db
+        try execute("PRAGMA trusted_schema=OFF")
+        guard let bytes = sqlite3_malloc64(UInt64(file.size))?.assumingMemoryBound(to: UInt8.self) else {
+            throw Failure(code: SQLITE_NOMEM)
+        }
+        guard pread(fd, bytes, file.size, 0) == file.size, stable(), bytes[18] == 2, bytes[19] == 2 else {
+            sqlite3_free(bytes)
+            throw unavailable
+        }
+        // sqlite3_deserialize requires rollback format in the private image and owns the buffer even on error.
+        bytes[18] = 1
+        bytes[19] = 1
+        let size = Int64(file.size)
+        let flags = UInt32(SQLITE_DESERIALIZE_READONLY | SQLITE_DESERIALIZE_FREEONCLOSE)
+        let code = sqlite3_deserialize(db, "main", bytes, size, size, flags)
+        guard code == SQLITE_OK else { throw Failure(code: code) }
     }
 
     deinit { sqlite3_close_v2(handle) }

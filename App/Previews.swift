@@ -117,6 +117,17 @@
                 model.showSystemSettings = false
                 await settle()
                 model.page = .overview
+                let originalSource = model.snapshot.sources[.agy]
+                model.snapshot.sources[.agy]?.failed = 2
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "scan-issue-\(theme).png"))
+                model.showUsageSources = true
+                await settle()
+                guard let sources = window.attachedSheet, let list = sources.contentView else { exit(68) }
+                await capture(list, window: sources, at: directory.appending(path: "sources-\(theme).png"))
+                model.showUsageSources = false
+                model.snapshot.sources[.agy] = originalSource
+                await settle()
                 model.selection.openActivityDay(
                     Calendar.current.date(byAdding: .day, value: -4, to: model.report.today)!)
                 await settle()
@@ -133,6 +144,10 @@
                 model.selection.selectPeriod(.today)
                 model.selection.metric = .tokens
                 window.setContentSize(minimum)
+                model.snapshot.sources[.agy]?.failed = 2
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "narrow-scan-issue-\(theme).png"))
+                model.snapshot.sources[.agy] = originalSource
                 for page in Page.allCases {
                     model.page = page
                     await settle()

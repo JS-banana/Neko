@@ -225,6 +225,10 @@
                 model.selectedAccount = nil
                 try await pause(620, "overview")
                 model.page = .overview
+                try await pause(500, "source unavailable")
+                model.snapshot.sources[.agy]?.failed = 2
+                try await pause(620, "source recovered")
+                model.snapshot.sources[.agy]?.failed = 0
                 try await pause(720, "monthly trend")
                 model.selection.trendPeriod = .week
                 try await pause(500, "restore trend")

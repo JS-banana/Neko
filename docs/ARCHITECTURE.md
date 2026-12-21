@@ -20,6 +20,14 @@
 - 计量语义变化递增 `LogParser.revision`，不解码旧游标。仅调价时更新 `RateCard.revision`，[按事件时间重算](SOURCES.md#费用估算)，不重读日志。测试版本变化后的行为不能替代人工判断是否需要换版。
 - 切时区保留所选日历日期和返回路径，重新归日后再导出。区分扫描中、扫描失败和部分来源缺失；后者有警告，不等于整次扫描失败。
 
+### 本地扫描失败与恢复
+
+[Antigravity 会话库](../Core/Index/AgyDatabase.swift)优先走 SQLite 只读事务，包含 WAL 中已提交的记录。遇到 `SQLITE_CANTOPEN` 时，[SQLite 读取器](../Core/Index/SQLite.swift)仅对不超过 64 MiB、没有 `-wal`、`-shm` 或 `-journal` 的独立 WAL 格式主库尝试内存读取。复制前后核对文件身份、大小、时间和辅助文件。按 [SQLite 的反序列化要求](https://www.sqlite.org/c3ref/deserialize.html)只调整内存副本的格式标记，原库保持只读。不能对活跃库跳过锁或忽略 WAL。
+
+遇到可重试的数据库错误，`UsageIndex` 等待 250 毫秒后重新检查该文件一次。失败时保留已有用量，按文件记录异常。无关来源继续增量更新，也不能清除该异常。再次读到有效记录或在完整枚举中确认文件已移除后才解除提示。辅助文件移除会触发 Antigravity 复查。回归用例见[增量刷新测试](../Tests/SmartRefreshTests.swift)。
+
+总览已有数据时，工具栏的文件夹图标打开「本机用量」，异常来源排在前面。可在面板内重试，或在总览用 ⌘R 刷新。空状态和索引写入错误仍提供说明。使用隔离开发版核对图标、来源排序、快捷键与恢复后的总量。
+
 ## 身份、存储与回退
 
 以实际包标识为准：正式版 `io.github.js-banana.neko`，开发版加 `.dev`。支持目录为 `~/Library/Application Support/<bundle-id>/`，偏好域和钥匙串服务也按标识隔离。更改应用文件名不改变存储身份。

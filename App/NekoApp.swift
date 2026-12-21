@@ -135,6 +135,7 @@ final class AppModel {
         }
     }
     var showSystemSettings = false
+    var showUsageSources = false
     var compactedBySystem = false
     var today: Usage {
         snapshot.days.filter { Calendar.current.isDate($0.day, inSameDayAs: now) }.totalUsage
@@ -436,7 +437,6 @@ final class AppModel {
         pendingChanges = UsageChanges()
         if changes.full && interval == -1 { schedule() }
         isScanning = true
-        scanError = nil
         now = Date()
         let start = ContinuousClock.now
         refreshTask = Task {
@@ -482,6 +482,7 @@ final class AppModel {
                         continue
                     }
                     snapshot = next
+                    scanError = nil
                     lastScan = ContinuousClock.now - start
                     updateClock()
                     break
