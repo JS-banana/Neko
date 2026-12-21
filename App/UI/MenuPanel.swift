@@ -52,26 +52,8 @@ struct MenuPanel: View {
     private var header: some View {
         @Bindable var app = app
         return HStack(spacing: Layout.small) {
-            Button {
-                app.selection.showToday(for: nil)
-                show(.overview)
-            } label: {
-                HStack(spacing: Layout.tiny) {
-                    Text("Neko").font(.system(size: 17, weight: .bold))
-                    Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(.muted))
-                }
-            }
-            .buttonStyle(.plain).help("打开用量总览")
-            Spacer()
-            if app.updates.updateAvailable {
-                Button("查看新版本", systemImage: "arrow.down.circle.fill") { app.updates.check() }
-                    .foregroundStyle(Color.accentColor).disabled(!app.updates.canCheck).help("查看 Neko 新版本")
-            }
-            ScanButton()
-            Button("设置", systemImage: "gearshape") { show(.settings) }
-                .frame(width: Layout.section, height: Layout.section).help("设置  ⌘,")
             Menu {
+                Button("设置…", systemImage: "gearshape") { show(.settings) }.keyboardShortcut(",")
                 Button("额度") {
                     app.selectedAccount = nil; show(.limits)
                 }
@@ -81,15 +63,30 @@ struct MenuPanel: View {
                     ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Toggle("显示 Token 构成", isOn: $expanded)
-                Divider()
-                Button("退出 Neko") { NSApp.terminate(nil) }.keyboardShortcut("q")
             } label: {
-                Label("更多", systemImage: "ellipsis.circle")
+                Text("Neko").font(.system(size: 17, weight: .bold))
             }
-            .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help("更多")
+            .menuStyle(.borderlessButton).fixedSize()
+            .accessibilityLabel("Neko 设置与更多").help("设置与更多")
+            if app.updates.updateAvailable {
+                Button("查看新版本", systemImage: "arrow.down.circle.fill") { app.updates.check() }
+                    .buttonStyle(.borderless).labelStyle(.iconOnly)
+                    .foregroundStyle(Color.accentColor).disabled(!app.updates.canCheck).help("查看 Neko 新版本")
+            }
+            Spacer()
+            HStack(spacing: Layout.small) {
+                Button("打开用量总览", systemImage: "chart.line.uptrend.xyaxis") {
+                    app.selection.showToday(for: nil)
+                    show(.overview)
+                }
+                .help("打开用量总览")
+                ScanButton()
+                Button("退出 Neko", systemImage: "power") { NSApp.terminate(nil) }
+                    .keyboardShortcut("q").help("退出 Neko  ⌘Q")
+            }
+            .labelStyle(.iconOnly).buttonStyle(PanelActionStyle())
         }
-        .buttonStyle(.borderless).labelStyle(.iconOnly).foregroundStyle(Color(.muted))
-        .padding(.horizontal, Layout.large)
+        .padding(.horizontal, Layout.regular)
         .frame(height: 52)
     }
 
@@ -183,6 +180,31 @@ struct MenuPanel: View {
             }
             .animation(reduceMotion ? nil : Layout.ease, value: expanded)
         }
+    }
+}
+
+private struct PanelActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.nekoReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(width: 28, height: 28)
+            .background {
+                Circle().fill(Color(.surface))
+                    .shadow(color: .black.opacity(0.06), radius: 1.5, y: 0.5)
+            }
+            .overlay {
+                Circle().fill(.primary.opacity(configuration.isPressed ? 0.12 : hovering && enabled ? 0.06 : 0))
+            }
+            .contentShape(Circle())
+            .onHover { hovering = $0 }
+            .opacity(enabled ? 1 : 0.45)
+            .animation(reduceMotion ? nil : Layout.press, value: hovering)
+            .animation(reduceMotion ? nil : Layout.press, value: configuration.isPressed)
     }
 }
 

@@ -27,8 +27,13 @@
                 try await recordView(view, to: url, perform: perform)
                 return
             }
-            let content = try await SCShareableContent.currentProcess
-            guard let source = content.windows.first(where: { Int($0.windowID) == window.windowNumber }) else {
+            let shareable = try await SCShareableContent.currentProcess
+            guard let source = shareable.windows.first(where: { Int($0.windowID) == window.windowNumber }) else {
+                // A visible status item can belong to a system-hosted window.
+                if #available(macOS 26.0, *), let button = content as? NSStatusBarButton {
+                    try await recordView(button, to: url, perform: perform)
+                    return
+                }
                 throw CocoaError(.fileReadNoSuchFile)
             }
             let config = SCStreamConfiguration()
@@ -278,6 +283,7 @@
                     button.performClick(nil)
                     try await pause(360, "settled")
                     guard !delegate.popover.isShown, !model.popoverVisible else {
+                        print("Popover after close: shown=\(delegate.popover.isShown), visible=\(model.popoverVisible)")
                         throw CocoaError(.coderInvalidValue)
                     }
                 }
