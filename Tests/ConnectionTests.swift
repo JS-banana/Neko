@@ -437,9 +437,12 @@ extension ConnectionTests {
         let reset = now.addingTimeInterval(100)
         let reading = try quota(reset: reset)
         var row = Connection(id: "codex", quota: reading, options: options)
-        #expect(store.nextQuery(row, minutes: 15) == reset.addingTimeInterval(5))
+        #expect(store.nextQuery(row, minutes: 1) == now.addingTimeInterval(60))
+        #expect(store.nextQuery(row, minutes: 3) == reset.addingTimeInterval(5))
         row.quota = try quota()
-        #expect(store.nextQuery(row, minutes: 5) == now.addingTimeInterval(300))
+        for minutes in [1, 3, 5, 10, 15, 30, 60] {
+            #expect(store.nextQuery(row, minutes: minutes) == now.addingTimeInterval(Double(minutes * 60)))
+        }
         #expect(store.nextQuery(row, minutes: 0) == nil)
         options.paused = true
         #expect(store.nextQuery(Connection(id: "agy", options: options), minutes: 15) == nil)

@@ -70,8 +70,12 @@ struct SettingsPage: View {
                         Text("联网额度刷新")
                         Spacer()
                         Picker("联网额度刷新", selection: $app.quotaInterval) {
-                            ForEach([5, 15, 30, 60], id: \.self) { minutes in
-                                Text("每 \(minutes) 分钟").tag(minutes)
+                            ForEach([1, 3, 5, 10, 15], id: \.self) { minutes in
+                                let suffix = minutes == AppModel.defaultQuotaInterval ? "（默认）" : ""
+                                Text("每 \(minutes) 分钟\(suffix)").tag(minutes)
+                            }
+                            if app.quotaInterval == 30 || app.quotaInterval == 60 {
+                                Text("每 \(app.quotaInterval) 分钟（原设置）").tag(app.quotaInterval)
                             }
                             Text("手动").tag(0)
                         }.labelsHidden().fixedSize()

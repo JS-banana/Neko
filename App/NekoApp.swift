@@ -177,7 +177,10 @@ final class AppModel {
         }
     }
     var watchingFailed = false
-    var quotaInterval = (UserDefaults.standard.object(forKey: "quotaIntervalMinutes") as? Int) ?? 15 {
+    static let defaultQuotaInterval = 3
+    var quotaInterval =
+        (UserDefaults.standard.object(forKey: "quotaIntervalMinutes") as? Int) ?? AppModel.defaultQuotaInterval
+    {
         didSet {
             guard !Launcher.preview else { return }
             UserDefaults.standard.set(quotaInterval, forKey: "quotaIntervalMinutes")

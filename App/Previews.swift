@@ -14,7 +14,7 @@
             let model = delegate.model
             let now = Date.now
             model.interval = -1
-            model.quotaInterval = 15
+            model.quotaInterval = AppModel.defaultQuotaInterval
             model.now = now
             model.snapshot = fixture(now)
             if !Launcher.measuring { model.monitor.preview((0...60).map { systemSample($0) }) }
