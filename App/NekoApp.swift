@@ -226,8 +226,8 @@ final class AppModel {
     // Display deadlines only update time. A changed time zone requires local regrouping,
     // including when periodic scanning is off. Never export a mixture of local midnights.
     func updateClock() {
-        guard !Launcher.preview else { return }
         now = .now
+        guard !Launcher.preview else { return }
         let zone = TimeZone.current
         if usageTimeZone != zone {
             selection.changeTimeZone(from: usageTimeZone, to: zone)
@@ -375,7 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         model.monitor.onSample = { [weak self] in self?.renderStatus() }
         for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(clockChanged), name: name, object: nil)
+            notifications.addObserver(self, selector: #selector(clockChanged(_:)), name: name, object: nil)
         }
         observeDisplay()
         requestLayout()
@@ -388,7 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         model.start()
     }
 
-    @objc private func clockChanged() { model.updateClock() }
+    // Foundation can post the midnight notification from a background queue.
+    @objc private nonisolated func clockChanged(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.model.updateClock() }
+    }
 
     func popoverWillShow(_ notification: Notification) { model.popoverVisible = true }
     func popoverWillClose(_ notification: Notification) { model.popoverVisible = false }

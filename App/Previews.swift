@@ -201,6 +201,17 @@
             await settle()
             guard !window.isVisible && NSApp.activationPolicy() == .accessory else { exit(68) }
             print("Dashboard closed: \(!window.isVisible), accessory: \(NSApp.activationPolicy() == .accessory)")
+            // Exercise the registered selectors with the app resident, without changing the Mac's clock.
+            for name in [Notification.Name.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange] {
+                model.now = Calendar.current.date(byAdding: .day, value: -1, to: .now)!
+                await Task.detached {
+                    dispatchPrecondition(condition: .notOnQueue(.main))
+                    NotificationCenter.default.post(name: name, object: nil)
+                }.value
+                await settle()
+                guard Calendar.current.isDateInToday(model.report.today), !window.isVisible else { exit(68) }
+                print("Background notification refreshed today: \(name.rawValue)")
+            }
             delegate.show(.limits)
             await settle()
             let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "main" }

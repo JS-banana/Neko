@@ -57,9 +57,9 @@ B 版黑猫保留一高一低的双耳和左上视线。Dock 用 [Icon Composer 
 | 工程与测试 | TokenScope.xcodeproj、TokenScopeTests | Neko.xcodeproj、NekoTests |
 | 正式与开发 | app.tokenscope.mac、app.tokenscope.mac.dev | io.github.js-banana.neko、io.github.js-banana.neko.dev |
 | 测试与助手 | app.tokenscope.tests、app.tokenscope.mac.updater | io.github.js-banana.neko.tests、io.github.js-banana.neko.updater |
-| 安装文件与通用包 | TokenScope.app、TokenScope-macOS.zip | Neko Monitor.app、Neko-macOS.zip |
+| 安装文件与通用包 | TokenScope.app、TokenScope-macOS.zip | Neko.app、Neko-macOS.zip |
 
-磁盘上的分发文件与[同名桌面宠物](https://github.com/seanyeoh23/neko)区分。保留旧应用目录和签名身份，首次手动安装。新身份后续只使用 Neko 清单。迁移、兼容快照、旧版记录和钥匙串签名账户中保留 TokenScope 名称。
+0.3.0 曾用 `Neko Monitor.app` 区分[同名桌面宠物](https://github.com/seanyeoh23/neko)。从 0.3.1 起文件名统一为 `Neko.app`，打包前仍检查已有文件的应用标识。保留旧应用目录和签名身份，首次手动安装。新身份后续只使用 Neko 清单。迁移、兼容快照、旧版记录和钥匙串签名账户中保留 TokenScope 名称。
 
 ## 7. 五阶段实施与验收
 

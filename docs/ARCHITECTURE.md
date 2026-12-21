@@ -6,7 +6,7 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 
 - [应用入口](../App/NekoApp.swift)在启动 SwiftUI 之前处理状态栏回调。AppDelegate 持有单主窗口的 AppModel、NSStatusItem 和 NSPopover。关闭窗口后默认退出 Dock，仍可从黑猫打开主窗口。设置可保留 Dock 图标。
 - [Dashboard](../App/UI/Dashboard.swift)管理侧栏、工具栏、快捷键、日期选择与文件保存。[UsageSelection](../Core/UsageSelection.swift)将客户端筛选应用到各区块，保存月份和单日的返回路径。总览、明细与导出共用日期。趋势与构成的日期范围独立，年度活动与每周习惯共用过去 365 天的数据。[Report](../Core/Report.swift)在内存中生成同一范围的数字、趋势与 CSV。首次建索引过程中可先看最近记录。扫描进行中或索引更新失败时暂停导出。时区切换后保留选定的日历日期，按新时区重新归日。
-- [连接管理](../Core/Limits/Accounts.swift)维护账户配置、加载与错误状态。只有用户在额度页明确发起，才由 [CodexAccount](../Core/Limits/CodexAccount.swift)、[Antigravity](../Core/Limits/Antigravity.swift) 或 [QuotaClient](../Core/Limits/QuotaClient.swift) 查询。[Connections](../Core/Limits/Connection.swift)选择完整观测，同一账户共用套餐名与周期配置。独立的显示定时器在重置时间、过期点、午夜和唤醒时更新界面。普通扫描与系统采样均不触发联网查额度。
+- [连接管理](../Core/Limits/Accounts.swift)维护账户配置、加载与错误状态。只有用户在额度页明确发起，才由 [CodexAccount](../Core/Limits/CodexAccount.swift)、[Antigravity](../Core/Limits/Antigravity.swift) 或 [QuotaClient](../Core/Limits/QuotaClient.swift) 查询。[Connections](../Core/Limits/Connection.swift)选择完整观测，同一账户共用套餐名与周期配置。独立的显示定时器在重置时间、过期点和午夜更新界面，唤醒时也会刷新。跨日、系统时间与时区通知可能从后台队列送达，入口不访问界面状态，统一切回主执行器后再读取当前时间。普通扫描与系统采样均不触发联网查额度。
 - [系统采样](../Core/SystemMonitor.swift)与用量索引各自运行。实时读数只供 [系统页](../App/UI/SystemPage.swift)、[菜单栏弹层](../App/UI/MenuPanel.swift)和[状态项](../App/Platform/StatusArtwork.swift)使用。三处共用一份[显示偏好](../Core/MonitorPreferences.swift)。不记录进程、网址或流量内容。
 - [软件更新](../Core/MacUpdates.swift)通过私有管道管理单独的 [更新助手](../MacUpdater/main.m)。仅助手加载 Sparkle，主应用保持库验证。打包、验签和本机更新演练见[更新流程](UPDATES.md)。
 
@@ -43,7 +43,7 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 | 测试 | `io.github.js-banana.neko.tests` |
 | 更新助手 | 宿主标识加 `.updater` |
 
-支持目录为 `~/Library/Application Support/<bundle-id>/`，偏好域及钥匙串服务按包标识隔离。安装文件为 `Neko Monitor.app`，与其他产品的 `Neko.app` 分开。
+支持目录为 `~/Library/Application Support/<bundle-id>/`，偏好域及钥匙串服务按包标识隔离。从 0.3.1 起，安装包中的文件名为 `Neko.app`。应用标识沿用 0.3.0，存储位置不随文件名变化。
 
 1. [首次迁移](../Core/LegacyMigration.swift)只对正式 Neko 标识执行。将 `app.tokenscope.mac` 的未设置偏好和缺少的账户配置复制过来，保留目标已有值。仅缺失的状态栏快照会写入。每份 Cursor 文件独立校验，部分失败不阻止其他文件，下次刷新重试。旧的 `usage-v1.sqlite` 和 `usage-v3.sqlite` 不会被改写。
 2. `Cursor/*.scopeusage` 是导入数据。它和 `claude-limits.json`、`agy-limits.json` 都应保留。手动重建时先退出应用，只将 v4 索引和对应 WAL、SHM 一起移到别处。运行中需要备份时使用 SQLite 备份接口。
@@ -58,7 +58,7 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 | 命令 | 用途 |
 | --- | --- |
 | `make run` | 运行独立身份的开发版。只读本机用量，使用自己的索引 |
-| `make previews` | 用合成数据渲染浅深色、默认和最小窗口、额度档位、异常状态及菜单栏 |
+| `make previews` | 用合成数据渲染浅深色、默认和最小窗口、额度档位、异常状态及菜单栏。关窗后分别从后台发送跨日、调时和时区通知，核对日期刷新及窗口重开 |
 | `make motion` | 开发版先跟随系统偏好（`standard`），再强制减弱动效（`reduced`），不改变系统设置。系统已开启「减弱动态效果」时两次都减弱。窗口不可见时 macOS 26 以上可录制应用自己的窗口与弹层视图（`view-`），以及提供给菜单栏的模板图（`artwork-`）。两者都不能验证系统合成效果 |
 | `make measure` | 用合成用量和真实整机计数对照详情、关闭、仅常驻、弹层及收起后的开销。测试进程按全宽菜单栏和可用详情运行，测弹层时由脚本控制关闭。每段首尾核对主窗口、弹层和采样需求，状态不符则停止。记录窗口可见性，并向本进程的委托模拟屏幕和系统休眠顺序，核对采样停用及恢复基线 |
 | `NEKO_MEASURE=resident make measure` | 关闭开发版窗口，每分钟记录一次常驻进程开销，持续一小时 |

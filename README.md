@@ -19,9 +19,11 @@ Neko 是原生 macOS 应用，支持 11 个 AI 客户端。用量在本机统计
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/JS-banana/Neko/releases/latest) 下载 `Neko-macOS.zip` 和 `SHA256SUMS`。两份文件放在同一目录，在该目录运行 `shasum -a 256 -c SHA256SUMS`。确认显示 `Neko-macOS.zip: OK` 后解压，将 `Neko Monitor.app` 移到「应用程序」并打开。
+从 [GitHub Releases](https://github.com/JS-banana/Neko/releases/latest) 下载 `Neko-macOS.zip` 和 `SHA256SUMS`。两份文件放在同一目录，在该目录运行 `shasum -a 256 -c SHA256SUMS`。确认显示 `Neko-macOS.zip: OK` 后解压，将 `Neko.app` 移到「应用程序」并打开。若已有同名应用，先确认它属于本项目，避免替换其他软件。
 
 当前版本使用 ad hoc 签名，未经 Apple 公证。若 macOS 无法验证开发者，确认下载来源和校验结果可信后，按 [Apple 的说明](https://support.apple.com/102445)操作。后续可在「设置 → 软件更新」检查新版。[了解更新验证方式](docs/UPDATES.md)
+
+从 0.3.0 升级可直接使用应用内更新。手动安装时请先退出旧版，确认新版可用后再移走旧的 `Neko Monitor.app`。如果为 Claude Code 或 Antigravity 配置过状态栏命令，安装路径变化后请重新复制命令。
 
 ## 从源码运行
 
@@ -35,10 +37,10 @@ make run
 
 ```sh
 make package
-open "dist/Neko/Neko Monitor.app"
+open "dist/Neko/Neko.app"
 ```
 
-应用支持 Apple Silicon 和 Intel，采用 ad hoc 签名，未经公证。安装文件名为 `Neko Monitor.app`，在菜单和窗口中显示为 Neko。关闭窗口后应用留在菜单栏，可从黑猫的「…」菜单退出。
+应用支持 Apple Silicon 和 Intel，采用 ad hoc 签名，未经公证。关闭窗口后应用留在菜单栏，可从黑猫的「…」菜单退出。
 
 ## 看额度、用量和机器负载
 

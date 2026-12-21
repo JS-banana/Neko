@@ -20,7 +20,7 @@ CONFIG = plistlib.loads((ROOT / "Config/Updates.plist").read_bytes())
 BUNDLE = "io.github.js-banana.neko"
 REPO = "JS-banana/Neko"
 FEED = f"https://raw.githubusercontent.com/{REPO}/mac-updates/appcast.xml"
-APP = "Neko Monitor.app"
+APP = "Neko.app"
 ZIP = "Neko-macOS.zip"
 SDK_VERSION = "2.11.0"
 SDK_SHA256 = "34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
@@ -203,16 +203,16 @@ def sign_tool(tool, *args, test_key=None):
     return result.stdout.decode().strip()
 
 
-def archive_info(archive):
+def archive_info(archive, *, app_name=APP):
     require(archive.name == ZIP and not archive.is_symlink(), f"Expected a local {ZIP}")
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         require(len(set(names)) == len(names) and all(
-            name.startswith(APP + "/") and ".." not in PurePosixPath(name).parts for name in names
+            name.startswith(app_name + "/") and ".." not in PurePosixPath(name).parts for name in names
         ), "Unexpected ZIP layout")
         require(z.testzip() is None, "Corrupt ZIP")
-        info = plistlib.loads(z.read(f"{APP}/Contents/Info.plist"))
-        helper = plistlib.loads(z.read(f"{APP}/Contents/Helpers/Update.app/Contents/Info.plist"))
+        info = plistlib.loads(z.read(f"{app_name}/Contents/Info.plist"))
+        helper = plistlib.loads(z.read(f"{app_name}/Contents/Helpers/Update.app/Contents/Info.plist"))
         require(helper.get("CFBundleIdentifier") == info["CFBundleIdentifier"] + ".updater",
                 "Helper and host identifiers do not match")
         return info

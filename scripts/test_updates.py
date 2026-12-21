@@ -16,8 +16,11 @@ import threading
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
+import zipfile
 
 import updates as u
+
+PREVIOUS_APP = "Neko Monitor.app"
 
 
 def ephemeral_pair():
@@ -46,6 +49,7 @@ class PackageTests(unittest.TestCase):
         cls.seed, cls.public = ephemeral_pair()
 
     def test_shipped_bundle(self):
+        self.assertEqual(u.APP, "Neko.app")
         self.assertEqual(self.info["SUFeedURL"], u.FEED)
         if revision := u.source_revision():
             self.assertEqual(self.info.get("NekoSourceRevision"), revision)
@@ -70,11 +74,11 @@ class PackageTests(unittest.TestCase):
     def test_distinguishes_other_apps_and_preserves_existing_feeds(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
-            other = root / "Neko.app"
+            other = root / PREVIOUS_APP
             other.mkdir()
             marker = other / "example"
             marker.write_text("another app")
-            occupied = root / "Neko Monitor.app/Contents"
+            occupied = root / u.APP / "Contents"
             occupied.mkdir(parents=True)
             info = occupied / "Info.plist"
             info.write_bytes(plistlib.dumps({"CFBundleIdentifier": "unrelated.app"}))
@@ -89,6 +93,21 @@ class PackageTests(unittest.TestCase):
     def test_rehearsal_requires_an_older_build(self):
         with self.assertRaisesRegex(ValueError, "older build"):
             local_upgrade(ARCHIVE, previous=ARCHIVE)
+
+    def test_previous_filename_is_not_a_release_layout(self):
+        with tempfile.TemporaryDirectory() as work:
+            archive = Path(work) / u.ZIP
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr(f"{PREVIOUS_APP}/Contents/Info.plist", plistlib.dumps(self.info))
+                z.writestr(f"{PREVIOUS_APP}/Contents/Helpers/Update.app/Contents/Info.plist",
+                           plistlib.dumps({"CFBundleIdentifier": u.BUNDLE + ".updater"}))
+            with self.assertRaisesRegex(ValueError, "ZIP layout"):
+                u.archive_info(archive)
+            self.assertEqual(u.archive_info(archive, app_name=PREVIOUS_APP), self.info)
+            with zipfile.ZipFile(archive, "a") as z:
+                z.writestr(f"{u.APP}/Contents/Info.plist", plistlib.dumps(self.info))
+            with self.assertRaisesRegex(ValueError, "ZIP layout"):
+                u.archive_info(archive, app_name=PREVIOUS_APP)
 
     def test_invalid_identity_and_settings(self):
         for field, value in (("CFBundleIdentifier", "another.app"), ("CFBundleVersion", "0"),
@@ -203,16 +222,21 @@ class PackageTests(unittest.TestCase):
 
 def local_upgrade(archive, automatic=False, previous=None):
     """Run a loopback-only exercise with a unique app ID and disposable signing key."""
-    def checked_info(path):
-        info = u.archive_info(path)
+    def checked_info(path, app_name):
+        info = u.archive_info(path, app_name=app_name)
         u.check_info(info)
         u.require((path.parent / "SHA256SUMS").read_text(encoding="ascii").strip() == f"{u.digest(path)}  {u.ZIP}",
                   "Rehearsal ZIP and SHA256SUMS do not match")
         return info
 
-    info = checked_info(archive)
+    info = checked_info(archive, u.APP)
+    installed_name = u.APP
     if previous:
-        old = checked_info(previous)
+        # Preserve the actual installation name for upgrades from 0.3.0.
+        with zipfile.ZipFile(previous) as z:
+            if f"{PREVIOUS_APP}/Contents/Info.plist" in z.namelist():
+                installed_name = PREVIOUS_APP
+        old = checked_info(previous, installed_name)
         u.require(int(old["CFBundleVersion"]) < int(info["CFBundleVersion"]), "Select an older build to update")
     seed, public = ephemeral_pair()
     identity = "io.github.js-banana.neko.updatetest." + secrets.token_hex(6)
@@ -256,7 +280,7 @@ def local_upgrade(archive, automatic=False, previous=None):
                 root = home / role
                 root.mkdir()
                 u.run("ditto", "-x", "-k", package, root)
-                app = root / u.APP
+                app = root / (u.APP if role == "new" else installed_name)
                 u.run("codesign", "--verify", "--deep", "--all-architectures", "--strict", app)
                 settings = dict(test)
                 if role == "installed" and not previous:
