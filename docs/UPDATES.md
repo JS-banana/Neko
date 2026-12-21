@@ -92,7 +92,7 @@ python3 -B scripts/updates.py verify-release dist/Neko-0.3.1/Neko-macOS.zip \
 
 ## 经授权后发布
 
-[常规 CI](../.github/workflows/macOS.yml) 只读源码并运行 `make check`。推送版本标签或手动运行时保留检查产物。手动运行还可选择核对公开价目表。正式发布始终复用已验收和签名的原文件，常规 CI 产物不能直接替换它们。
+[常规 CI](../.github/workflows/macOS.yml) 每次推送和 PR 都会检查提交历史；涉及源码、配置、脚本或更新记录的变更，以及版本标签和手动运行会执行 `make check`。推送版本标签或手动运行时保留检查产物，手动运行还可选择核对公开价目表。正式发布始终复用已验收和签名的原文件，常规 CI 产物不能直接替换它们。
 
 [发布流程](../.github/workflows/release.yml)只接受 `JS-banana/Neko` 仓库主分支的手动触发，默认不发布。建仓、推送标签、创建草稿、发布及变更清单均须事先获得授权。
 

@@ -1,6 +1,10 @@
 name: macOS
 on:
   push:
+    branches:
+      - main
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
     inputs:
@@ -12,12 +16,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/heads/main' }}
+
 jobs:
-  verify:
-    runs-on: macos-26
-    timeout-minutes: 20
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  commits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      needs_build: ${{ steps.changes.outputs.needs_build }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,6 +35,84 @@ jobs:
         env:
           REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: .githooks/commit-msg --history "$REVISION"
+      - name: Check whether macOS build is needed
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+
+          docs_only_files = {
+              "README.md",
+              "README.zh.md",
+              "CONTRIBUTING.md",
+              "SECURITY.md",
+              "AGENTS.md",
+              "LICENSE",
+              ".github/PULL_REQUEST_TEMPLATE.md",
+          }
+          docs_only_prefixes = (
+              "docs/",
+              ".github/ISSUE_TEMPLATE/",
+          )
+
+          def is_docs_only(path: str) -> bool:
+              return path in docs_only_files or path.startswith(docs_only_prefixes)
+
+          event = os.environ["EVENT_NAME"]
+          ref = os.environ["REF_NAME"]
+
+          needs_build = True
+          try:
+              if event == "pull_request":
+                  base, head = os.environ["PR_BASE"], os.environ["PR_HEAD"]
+                  changed = subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{base}...{head}"], text=True
+                  ).splitlines()
+                  needs_build = not changed or any(not is_docs_only(p) for p in changed)
+              elif event == "push" and not ref.startswith("refs/tags/v"):
+                  before, head = os.environ["PUSH_BEFORE"], os.environ["HEAD_SHA"]
+                  if before and set(before) != {"0"}:
+                      res = subprocess.run(
+                          ["git", "merge-base", "--is-ancestor", before, head],
+                          check=False,
+                      )
+                      if res.returncode == 0:
+                          changed = subprocess.check_output(
+                              ["git", "diff", "--name-only", f"{before}..{head}"],
+                              text=True,
+                          ).splitlines()
+                          needs_build = not changed or any(
+                              not is_docs_only(p) for p in changed
+                          )
+          except subprocess.CalledProcessError:
+              needs_build = True
+
+          value = "true" if needs_build else "false"
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+              fh.write(f"needs_build={value}\n")
+          print(f"needs_build={value}")
+          PY
+
+  verify:
+    needs: commits
+    if: needs.commits.outputs.needs_build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Show build environment
         run: xcodebuild -version
       - name: Check formatting, offline tests, universal build and update signatures

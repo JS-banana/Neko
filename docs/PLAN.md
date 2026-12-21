@@ -10,7 +10,7 @@ Neko 是面向 AI 开发者的 Mac 菜单栏监控工具。工作时抬眼看 Co
 
 ## 2. 窗口、导航和动效
 
-[用量总览设计](images/neko/review-overview.jpg) · [额度与详情设计](images/neko/review-quota.jpg) · [连接服务设计](images/neko/review-add.jpg) · [菜单栏弹层设计](images/neko/review-menu.jpg)
+[用量总览设计](images/design/review-overview.jpg) · [额度与详情设计](images/design/review-quota.jpg) · [连接服务设计](images/design/review-add.jpg) · [菜单栏弹层设计](images/design/review-menu.jpg)
 
 以上为合成数据设计稿。开发版实际画面见 [README](../README.md)。
 
@@ -30,7 +30,7 @@ Neko 是面向 AI 开发者的 Mac 菜单栏监控工具。工作时抬眼看 Co
 
 客户端提供用量记录，服务商提供额度或余额，账户代表一次具体连接。没有额度能力的客户端仍能筛选用量。只有真实快照或明确连接才出现在额度页。区别隐藏、暂停和移除，三者都保留用量历史。
 
-[三种 Codex Pro 档位对照](images/neko/review-tiers.png)用于比较显示，首版只查询本机当前账号。官方 `prolite`、`pro`、`promax` 分别显示 Pro 100、Pro 200、Pro 500。组织和教育套餐精确匹配。第三方泛称、未知代码、余额和用量均不足以推断档位。套餐徽标、周期、剩余量和重置时间取自同一份观测，不把 5 小时额度当作周剩余。
+[三种 Codex Pro 档位对照](images/design/review-tiers.png)用于比较显示，首版只查询本机当前账号。官方 `prolite`、`pro`、`promax` 分别显示 Pro 100、Pro 200、Pro 500。组织和教育套餐精确匹配。第三方泛称、未知代码、余额和用量均不足以推断档位。套餐徽标、周期、剩余量和重置时间取自同一份观测，不把 5 小时额度当作周剩余。
 
 明确确认后可通过本机官方 Codex 和 agy 查询一次。Claude Code 使用状态栏或 Claude HUD 快照。DeepSeek、GLM 和兼容接口使用绑定 HTTPS 地址的本机钥匙串密钥。变更目标需重填密钥，删除密钥失败保留可重试账户。接入步骤、来源与过期规则统一维护在[数据口径](SOURCES.md)。
 
@@ -48,9 +48,9 @@ Neko 是面向 AI 开发者的 Mac 菜单栏监控工具。工作时抬眼看 Co
 
 ## 6. 品牌和身份迁移
 
-<img src="images/neko/icon.png" width="128" alt="靛蓝底色上的歪头黑猫，黄色眼睛看向左上方">
+<img src="images/design/icon.png" width="128" alt="靛蓝底色上的歪头黑猫，黄色眼睛看向左上方">
 
-B 版黑猫保留一高一低的双耳和左上视线。Dock 用 [Icon Composer 图标](../App/Resources/AppIcon.icon/icon.json) 将靛蓝底铺满系统蒙版，保留旧系统图标目录。[菜单栏单色稿](images/neko/menu.svg)以 20 × 16 pt 显示。早期比例参考包括[单独图标](images/neko/menu.png)、[图标与用量](images/neko/menu-usage.png)和 [Dock 图标](images/neko/dock.png)。
+B 版黑猫保留一高一低的双耳和左上视线。Dock 用 [Icon Composer 图标](../App/Resources/AppIcon.icon/icon.json) 将靛蓝底铺满系统蒙版，保留旧系统图标目录。[菜单栏单色稿](images/design/menu.svg)以 20 × 16 pt 显示。早期比例参考包括[单独图标](images/design/menu.png)、[图标与用量](images/design/menu-usage.png)和 [Dock 图标](images/design/dock.png)。
 
 | 用途 | TokenScope | Neko |
 | --- | --- | --- |
