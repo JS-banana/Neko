@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension Format {
-    static func reset(_ date: Date?, now: Date) -> String {
+    static func reset(_ date: Date?, now: Date, compact: Bool = false) -> String {
         guard let date else { return "未提供重置时间" }
         guard let minutes = Int(exactly: ceil(date.timeIntervalSince(now) / 60)) else { return "重置时间无效" }
-        if minutes <= 60 { return "\(max(1, minutes)) 分钟后重置" }
+        if minutes <= 60 { return "\(max(1, minutes)) 分钟后" + (compact ? "" : "重置") }
         let calendar = Calendar.current
         let days =
             calendar.dateComponents(
@@ -18,7 +18,7 @@ extension Format {
         case 2...6: day = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][calendar.component(.weekday, from: date) - 1]
         default: day = shortDate(date)
         }
-        return "\(day) \(clock(date)) 重置"
+        return "\(day) \(clock(date))" + (compact ? "" : " 重置")
     }
 
     static func observed(_ date: Date, now: Date) -> String {
@@ -130,7 +130,15 @@ struct AccountSummary: View {
                     QuotaTitle(row: row, prominent: pinned && !compact).layoutPriority(1)
                     Spacer(minLength: 0)
                     if progress { ProgressView().controlSize(.small) }
+                    if compact, let error {
+                        Image(systemName: "exclamationmark.circle")
+                            .foregroundStyle(Color(.inkLow)).help(error).accessibilityLabel(error)
+                    }
                     if let quota = row.quota, !row.paused, !pinned || quota.isStale(at: now) {
+                        if compact && quota.isStale(at: now) {
+                            Image(systemName: "clock").foregroundStyle(Color(.muted))
+                                .accessibilityLabel("上次观测")
+                        }
                         Text(Format.age(quota.observed, now: now)).font(Layout.detail)
                             .foregroundStyle(Color(.muted)).lineLimit(1)
                     }
@@ -186,7 +194,7 @@ struct AccountSummary: View {
                 if let label = quota.balanceLabel { LabeledContent("余额", value: label) }
                 if windows.isEmpty && allowances.isEmpty && quota.balances.isEmpty && quota.balanceLabel == nil {
                     note("额度已过期，等待更新", symbol: "clock")
-                } else if quota.isStale(at: now) || row.conflict {
+                } else if !compact && (quota.isStale(at: now) || row.conflict) {
                     note("上次观测于 " + Format.observed(quota.observed, now: now), symbol: "clock")
                 }
                 if row.conflict { note("当前账号待核对，请刷新额度。", symbol: "person.crop.circle.badge.questionmark") }
@@ -203,7 +211,7 @@ struct AccountSummary: View {
                     note(row.canQuery ? "连接后查询额度" : "等待本机快照", symbol: "clock")
                 }
             }
-            if let error {
+            if !compact, let error {
                 Label(error, systemImage: "exclamationmark.circle")
                     .font(Layout.detail).foregroundStyle(Color(.inkLow))
                     .fixedSize(horizontal: false, vertical: true)
@@ -303,13 +311,15 @@ private struct WindowReading: View {
         .layoutPriority(1)
     }
 
-    private var resetTime: some View {
-        HStack(spacing: Layout.tiny) {
-            Image(systemName: "clock.arrow.circlepath").imageScale(.small)
-            Text(reset)
+    @ViewBuilder private var resetTime: some View {
+        if !compact || window.reset != nil {
+            HStack(spacing: Layout.tiny) {
+                Image(systemName: "clock.arrow.circlepath").imageScale(.small)
+                Text(Format.reset(window.reset, now: now, compact: compact))
+            }
+            .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
-        .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
-        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
 
     private var ring: some View {

@@ -169,6 +169,24 @@
                 try await Task.sleep(for: .milliseconds(ms))
                 print("\(start.duration(to: .now)) \(event)")
             }
+            let full = model.snapshot
+            let preferences = model.preferences
+            model.preferences.enabled = false
+            model.snapshot = Snapshot()
+            try await pause(400, "empty")
+            guard let button = delegate.item?.button, let status = button.window else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            try await PreviewRecorder().record(
+                window: status, content: button, to: directory.appending(path: "loading-\(mode).mp4")
+            ) {
+                model.isScanning = true
+                try await pause(2000, "loading")
+                model.isScanning = false
+                try await pause(450, "idle")
+            }
+            model.preferences = preferences
+            model.snapshot = full
             model.page = .limits
             model.selectedAccount = "codex"
             let source = model.snapshot.quotas[0]
@@ -238,7 +256,6 @@
                 model.page = .settings
                 try await pause(600, "done")
             }
-            guard let button = delegate.item?.button else { throw CocoaError(.fileReadNoSuchFile) }
             button.performClick(nil)
             try await pause(370, "popover")
             guard delegate.popover.isShown, let panel = delegate.popover.contentViewController?.view.window else {

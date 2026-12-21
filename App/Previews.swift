@@ -165,6 +165,62 @@
                 if let button = delegate.item?.button {
                     await capture(button, window: button.window, at: directory.appending(path: "status-\(theme).png"))
                 }
+                let full = model.snapshot
+                let preferences = model.preferences
+                model.preferences.enabled = false
+                model.snapshot = Snapshot()
+                model.isScanning = true
+                await settle()
+                guard model.menuText.isEmpty, model.waitingForMenuData,
+                    delegate.item?.length == StatusLayout.cat + StatusLayout.padding
+                else { exit(68) }
+                model.isScanning = false
+                model.snapshot.scannedAt = now
+                delegate.togglePopover()
+                await settle()
+                guard let panel = delegate.popover.contentViewController?.view, delegate.popover.isShown,
+                    panel.frame.height <= 54, !model.waitingForMenuData
+                else { print("Expected an empty popover with only the header"); exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-empty-\(theme).png"))
+                model.snapshot.quotas = full.quotas
+                await settle()
+                guard !model.menuText.isEmpty, panel.frame.height > 54 else { exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-quota-\(theme).png"))
+                model.snapshot.quotas = []
+                model.preferences.menuMode = .cost
+                model.snapshot.days = [
+                    DailyUsage(
+                        day: now, agent: .pi, model: "no-price",
+                        usage: Usage(tokens: Tokens(input: 1200, output: 500), requests: 1, unpriced: 1))
+                ]
+                await settle()
+                guard model.menuText.isEmpty else { exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-tokens-\(theme).png"))
+                model.preferences.menuMode = .tokens
+                guard model.menuText == Format.tokens(1700) else { exit(68) }
+                model.snapshot.days = []
+                await settle()
+                guard model.menuText.isEmpty, panel.frame.height <= 54 else { exit(68) }
+                model.preferences = preferences
+                model.preferences.panel = [.network]
+                model.monitor.preview([SystemSample(time: 60, offline: true)])
+                await settle()
+                guard panel.frame.height <= 54, delegate.item?.length == StatusLayout.cat + StatusLayout.padding else {
+                    print("Missing network reading reserved space: \(panel.frame.size)")
+                    exit(68)
+                }
+                model.monitor.preview([systemSample(60)])
+                await settle()
+                guard panel.frame.height > 54, let item = delegate.item, let button = item.button,
+                    item.length == StatusLayout(preferences, hasHeadline: false).width + StatusLayout.padding
+                else { print("Network reading did not recover"); exit(68) }
+                await capture(
+                    button, window: button.window, at: directory.appending(path: "status-network-\(theme).png"))
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-network-\(theme).png"))
+                delegate.popover.close()
+                model.preferences = preferences
+                model.snapshot = full
+                await settle()
             }
             model.page = .overview
             let original = model.snapshot

@@ -27,6 +27,23 @@ struct MonitorTests {
         #expect(restored.panel == [.memory, .cpu] && restored.bar == [.network, .cpu])
     }
 
+    @Test func missingMenuDataReclaimsSpaceWithoutStoppingSampling() {
+        let settings = MonitorPreferences()
+        var layout = StatusLayout(settings, available: 100, hasHeadline: false)
+        #expect(layout.mode == .off && layout.metrics == [.network])
+        #expect(layout.width + StatusLayout.padding == 95)
+        let sample = SystemSample(time: 1, memory: 256)
+        #expect(MenuReading(.network, sample: sample) == nil)
+        #expect(settings.demand(detail: false, popover: false, visibleBar: layout.metrics, asleep: false)?.seconds == 2)
+        layout.metrics = layout.metrics.compactMap { MenuReading($0, sample: sample)?.id }
+        #expect(layout.width == StatusLayout.cat)
+        #expect(SystemMetric.allCases.compactMap { MenuReading($0, sample: sample)?.id } == [.memory])
+        #expect(MenuReading(.network, sample: SystemSample(time: 2, upload: 0)) == nil)
+        let zero = SystemSample(time: 3, cpu: 0, memory: 0, upload: 0, download: 0)
+        #expect(SystemMetric.allCases.compactMap { MenuReading($0, sample: zero)?.id } == SystemMetric.allCases)
+        #expect(MenuReading(.network, sample: SystemSample(time: 4, upload: 1, download: 2, offline: true)) == nil)
+    }
+
     @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
         var preferences = MonitorPreferences()
         let normal = StatusLayout(preferences)

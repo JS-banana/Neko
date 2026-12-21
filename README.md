@@ -29,8 +29,10 @@ Neko reads local usage records from Codex, Claude Code, Antigravity CLI, Pi, Dee
 
 - **Token usage.** Smart refresh groups local file changes over three seconds and reconciles all sources every 30 minutes. Choose a different interval or manual refresh under Local Usage. Pick a day to see the tools and models behind a spike, then export the filtered results as CSV.
 - **API costs.** Neko uses recorded costs when available and estimates the rest at API rates. If some requests have no price, Neko marks the total with `≥` and still counts every token. Your subscription bill may differ.
-- **Quotas.** Open 额度 → ＋ to find local clients. Connect Codex or Antigravity to query the account signed in to the official CLI. Claude Code and Claude HUD use local snapshots. DeepSeek and GLM support balance or plan checks. 周待更新 means there’s no recent weekly reading.
+- **Quotas.** Open 额度 → ＋ in the main window to find local clients. Connect Codex or Antigravity to query the account signed in to the official CLI. Claude Code and Claude HUD use local snapshots. DeepSeek and GLM support balance or plan checks.
 - **System activity.** Check network speeds in the menu bar or open 系统状态 for the last 60 seconds of CPU, memory, and network activity.
+
+The menu bar and popover hide missing readings. The cat glances from side to side while Neko loads data, unless Reduce Motion is on. Hover over today’s usage for an explanation of the token count and dollar estimate.
 
 ## Privacy and network access
 

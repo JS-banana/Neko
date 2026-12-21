@@ -142,13 +142,13 @@ final class AppModel {
     var menuText: String {
         switch preferences.menuMode {
         case .week:
-            guard let weekly = codexWeek else { return "周待更新" }
+            guard let weekly = codexWeek else { return "" }
             return "周 " + Format.percent(weekly.remaining / 100)
         case .off: return ""
         case .tokens, .cost:
-            guard snapshot.scannedAt != nil else { return scanError == nil ? "读取中" : "读取失败" }
+            guard snapshot.scannedAt != nil else { return "" }
             let usage = today
-            if usage.requests == 0 && (scanError != nil || snapshot.incomplete) { return "待核对" }
+            guard usage.requests > 0, preferences.menuMode != .cost || usage.hasPrice else { return "" }
             return preferences.menuMode == .tokens ? Format.tokens(usage.tokens.total) : Format.cost(usage)
         case .limits:
             let lowest = connections.compactMap { row -> (Agent?, Double)? in
@@ -157,7 +157,7 @@ final class AppModel {
                 else { return nil }
                 return (row.agent, value)
             }.min { $0.1 < $1.1 }
-            guard let lowest else { return "待更新" }
+            guard let lowest else { return "" }
             let prefix =
                 switch lowest.0 {
                 case .claude: "Claude "
@@ -166,6 +166,16 @@ final class AppModel {
                 default: ""
                 }
             return prefix + Format.percent(lowest.1 / 100)
+        }
+    }
+    var waitingForMenuData: Bool {
+        if isScanning && snapshot.scannedAt == nil { return true }
+        guard !preferences.iconOnly else { return false }
+        switch preferences.menuMode {
+        case .week: return accounts.loading.contains("codex") && codexWeek == nil
+        case .limits: return !accounts.loading.isEmpty && menuText.isEmpty
+        case .tokens, .cost: return isScanning && menuText.isEmpty
+        case .off: return false
         }
     }
     var interval = (UserDefaults.standard.object(forKey: "intervalMinutes") as? Int) ?? -1 {
@@ -491,6 +501,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var artwork: StatusArtwork?
     private var blinking: Task<Void, Never>?
     private var blink: CGFloat = 0
+    private var looking: Task<Void, Never>?
+    private var gaze: CGFloat = 0
+    private var loading = false
     private var systemAsleep = false
     private var screenAsleep = false
     private var asleep: Bool { systemAsleep || screenAsleep }
@@ -587,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if asleep {
             blinking?.cancel()
             blink = 0
+            updateEyes()
             model.monitor.configure(nil)
             if popover.isShown { popover.close() }
             renderStatus()
@@ -604,14 +618,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func observeDisplay() {
         let state = withObservationTracking {
             (
-                model.menuText, model.preferences, model.windowVisible, model.page, model.popoverVisible,
-                model.showSystemSettings, model.selectedAccount
+                headline: model.menuText, preferences: model.preferences, visible: model.windowVisible,
+                model.page, model.popoverVisible, model.showSystemSettings, model.selectedAccount,
+                loading: model.waitingForMenuData
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeDisplay() }
         }
-        headline = state.0
-        let policy: NSApplication.ActivationPolicy = state.1.showInDock || state.2 ? .regular : .accessory
+        headline = state.headline
+        loading = state.loading
+        let policy: NSApplication.ActivationPolicy =
+            state.preferences.showInDock || state.visible ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
         layoutStatus()
     }
@@ -637,13 +654,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         // Keep the full reference layout in replays and performance comparisons,
         // even if other apps occupy most of the menu bar on this Mac.
-        let proposed = StatusLayout(model.preferences, available: Launcher.preview ? .infinity : available)
-        let reduced = proposed != StatusLayout(model.preferences)
+        let proposed = StatusLayout(
+            model.preferences, available: Launcher.preview ? .infinity : available,
+            hasHeadline: !headline.isEmpty)
+        let reduced = proposed != StatusLayout(model.preferences, hasHeadline: !headline.isEmpty)
         if model.compactedBySystem != reduced { model.compactedBySystem = reduced }
-        if proposed != currentLayout {
-            currentLayout = proposed
-            item.length = proposed.width + StatusLayout.padding
-        }
+        currentLayout = proposed
+        updateEyes()
         configureSampling()
         renderStatus()
     }
@@ -663,14 +680,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func renderStatus() {
-        guard let button = item?.button else { return }
+        guard let item, let button = item.button else { return }
         let next = StatusArtwork(
-            layout: currentLayout, headline: headline, sample: model.monitor.statusSample, blink: blink)
+            layout: currentLayout, headline: headline, sample: model.monitor.statusSample, blink: blink,
+            gaze: gaze, loading: loading && !asleep)
         guard artwork != next else { return }
+        // Keep sampling configured metrics even while their first reading is missing.
+        if artwork?.layout.width != next.layout.width {
+            item.length = next.layout.width + StatusLayout.padding
+        }
+        let changed =
+            artwork?.headline != next.headline || artwork?.lines != next.lines || artwork?.loading != next.loading
         artwork = next
         let image = next.image(reusing: button.image)
         if button.image !== image { button.image = image } else { button.needsDisplay = true }
-        if blink == 0 { button.setAccessibilityLabel(next.description) }
+        if changed { button.setAccessibilityLabel(next.description) }
+    }
+
+    private func updateEyes() {
+        guard loading, !asleep, !Layout.previewReducedMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            looking?.cancel()
+            looking = nil
+            gaze = 0
+            return
+        }
+        guard looking == nil else { return }
+        looking = Task { [weak self] in
+            try? await Task.sleep(for: Layout.loadingDelay)
+            while !Task.isCancelled {
+                for value: CGFloat in [0.16, 0.5, 0.84, 1, 0.84, 0.5, 0.16, 0] {
+                    guard let self, !Task.isCancelled else { return }
+                    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                        self.looking = nil
+                        self.gaze = 0
+                        self.renderStatus()
+                        return
+                    }
+                    self.gaze = value
+                    self.renderStatus()
+                    try? await Task.sleep(for: .milliseconds(value == 1 || value == 0 ? 520 : 60))
+                }
+            }
+        }
     }
 
     private func blinkOnce() {
@@ -735,6 +787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         blinking?.cancel()
+        looking?.cancel()
         pendingLayout?.cancel()
         model.powerChanged(asleep: true)
         model.monitor.configure(nil)

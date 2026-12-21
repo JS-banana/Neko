@@ -94,7 +94,7 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
 
     func visibleInPopover(at now: Date) -> Bool {
-        guard options.visible, !paused, let quota else { return false }
+        guard options.visible, !paused, !conflict, api?.needsLegacyKey != true, let quota else { return false }
         return !windows(at: now, inPopover: true).isEmpty || !quota.activeAllowances(at: now).isEmpty
             || !quota.balances.isEmpty || quota.balanceLabel != nil
     }

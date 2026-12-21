@@ -34,23 +34,28 @@ struct StatusArtwork: Equatable {
     let headline: String
     let lines: [String]
     let blink: CGFloat
+    let gaze: CGFloat
+    let loading: Bool
 
-    init(layout: StatusLayout, headline: String, sample: SystemSample?, blink: CGFloat = 0) {
-        self.layout = layout
+    init(
+        layout: StatusLayout, headline: String, sample: SystemSample?, blink: CGFloat = 0,
+        gaze: CGFloat = 0, loading: Bool = false
+    ) {
+        let readings = layout.metrics.compactMap { MenuReading($0, sample: sample) }
+        var visible = layout
+        visible.metrics = readings.map(\.id)
+        self.layout = visible
         self.headline = layout.mode == .off ? "" : headline
         self.blink = blink
-        lines = layout.metrics.map { metric in
-            switch metric {
-            case .cpu:
-                guard let cpu = sample?.cpu else { return "CPU\n采样中" }
+        self.gaze = gaze
+        self.loading = loading
+        lines = readings.map { reading in
+            switch reading {
+            case .cpu(let cpu):
                 return "CPU\n" + Format.percent(cpu / 100)
-            case .memory:
-                guard let used = sample?.memory else { return "内存\n采样中" }
+            case .memory(let used, _):
                 return "内存\n" + Format.gigabytes(used) + " GB"
-            case .network:
-                guard let up = sample?.upload, let down = sample?.download else {
-                    return sample?.offline == true ? "网络\n未连接" : "↑ —\n↓ —"
-                }
+            case .network(let up, let down):
                 return "↑ " + Format.speed(up, short: layout.shortUnits) + "\n↓ "
                     + Format.speed(down, short: layout.shortUnits)
             }
@@ -58,9 +63,9 @@ struct StatusArtwork: Equatable {
     }
 
     var description: String {
-        (["Neko", headline] + lines).filter { !$0.isEmpty }.joined(separator: "，")
+        (["Neko", loading ? "正在加载" : "", headline] + lines).filter { !$0.isEmpty }.joined(separator: "，")
             .replacingOccurrences(of: "↑", with: "上传").replacingOccurrences(of: "↓", with: "下载")
-            .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "上传 — 下载 —", with: "网速暂不可用")
+            .replacingOccurrences(of: "\n", with: " ")
     }
 
     private static let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
@@ -103,7 +108,7 @@ struct StatusArtwork: Equatable {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         defer { NSGraphicsContext.restoreGraphicsState() }
-        Self.drawCat(in: context, blink: blink)
+        Self.drawCat(in: context, blink: blink, gaze: gaze)
         var x = StatusLayout.cat
         func string(_ text: String, _ face: NSFont, center: CGFloat, box: CGFloat) {
             let attributes: [NSAttributedString.Key: Any] = [.font: face, .foregroundColor: NSColor.black]
@@ -134,8 +139,8 @@ struct StatusArtwork: Equatable {
     }
 
     // Coordinates from the approved 40 × 32 menu.svg. The left ear is lower
-    // and both pupils look up and to the left. Only a click changes this pose.
-    private nonisolated static func drawCat(in context: CGContext, blink: CGFloat) {
+    // and both pupils look up and to the left at rest.
+    private nonisolated static func drawCat(in context: CGContext, blink: CGFloat, gaze: CGFloat) {
         context.saveGState()
         defer { context.restoreGState() }
         context.translateBy(x: 0, y: 3 + 1.3 * blink)
@@ -159,7 +164,8 @@ struct StatusArtwork: Equatable {
         for (x, y) in [(15.0, 22.0), (28.5, 18.0)] {
             context.addEllipse(in: CGRect(x: x - 5, y: y - 5 * scale, width: 10, height: 10 * scale))
             if blink < 0.85 {
-                context.addEllipse(in: CGRect(x: x - 4.1, y: y - 3.95 * scale, width: 4.7, height: 4.7 * scale))
+                context.addEllipse(
+                    in: CGRect(x: x - 4.1 + 3.5 * gaze, y: y - 3.95 * scale, width: 4.7, height: 4.7 * scale))
             }
         }
         context.fillPath(using: .evenOdd)
@@ -170,11 +176,12 @@ struct MenuPreview: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let layout = StatusLayout(app.preferences)
+        let headline = app.menuText
+        let layout = StatusLayout(app.preferences, hasHeadline: !headline.isEmpty)
         let artwork = StatusArtwork(
-            layout: layout, headline: app.menuText, sample: app.showsReadings ? app.monitor.latest : nil)
+            layout: layout, headline: headline, sample: app.showsReadings ? app.monitor.latest : nil)
         Image(nsImage: artwork.image()).renderingMode(.template).resizable().scaledToFit()
-            .frame(maxWidth: layout.width, maxHeight: 22)
+            .frame(maxWidth: artwork.layout.width, maxHeight: 22)
             .frame(maxWidth: .infinity, minHeight: 38)
             .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
             .accessibilityLabel("菜单栏预览，" + artwork.description)

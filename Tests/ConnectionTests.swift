@@ -71,6 +71,17 @@ struct ConnectionTests {
         #expect(try quota(duration: 300).codexWeek(at: now) == nil)
     }
 
+    @Test func menuHidesMissingOrConflictingQuotasButKeepsZeroRemaining() throws {
+        var row = Connection(id: "codex", options: AccountOptions(connected: true))
+        #expect(!row.visibleInPopover(at: now))
+        row.quota = try quota(used: 100)
+        #expect(row.visibleInPopover(at: now))
+        #expect(row.statusQuota(at: now)?.codexWeek(at: now)?.remaining == 0)
+        row.conflict = true
+        #expect(!row.visibleInPopover(at: now))
+        #expect(row.statusQuota(at: now) == nil)
+    }
+
     @Test func accountSwitchAndFailureRetainOnlyOneObservation() async throws {
         let accounts = Accounts(bundleID: "test", defaults: nil)
         var signedIn = try quota("pro", duration: 300)

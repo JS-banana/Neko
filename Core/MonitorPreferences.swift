@@ -75,8 +75,37 @@ nonisolated struct SampleDemand: Equatable, Sendable {
     let seconds: Int
 }
 
-// All widths are independent of the readings. Drop the last optional
-// metric first, then the primary label. The 20 pt cat always remains.
+// Both menu surfaces omit incomplete samples. A measured zero is still a reading.
+nonisolated enum MenuReading: Identifiable, Sendable {
+    case cpu(Double)
+    case memory(UInt64, MemoryPressure?)
+    case network(Double, Double)
+
+    var id: SystemMetric {
+        switch self {
+        case .cpu: .cpu
+        case .memory: .memory
+        case .network: .network
+        }
+    }
+
+    init?(_ metric: SystemMetric, sample: SystemSample?) {
+        guard let sample else { return nil }
+        switch metric {
+        case .cpu:
+            guard let cpu = sample.cpu else { return nil }
+            self = .cpu(cpu)
+        case .memory:
+            guard let used = sample.memory else { return nil }
+            self = .memory(used, sample.pressure)
+        case .network:
+            guard !sample.offline, let up = sample.upload, let down = sample.download else { return nil }
+            self = .network(up, down)
+        }
+    }
+}
+
+// Reserve a stable width per available reading, independent of its value.
 nonisolated struct StatusLayout: Equatable, Sendable {
     var mode: MenuMode
     var metrics: [SystemMetric]
@@ -85,8 +114,8 @@ nonisolated struct StatusLayout: Equatable, Sendable {
     static let padding: CGFloat = 8
     static let gap: CGFloat = 5
 
-    init(_ settings: MonitorPreferences, available: CGFloat = .infinity) {
-        mode = settings.iconOnly ? .off : settings.menuMode
+    init(_ settings: MonitorPreferences, available: CGFloat = .infinity, hasHeadline: Bool = true) {
+        mode = settings.iconOnly || !hasHeadline ? .off : settings.menuMode
         metrics = settings.enabled && !settings.iconOnly ? settings.bar : []
         shortUnits = settings.compact
         if width + Self.padding > available { shortUnits = true }
