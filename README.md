@@ -30,7 +30,7 @@
 Neko reads usage records on your Mac from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, import a CSV or JSON export under **Settings → Local Usage** (设置 → 本机用量).
 
 - **Smart refresh.** Neko batches file changes, updates usage incrementally, and checks all sources every 30 minutes. You can also choose a fixed interval or manual refresh.
-- **Breakdowns & trends.** Filter by date range, tool, or model to see what drove a spike, explore 30-day trends and a 365-day activity heatmap, and export filtered results to CSV.
+- **Breakdowns & trends.** Filter by date range and tool, compare models, and export the filtered results to CSV. Explore 30-day trends and a 365-day activity heatmap.
 - **API-equivalent costs.** Neko uses recorded costs where available and estimates the rest at public API rates. Your subscription bill may differ.
 - **Token breakdown.** Compare input, output, cache reads, cache writes, and reasoning tokens, and check your cache hit rate.
 

@@ -1,7 +1,5 @@
 # Contributing to Neko
 
-Neko is a native macOS menu bar app. It reads local usage records, checks quotas with permission, and samples system activity. These paths run independently. Start with the one that owns the behavior you want to change.
-
 ## Find the right code
 
 | If you are changing | Read first |
@@ -10,7 +8,7 @@ Neko is a native macOS menu bar app. It reads local usage records, checks quotas
 | A supported client, token counting, pricing, or a quota provider | [Usage, pricing, and quota sources](docs/SOURCES.md) |
 | Packaging, GitHub drafts, signing, or updates | [Distribution and updates](docs/UPDATES.md) |
 
-The engineering guides are in Chinese. If you use a coding agent, start it in the repository root and point it to [AGENTS.md](AGENTS.md). Keep the rules there. `CLAUDE.md` imports that file and `GEMINI.md` links to it.
+The engineering guides are in Chinese. For coding agents, use [AGENTS.md](AGENTS.md) at the repository root. `CLAUDE.md` imports it.
 
 ## Local setup
 
@@ -32,9 +30,8 @@ Use synthetic logs, offline quota snapshots, and temporary Keychain items. Keep 
 
 ## Verification
 
-- For code changes, run `make lint` and `make test` while iterating, then `make check` before opening a PR. Choose a fresh output directory with `make check DIST=dist/candidate` to preserve a previous build. The full check includes a universal build, DMG and ZIP comparison, manifest verification, and update tests. It does not publish.
-- For UI changes, run `make previews` and `make motion`. Review light and dark appearances, narrow windows, intermediate frames, and Reduce Motion. Verify the affected interactions in an isolated development build.
-- For sampling changes, run `make measure`. For rate changes, cover historical repricing and run `make prices` against the public OpenAI and Anthropic tables.
+- Run `make lint` and `make test` while iterating, then `make check DIST=dist/candidate` before a PR. Choose a fresh output directory. This checks both installers and update signatures without publishing.
+- UI: run `make previews` and `make motion`, then verify interactions and accessibility in an isolated development build. Sampling: `make measure`. Rates: `make prices` plus historical repricing tests. See [verification scope](docs/ARCHITECTURE.md#构建与复核).
 - For documentation-only changes, check relative links, anchors, commands, and bilingual consistency locally. [Path filters](.github/workflows/macOS.yml) skip the macOS workflow when all changes are documentation. Explain the checks you ran in the PR.
 
 ## Commits and documentation
