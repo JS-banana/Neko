@@ -190,10 +190,18 @@ struct AccountSummary: View {
                     note("上次观测于 " + Format.observed(quota.observed, now: now), symbol: "clock")
                 }
                 if row.conflict { note("当前账号待核对，请刷新额度。", symbol: "person.crop.circle.badge.questionmark") }
+            } else if busy {
+                note("正在查询额度…", symbol: "arrow.clockwise")
             } else if row.local == .claude {
                 note("等待 Claude Code 回复后提供额度", symbol: "clock")
             } else if error == nil {
-                note(row.api != nil ? "尚未查询" : "等待本机快照", symbol: "clock")
+                if row.canRefresh {
+                    note("等待刷新", symbol: "clock")
+                } else if row.options.queryApproved == false {
+                    note("仅本机快照 · 暂无额度", symbol: "clock")
+                } else {
+                    note(row.canQuery ? "连接后查询额度" : "等待本机快照", symbol: "clock")
+                }
             }
             if let error {
                 Label(error, systemImage: "exclamationmark.circle")

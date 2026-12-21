@@ -4,8 +4,11 @@ import OSLog
 actor UsageIndex {
     private let home: URL
     private let folder: URL
+    private(set) var recentLogs: [SourceFile] = []
     private var cachedDays: [DailyUsage]?
     private var zoneID: String?
+    private var checkpoint:
+        (entries: [String: UsageStore.Entry], initial: [Agent: SourceStatus], excluded: Set<String>)?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Neko", category: "Index")
 
     init(home: URL, folder: URL) {
@@ -30,19 +33,62 @@ actor UsageIndex {
 
     typealias Progress = @MainActor @Sendable (_ done: Int, _ total: Int, _ preview: Snapshot?) -> Void
 
-    func refresh(excludingQuotas disabled: Set<String> = [], progress: Progress? = nil) async throws -> Snapshot {
+    func refresh(excludingQuotas disabled: Set<String> = [], changes: UsageChanges? = nil, progress: Progress? = nil)
+        async throws -> Snapshot
+    {
         let start = ContinuousClock.now
         // Each file commits independently. If the scan is interrupted, the next
         // one must read those commits instead of reusing the old rollup.
         var previewDays = cachedDays
         cachedDays = nil
         let store = try UsageStore(folder: folder)
-        let (files, initial) = SourceFile.discover(home: home, imports: folder.appending(path: "Cursor"))
+        let zone = TimeZone.current.identifier
+        var scope: Set<Agent>?
+        var direct: [SourceFile] = []
+        var entries: [String: UsageStore.Entry]
+        var initial: [Agent: SourceStatus]
+        if let changes, !changes.full, let cached = checkpoint, !store.revisionsChanged,
+            zone == zoneID, disabled == cached.excluded, previewDays != nil
+        {
+            entries = cached.entries
+            initial = cached.initial
+            var clients = changes.rescan
+            for (url, agent) in changes.files where !clients.contains(agent) {
+                // Only fast-path files previously accepted by the normal discovery rules.
+                if let file = SourceFile(url, agent: agent), let old = entries[file.key],
+                    old.agent == agent, old.inode == file.inode
+                {
+                    direct.append(file)
+                } else {
+                    clients.insert(agent)
+                }
+            }
+            scope = clients
+            direct.removeAll { clients.contains($0.agent) }
+        } else {
+            entries = try store.entries()
+            initial = [:]
+        }
+        checkpoint = nil
+        var files = direct
+        if scope?.isEmpty != true {
+            let discovered = SourceFile.discover(home: home, imports: folder.appending(path: "Cursor"), only: scope)
+            files += discovered.files
+            for (agent, status) in discovered.status where scope?.contains(agent) != false {
+                initial[agent] = status
+            }
+        }
         var sources = initial
-        var entries = try store.entries()
         let keys = Set(files.map(\.key))
+        // Keep only a bounded set of active logs for writers that keep a descriptor open.
+        let retained = recentLogs.filter { scope?.contains($0.agent) == false && !keys.contains($0.key) }
+        let candidates = retained + files.filter(\.appendable)
+        recentLogs = Dictionary(grouping: candidates, by: \.agent).values.flatMap {
+            $0.sorted { $0.modified > $1.modified }.prefix(4)
+        }
         let missing = entries.compactMap { key, entry in
-            !keys.contains(key) && sources[entry.agent]?.accessible == true ? key : nil
+            scope?.contains(entry.agent) != false && !keys.contains(key) && sources[entry.agent]?.accessible == true
+                ? key : nil
         }
         try store.remove(missing)
         for key in missing { entries.removeValue(forKey: key) }
@@ -60,7 +106,6 @@ actor UsageIndex {
         }
         let local = SnapshotReader.local(home: home, folder: folder, excluding: disabled)
         var quota = useCodex ? entries.values.compactMap(\.cursor.quota).max { $0.observed < $1.observed } : nil
-        let zone = TimeZone.current.identifier
         if !missing.isEmpty || zoneID != zone || store.revisionsChanged { previewDays = nil }
         if previewDays == nil && !entries.isEmpty { previewDays = try store.days() }
         if !work.isEmpty, let progress {
@@ -142,6 +187,9 @@ actor UsageIndex {
             days = try store.days()
         }
         cachedDays = days
+        if !sources.values.contains(where: { $0.failed > 0 }) {
+            checkpoint = (entries, initial, disabled)
+        }
         zoneID = zone
         if useCodex { quota = entries.values.compactMap(\.cursor.quota).max { $0.observed < $1.observed } }
         let elapsed = String(describing: ContinuousClock.now - start)

@@ -303,7 +303,8 @@ private actor LockedAccounts: APIAccountClient {
         if locked { throw QuotaError.keychain }
     }
 
-    func query(_ account: APIAccount) async throws -> Quota {
+    func matches(_ secret: String, account: APIAccount) -> Bool { secret == "same-test-key" }
+    func query(_ account: APIAccount, background: Bool) async throws -> Quota {
         queries += 1
         if locked { throw QuotaError.keychain }
         return try account.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: .now)
@@ -380,5 +381,101 @@ extension ConnectionTests {
         let store = Accounts(bundleID: suite, defaults: defaults)
         #expect(store.loadFailed && store.saved.isEmpty)
         #expect(defaults.data(forKey: "accounts.v1") == bytes)
+    }
+}
+
+extension ConnectionTests {
+    @Test func existingConnectionsNeedConsentBeforeScheduledQueries() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .compatible, name: "Example", customURL: "https://example.invalid/balance")
+        try await store.save(wallet, key: "same-test-key")
+        store.display.connect("agy")
+        store.display.connect("codex")
+        func rows() -> [Connection] {
+            store.display.rows(local: [], active: store.latest, saved: store.saved, now: .now)
+        }
+        #expect(rows().count == 3)
+        for old in rows() {
+            #expect(store.nextQuery(old, minutes: 15) == nil)
+            #expect(!old.canRefresh)
+        }
+        let duplicate = APIAccount(provider: .compatible, name: "Another", customURL: wallet.customURL)
+        await #expect(throws: QuotaError.self) { try await store.save(duplicate, key: "same-test-key") }
+        #expect(store.saved == [wallet])
+        let entry = try #require(rows().first { $0.id == wallet.id })
+        await store.query(entry, background: true)
+        #expect(await client.queries == 0)
+        store.display[wallet.id].queryApproved = true
+        let approved = try #require(rows().first { $0.id == wallet.id })
+        #expect(store.nextQuery(approved, minutes: 0) == nil)
+        #expect(store.nextQuery(approved, minutes: 15) == .distantPast)
+        await store.query(approved, background: true)
+        #expect(await client.queries == 1)
+        let refreshed = try #require(rows().first { $0.id == wallet.id })
+        #expect(try #require(store.nextQuery(refreshed, minutes: 15)).timeIntervalSinceNow > 895)
+        let restored = Accounts(client: client, defaults: defaults)
+        #expect(restored.display[wallet.id].queryApproved == true)
+        store.display[wallet.id].paused = true
+        await store.query(refreshed, background: true)
+        store.display[wallet.id].paused = false
+        try await store.save(wallet, key: "new-test-key", replacing: wallet)
+        #expect(store.display[wallet.id].queryApproved == nil)
+        await store.query(refreshed, background: true)
+        #expect(await client.queries == 1)
+        #expect(await store.remove(refreshed))
+        #expect(store.display[wallet.id].queryApproved == nil)
+    }
+
+    @Test func refreshRespectsResetManualModeBackoffAndAccessFailures() async throws {
+        let store = Accounts(bundleID: "preview", defaults: nil)
+        var options = AccountOptions(queryApproved: true, connected: true)
+        let reset = now.addingTimeInterval(100)
+        let reading = try quota(reset: reset)
+        var row = Connection(id: "codex", quota: reading, options: options)
+        #expect(store.nextQuery(row, minutes: 15) == reset.addingTimeInterval(5))
+        row.quota = try quota()
+        #expect(store.nextQuery(row, minutes: 5) == now.addingTimeInterval(300))
+        #expect(store.nextQuery(row, minutes: 0) == nil)
+        options.paused = true
+        #expect(store.nextQuery(Connection(id: "agy", options: options), minutes: 15) == nil)
+        options.paused = false
+        #expect(store.nextQuery(Connection(id: "claude", options: options), minutes: 15) == nil)
+        await store.read(row.id) {
+            #expect(store.nextQuery(row, minutes: 15) == nil)
+            return reading
+        }
+        await store.read(row.id) { throw QuotaError.network }
+        let retry = try #require(store.nextQuery(row, minutes: 15))
+        #expect(retry.timeIntervalSinceNow > 55)
+        await store.read(row.id) { throw QuotaError.network }
+        #expect(try #require(store.nextQuery(row, minutes: 15)) > retry.addingTimeInterval(55))
+        let until = Date.now.addingTimeInterval(1200)
+        await store.read(row.id) { throw QuotaError.throttled(until: until) }
+        #expect(store.nextQuery(row, minutes: 15) == until)
+        #expect(store.latest[row.id] == reading)
+        await store.read(row.id) { throw QuotaError.unauthorized }
+        #expect(store.nextQuery(row, minutes: 15) == .distantFuture)
+        await store.read(row.id) { return reading }
+        #expect(store.nextQuery(row, minutes: 15) != .distantFuture)
+        #expect(store.errors.isEmpty)
+    }
+
+    @Test func providerHintsAreGroupedAcrossClientsAndDoNotAuthorizeEndpoints() throws {
+        var discovery = ServiceDiscovery()
+        let agents: [(Agent, String)] = [
+            (.pi, "deepseek/deepseek-v4-pro"), (.opencode, "deepseek-flash"), (.pi, "deepseek-flash"),
+            (.opencode, "zai/glm-5.4"),
+        ]
+        discovery.include(agents.map { DailyUsage(day: now, agent: $0.0, model: $0.1, usage: Usage()) })
+        #expect(discovery.agents == [.deepSeek: [.pi, .opencode], .bigModel: [.opencode]])
+        #expect(Provider.compatible.environmentNames.isEmpty)
+        #expect(Provider.deepSeek.environmentNames == ["DEEPSEEK_API_KEY"])
+        #expect(Set(Provider.deepSeek.environmentNames).isDisjoint(with: Provider.glmPlan.environmentNames))
+        #expect(!LocalService.claude.canQuery && !LocalService.hud.canQuery)
     }
 }

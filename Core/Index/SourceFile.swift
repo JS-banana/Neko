@@ -29,11 +29,37 @@ nonisolated struct SourceFile: Sendable {
         self.modified = Double(latest.tv_sec) + Double(latest.tv_nsec) / 1e9
     }
 
-    static func discover(home: URL, imports: URL? = nil) -> (files: [SourceFile], status: [Agent: SourceStatus]) {
+    static let logDirectories = [
+        (Agent.claude, ".claude/projects"), (.codex, ".codex/sessions"), (.codex, ".codex/archived_sessions"),
+        (.pi, ".pi/agent/sessions"), (.dsh, ".dsh/sessions"), (.kimi, ".kimi-code/sessions"),
+        (.kimi, ".kimi/sessions"),
+        (.workbuddy, ".workbuddy/projects"), (.workbuddy, ".workbuddy-ai/projects"),
+    ]
+
+    static func accepts(_ url: URL, for agent: Agent) -> Bool {
+        let name = url.lastPathComponent
+        switch agent {
+        case .dsh:
+            let base = name.hasSuffix(".zstd") ? String(name.dropLast(5)) : name
+            if base == "session.jsonl" { return true }
+            let parts = base.split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 3 && parts[0] == "session" && parts[2] == "jsonl"
+                && parts[1].first == "v" && parts[1].count > 1 && parts[1].dropFirst().allSatisfy(\.isNumber)
+        case .kimi: return name == "wire.jsonl"
+        case .codex: return name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst")
+        default: return name.hasSuffix(".jsonl")
+        }
+    }
+
+    static func discover(home: URL, imports: URL? = nil, only: Set<Agent>? = nil) -> (
+        files: [SourceFile], status: [Agent: SourceStatus]
+    ) {
+        func wanted(_ agent: Agent) -> Bool { only?.contains(agent) ?? true }
         var files: [SourceFile] = []
         var status = Dictionary(uniqueKeysWithValues: Agent.allCases.map { ($0, SourceStatus()) })
         let fm = FileManager.default
         func collect(_ agent: Agent, _ dir: URL, recursive: Bool = false, where accept: (URL) -> Bool) {
+            guard wanted(agent) else { return }
             var isFolder: ObjCBool = false
             guard fm.fileExists(atPath: dir.path, isDirectory: &isFolder) else { return }
             if !isFolder.boolValue {
@@ -60,26 +86,8 @@ nonisolated struct SourceFile: Sendable {
                 if let file = SourceFile(url, agent: agent) { files.append(file) }
             }
         }
-        for (agent, folder) in [
-            (Agent.claude, ".claude/projects"), (.codex, ".codex/sessions"), (.codex, ".codex/archived_sessions"),
-            (.pi, ".pi/agent/sessions"), (.dsh, ".dsh/sessions"), (.kimi, ".kimi-code/sessions"),
-            (.kimi, ".kimi/sessions"),
-            (.workbuddy, ".workbuddy/projects"), (.workbuddy, ".workbuddy-ai/projects"),
-        ] {
-            collect(agent, home.appending(path: folder), recursive: true) { url in
-                let name = url.lastPathComponent
-                switch agent {
-                case .dsh:
-                    let base = name.hasSuffix(".zstd") ? String(name.dropLast(5)) : name
-                    if base == "session.jsonl" { return true }
-                    let parts = base.split(separator: ".", omittingEmptySubsequences: false)
-                    return parts.count == 3 && parts[0] == "session" && parts[2] == "jsonl"
-                        && parts[1].first == "v" && parts[1].count > 1 && parts[1].dropFirst().allSatisfy(\.isNumber)
-                case .kimi: return name == "wire.jsonl"
-                case .codex: return name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst")
-                default: return name.hasSuffix(".jsonl")
-                }
-            }
+        for (agent, folder) in logDirectories where wanted(agent) {
+            collect(agent, home.appending(path: folder), recursive: true) { accepts($0, for: agent) }
         }
 
         let zcode = home.appending(path: ".zcode/cli/db/db.sqlite")
@@ -96,7 +104,7 @@ nonisolated struct SourceFile: Sendable {
         // Migrated installations keep thousands of old JSON files. Read the
         // database IDs first so that only genuine orphans require a file scan.
         let legacy = opencode.appending(path: "storage/message")
-        if fm.fileExists(atPath: legacy.path) {
+        if wanted(.opencode), fm.fileExists(atPath: legacy.path) {
             var migrated = Set<String>()
             do {
                 for file in files where file.agent == .opencode {
@@ -114,7 +122,7 @@ nonisolated struct SourceFile: Sendable {
         let hermes = home.appending(path: ".hermes")
         collect(.hermes, hermes.appending(path: "state.db")) { $0.lastPathComponent == "state.db" }
         let profiles = hermes.appending(path: "profiles")
-        if fm.fileExists(atPath: profiles.path) {
+        if wanted(.hermes), fm.fileExists(atPath: profiles.path) {
             do {
                 for profile in try fm.contentsOfDirectory(
                     at: profiles, includingPropertiesForKeys: [.isSymbolicLinkKey], options: .skipsHiddenFiles)
@@ -137,7 +145,7 @@ nonisolated struct SourceFile: Sendable {
         if let imports { collect(.cursor, imports) { $0.pathExtension == "scopeusage" } }
         let agy = home.appending(path: ".gemini/antigravity-cli")
         var databases: Set<String> = []
-        for folder in ["conversations", "brain"] {
+        for folder in ["conversations", "brain"] where wanted(.agy) {
             let dir = agy.appending(path: folder)
             guard fm.fileExists(atPath: dir.path) else { continue }
             do {

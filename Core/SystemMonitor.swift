@@ -13,6 +13,7 @@ final class SystemMonitor {
     @ObservationIgnored private var firstPath = true
     @ObservationIgnored private var previous: CounterSnapshot?
     @ObservationIgnored private var speeds = StatusSpeeds()
+    @ObservationIgnored private var networkDisplay = NetworkDisplay()
     @ObservationIgnored private(set) var statusSample: SystemSample?
     @ObservationIgnored var onSample: (() -> Void)?
     private let counters = SystemCounters()
@@ -29,6 +30,7 @@ final class SystemMonitor {
         demand = next
         speeds = StatusSpeeds()
         if next?.metrics.contains(.network) != true {
+            networkDisplay = NetworkDisplay()
             path?.cancel()
             path = nil
         }
@@ -77,11 +79,12 @@ final class SystemMonitor {
         }
         previous = snapshot
         append(point)
+        let reading = demand.metrics.contains(.network) ? networkDisplay.reading(point, snapshot: snapshot) : point
         if demand.seconds == 2 && demand.metrics == [.network] {
             guard let value = speeds.consume(snapshot, point: point) else { return }
-            statusSample = value
+            statusSample = value.download == nil ? reading : value
         } else {
-            statusSample = point
+            statusSample = reading
         }
         onSample?()
     }
@@ -101,6 +104,29 @@ final class SystemMonitor {
             onSample?()
         }
     #endif
+}
+
+// Only bridge a failed counter read in the menu bar. The graph keeps the real gap.
+nonisolated struct NetworkDisplay {
+    private var valid: (CounterSnapshot, SystemSample)?
+
+    mutating func reading(_ point: SystemSample, snapshot: CounterSnapshot) -> SystemSample {
+        if point.upload != nil, point.download != nil {
+            valid = (snapshot, point)
+            return point
+        }
+        guard let (last, reading) = valid else { return point }
+        guard !snapshot.networkChanged, !point.offline, point.time - last.time <= 4.5,
+            snapshot.network == nil || snapshot.sample(since: last).download != nil
+        else {
+            valid = nil
+            return point
+        }
+        var value = point
+        value.upload = reading.upload
+        value.download = reading.download
+        return value
+    }
 }
 
 // Repainting the status item also rebuilds AppKit's secondary menu bar images.

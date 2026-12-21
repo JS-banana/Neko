@@ -30,6 +30,7 @@ struct MonitorTests {
     @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
         var preferences = MonitorPreferences()
         let normal = StatusLayout(preferences)
+        #expect(normal.width + StatusLayout.padding == 150)
         #expect(!normal.shortUnits && normal.mode == .week && normal.metrics == [.network])
         let tighter = StatusLayout(preferences, available: normal.width + StatusLayout.padding - 1)
         #expect(tighter.shortUnits && tighter.metrics == [.network])
@@ -38,7 +39,7 @@ struct MonitorTests {
         let icon = StatusLayout(preferences, available: 10)
         #expect(icon.metrics.isEmpty && icon.mode == .off && icon.width == 20)
         preferences.bar = [.cpu, .network, .memory]
-        #expect(StatusLayout(preferences, available: 150).metrics == [.cpu])
+        #expect(StatusLayout(preferences, available: 135).metrics == [.cpu])
     }
 
     @Test func demandStopsWhenHiddenDisabledOrAsleep() {
@@ -51,6 +52,9 @@ struct MonitorTests {
         #expect(demand(true) == SampleDemand(metrics: [.cpu, .memory, .network], seconds: 1))
         #expect(demand(false, true) == demand(true))
         #expect(demand(true, true, asleep: true) == nil)
+        settings.bar = [.cpu, .memory]
+        #expect(demand()?.seconds == 3)
+        settings.bar = [.network]
         settings.panel = [.memory]
         #expect(demand(false, true) == SampleDemand(metrics: [.memory, .network], seconds: 1))
         settings.iconOnly = true

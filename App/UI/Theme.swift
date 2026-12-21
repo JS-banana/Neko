@@ -298,10 +298,11 @@ struct ScanButton: View {
     @State private var completed = false
     var toolbar = false
 
-    private var title: String { app.page == .limits && toolbar ? "重读本机额度" : "刷新本地用量" }
+    private var title: String { app.page == .limits && toolbar ? "刷新额度" : "刷新本地用量" }
     private var problem: Bool { app.scanError != nil || app.snapshot.incomplete }
     private var help: String {
         var lines = [title + "  ⌘R"]
+        if toolbar && app.page == .limits { lines.append("重读本机快照并查询已授权的账户") }
         if let time = app.snapshot.scannedAt { lines.append("上次扫描  " + Format.observed(time, now: app.now)) }
         if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
             lines.append("最近用量  " + Format.observed(latest, now: app.now))
@@ -313,7 +314,7 @@ struct ScanButton: View {
 
     var body: some View {
         Button {
-            app.refresh()
+            if toolbar { app.refreshPage() } else { app.refresh() }
             completed = true
         } label: {
             ZStack {

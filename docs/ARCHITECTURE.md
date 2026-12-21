@@ -6,11 +6,23 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 
 - [应用入口](../App/NekoApp.swift)在启动 SwiftUI 之前处理状态栏回调。AppDelegate 持有单主窗口的 AppModel、NSStatusItem 和 NSPopover。关闭窗口后默认退出 Dock，仍可从黑猫打开主窗口。设置可保留 Dock 图标。
 - [Dashboard](../App/UI/Dashboard.swift)管理侧栏、工具栏、快捷键、日期选择与文件保存。[UsageSelection](../Core/UsageSelection.swift)将客户端筛选应用到各区块，保存月份和单日的返回路径。总览、明细与导出共用日期。趋势与构成的日期范围独立，年度活动与每周习惯共用过去 365 天的数据。[Report](../Core/Report.swift)在内存中生成同一范围的数字、趋势与 CSV。首次建索引过程中可先看最近记录。扫描进行中或索引更新失败时暂停导出。时区切换后保留选定的日历日期，按新时区重新归日。
-- [连接管理](../Core/Limits/Accounts.swift)维护账户配置、加载与错误状态。只有用户在额度页明确发起，才由 [CodexAccount](../Core/Limits/CodexAccount.swift)、[Antigravity](../Core/Limits/Antigravity.swift) 或 [QuotaClient](../Core/Limits/QuotaClient.swift) 查询。[Connections](../Core/Limits/Connection.swift)选择完整观测，同一账户共用套餐名与周期配置。独立的显示定时器在重置时间、过期点和午夜更新界面，唤醒时也会刷新。跨日、系统时间与时区通知可能从后台队列送达，入口不访问界面状态，统一切回主执行器后再读取当前时间。普通扫描与系统采样均不触发联网查额度。
+- [连接管理](../Core/Limits/Accounts.swift)维护账户配置、加载与错误状态。用户在额度页授权后，由 [CodexAccount](../Core/Limits/CodexAccount.swift)、[Antigravity](../Core/Limits/Antigravity.swift) 或 [QuotaClient](../Core/Limits/QuotaClient.swift) 查询。[Connections](../Core/Limits/Connection.swift)选择完整观测，同一账户共用套餐名与周期配置。独立的显示定时器在重置时间、过期点和午夜更新界面，唤醒时也会刷新。跨日、系统时间与时区通知可能从后台队列送达，入口不访问界面状态，统一切回主执行器后再读取当前时间。本机扫描和系统采样不直接查询账户。
 - [系统采样](../Core/SystemMonitor.swift)与用量索引各自运行。实时读数只供 [系统页](../App/UI/SystemPage.swift)、[菜单栏弹层](../App/UI/MenuPanel.swift)和[状态项](../App/Platform/StatusArtwork.swift)使用。三处共用一份[显示偏好](../Core/MonitorPreferences.swift)。不记录进程、网址或流量内容。
 - [软件更新](../Core/MacUpdates.swift)通过私有管道管理单独的 [更新助手](../MacUpdater/main.m)。仅助手加载 Sparkle，主应用保持库验证。打包、验签和本机更新演练见[更新流程](UPDATES.md)。
 
+## 0.4.0 刷新策略与验收
+
+- 额度页首次连接时说明使用的客户端或 API 目标。确认后立即查询，默认每 15 分钟刷新。旧版的本机快照、一次性查询和已保存账户都不推定为自动查询授权。所有账户共用频率，暂停、移除、手动模式、休眠和断网停止后台查询。失败退避，重置、唤醒和网络恢复后再检查到期项。
+- 连接服务根据可用客户端、本机用量记录和明确的服务商环境变量发现来源。只在用户确认后将选定的 API Key 存入 Neko 钥匙串，不从其他应用的凭据文件导入。沿用原账户与索引，旧数据缺少联网授权时按未授权处理。
+- 未保存周期时默认智能刷新。保留旧版 `intervalMinutes`，-1 为智能，0 为手动，1、5、15 为分钟数。联网额度使用独立的 `quotaIntervalMinutes`，手动为 0。首次同意标记只存入对应连接的 `queryApproved` 字段。更换密钥、地址或移除连接后需重新确认。
+- 菜单栏按需采样，压缩固定留白。接口不变时保留计数基线，短暂读数缺失不清空有效显示，离线和换网不得借用旧接口的速度。
+- 用临时目录和离线账户覆盖首次授权、重复查询、回退、过期与配置升级，对照增量与全量汇总。核对连接、设置、账户详情和菜单栏实机渲染，分开测量索引和系统采样的开销。
+
 ## 用量索引
+
+[文件监听](../Core/Index/UsageWatcher.swift)通过 FSEvents 接收文件变化。每个客户端最多为最近四个普通 JSONL 文件添加写入监听，覆盖长时间保持文件打开的客户端。按第一条事件起算，合并三秒内的变化，扫描期间到达的事件排入下一轮。已知日志从断点续读，数据库、归档变化和文件轮转按来源处理。只有已完整枚举且可访问的来源可以移除缺失记录。普通索引写入不触发扫描。
+
+智能模式每 30 分钟、唤醒以及系统报告事件丢失或监听根目录变化时全量核对。监听启动失败会降级到每 5 分钟核对。只为已存在的目录或其可用上级建立订阅，后来安装的新客户端可能要等下一次核对或手动刷新。手动刷新、导入、时区变化和恢复采集仍可主动核对。
 
 [SourceFile](../Core/Index/SourceFile.swift)只枚举支持的来源。SQLite 来源同时检查 WAL 修改时间。遇到 OpenCode 旧版文件时先读取已迁移的 ID，排除数据库里已有的副本。
 
@@ -26,7 +38,7 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 
 [SystemCounters](../Core/SystemCounters.swift)只读取整机计数器。CPU 取 Mach 总时钟里相邻样本的非空闲占比。已用内存按 Mach 的 [host_page_size](https://developer.apple.com/documentation/kernel/1502512-host_page_size) 换算，避免 Rosetta 转译进程的页长与整机不同，统计扣除可清除页的匿名内存、[联动内存](https://support.apple.com/zh-cn/guide/activity-monitor/actmntr1004/mac)和压缩器物理占用。界面 1 GB 按 2³⁰ 字节显示。压力仅识别 XNU 返回的正常、警告和严重三个等级，读取不到就省略。网络只统计连接中的 Wi-Fi 和以太网物理接口，逐接口计算 64 位字节差再除以单调时钟实耗。KB/s 和 MB/s 采用十进制，VPN 流量只计下层传输。
 
-详情和弹层按需每秒采样，常驻项每两秒采样。仅常驻网速时，若上下行都低于 32 KB/s，约 8 秒更新一次均速。稳定传输时约 4 秒更新一次。某一方向跨过 32 KB/s，或活跃方向与显示值相差超过 15%，当次采样立即更新。均速按累计字节差和实际时长计算。首样、接口变化和计数器回退不会产生假零值。
+详情和弹层按需每秒采样，菜单栏有网速时每两秒采样，仅 CPU 或内存时每三秒采样。仅常驻网速时，若上下行都低于 32 KB/s，约 8 秒更新一次均速。稳定传输时约 4 秒更新一次。某一方向跨过 32 KB/s，或活跃方向与显示值相差超过 15%，当次采样立即更新。均速按累计字节差和实际时长计算。首样、接口变化和计数器回退不会产生假零值。网络路径通知只触发物理接口复核，接口不变时保留基线。菜单栏单次读取失败最多保留 4.5 秒的有效速度，图表仍保留空缺。确认离线、换接口或计数器回退时立即弃用旧读数。默认菜单栏组合的预留宽度为 150 pt。
 
 最近 60 秒的样本仅存在内存中，最多 64 个。禁用、系统或屏幕休眠、无显示需求时取消采样。使用 [ContinuousClock](https://developer.apple.com/documentation/swift/continuousclock) 计入睡眠的时间，恢复后重新建立差分基线，历史中断处断开曲线。
 

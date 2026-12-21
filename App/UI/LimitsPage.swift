@@ -64,7 +64,8 @@ struct LimitsPage: View {
                     }
                 }
             case .query:
-                Button("查询一次") {
+                Button("连接并查询") { app.authorizeAndQuery(row.id) }
+                Button("仅查一次") {
                     Task {
                         await app.accounts.query(row)
                         app.updateClock()
@@ -89,7 +90,11 @@ struct LimitsPage: View {
             case .edit, .none: EmptyView()
             }
         } message: { row in
-            Text(action?.message(for: row) ?? "")
+            if action == .query {
+                Text((action?.message(for: row) ?? "") + " 连接后立即查询，随后按全局设置刷新（" + app.quotaFrequency + "）。")
+            } else {
+                Text(action?.message(for: row) ?? "")
+            }
         }
     }
 
@@ -204,7 +209,7 @@ private enum AccountAction {
         case .migrate: return "为 \(row.api?.url?.host ?? row.service) 复制本机钥匙串密钥。保留旧密钥，不发起查询。"
         case .query:
             if row.local == .agy { return "将运行 agy usage --json。官方 CLI 会使用当前登录会话，可能连接 Google 服务。Neko 不读取登录凭证。" }
-            if row.local == .codex { return "将通过本机官方 Codex 查询当前 ChatGPT 账号，可能联网。Neko 不读取登录凭证，不切换账号，也不会定时查询。" }
+            if row.local == .codex { return "将通过本机官方 Codex 查询当前 ChatGPT 账号，可能联网。Neko 不读取登录凭证，不切换账号。" }
             return "将使用本机钥匙串中的密钥查询 \(row.api?.url?.host ?? row.service)。"
         }
     }
@@ -263,13 +268,25 @@ private struct AccountDetail: View {
                         Label("已暂停采集", systemImage: "pause.circle")
                         Button("恢复") { resume() }
                     } else {
+                        if row.canQuery {
+                            HStack {
+                                Button {
+                                    if row.canRefresh { app.queryNow(row.id) } else { perform(.query) }
+                                } label: {
+                                    Label(row.canRefresh ? "立即刷新" : "连接并查询…", systemImage: "arrow.clockwise")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(app.accounts.loading.contains(row.id))
+                                Spacer(minLength: 0)
+                                if row.canRefresh {
+                                    Text(app.quotaFrequency).font(Layout.detail).foregroundStyle(Color(.muted))
+                                }
+                            }
+                        }
                         if row.needsVerification {
-                            Text("请在「管理账户」中刷新额度，核对当前账号后再修改名称和周期偏好。")
+                            Text("请先刷新额度，核对当前账号后再修改名称和周期偏好。")
                                 .font(Layout.detail).foregroundStyle(Color(.muted))
                                 .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if row.local == .claude && row.windows(at: app.now).isEmpty {
-                            Button("查看状态栏接入方式") { instructions = true }
                         }
                         if row.local == .codex { menuPreferences }
                         popoverPreferences
@@ -309,8 +326,11 @@ private struct AccountDetail: View {
     private var more: some View {
         Menu {
             if !row.paused && row.api?.needsLegacyKey != true {
-                if row.local == .codex || row.local == .agy || row.api != nil {
-                    Button(row.api == nil ? "刷新额度…" : "查询…", systemImage: "arrow.clockwise") { perform(.query) }
+                if row.canRefresh {
+                    Button("停止联网查询", systemImage: "network.slash") {
+                        app.accounts.display[row.id].queryApproved = false
+                        app.updateClock()
+                    }
                 }
             }
             if row.api != nil {
@@ -340,6 +360,7 @@ private struct AccountDetail: View {
 
     private func resume() {
         app.accounts.display[row.id].paused = false
+        app.updateClock()
         app.refresh()
     }
 
@@ -496,7 +517,12 @@ private struct AccountDetail: View {
                         InfoRow("接入方式", value: api.provider.title)
                         InfoRow("目标域名", value: api.url?.host ?? "地址无效")
                     } else if let service = row.local {
-                        LocalSetup(service: service)
+                        InfoRow(
+                            "接入方式",
+                            value: service == .agy ? "Antigravity CLI" : service == .codex ? "Codex CLI" : "本机快照")
+                        if !row.paused {
+                            Button("查看接入方式") { instructions = true }.buttonStyle(.link)
+                        }
                     }
                 }
                 .font(Layout.detail)

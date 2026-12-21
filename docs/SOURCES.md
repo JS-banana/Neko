@@ -57,16 +57,22 @@ Neko 只保存时间、模型、计数和金额等必要字段，位置见[存�
 
 ## 订阅和快照
 
-- **Codex** 默认从最近有效的本地 `token_count` 事件读取 `rate_limits`，按 `window_minutes` 命名周期。明确确认“刷新额度”时才启动签名匹配的官方 [Codex App Server](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server/README.md)，通过私有管道核对服务商、网关、ChatGPT 身份及路由，再读 `account/rateLimits/read`。CLI 启动和查询都可能联网。Neko 不读凭据文件，不登录或切换账号。网关不匹配、未登录、超时或切号时保留先前观测并提示。识别以 0.177.4 协议为基准，不支持安全查询的版本只保留本地路径。
+- **Codex** 默认从最近有效的本地 `token_count` 事件读取 `rate_limits`，按 `window_minutes` 命名周期。用户在额度页确认连接或单次查询后，可启动签名匹配的官方 [Codex App Server](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/app-server/README.md)，通过私有管道核对服务商、网关、ChatGPT 身份及路由，再读 `account/rateLimits/read`。CLI 启动和查询都可能联网。Neko 不读凭据文件，不登录或切换账号。网关不匹配、未登录、超时或切号时保留先前观测并提示。识别以 0.177.4 协议为基准，不支持安全查询的版本只保留本地路径。
 - 仅在 Codex 官方枚举中将 `prolite`、`pro`、`promax` 依次显示为 Pro 100、Pro 200、Pro 500。三者的[周额度由 ChatGPT 和 Codex 共享](https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers)。组织和教育枚举按[状态页](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/tui/src/subscription.rs)精确匹配。第三方文字 Pro 只表示系列，未知代码保留在详情。只用主额度桶的 10,080 分钟窗口显示固定周剩余，独立额度另列。不混合不同观测的周期，不按价格或模型推断等级。
 - **Claude Code** 可接收[官方状态栏](https://code.claude.com/docs/en/statusline)的 rate_limits。订阅会话通常需要先获得一次响应才有额度。每次只使用同一份观测，缺失周期不会从旧快照补齐。兼容快照中单列的 Opus、Sonnet 和 OAuth 应用周额度独立展示，字段参考 [CodexBar 的窗口解析](https://github.com/steipete/CodexBar/blob/main/Sources/CodexBarCore/Providers/Claude/ClaudeOAuth/ClaudeOAuthUsageFetcher.swift)。应用不登录、不提取或刷新 OAuth 凭证，不直接请求 Claude 的订阅接口。可参阅[官方认证约束](https://code.claude.com/docs/en/legal-and-compliance)。
 - **Claude HUD** 自动读取 `~/.claude/plugins/claude-hud/heartbeat.json` 中的状态栏字段，以及同目录 config.json 的 display.externalUsagePath 和 display.externalUsageWritePath 指定的本机 JSON 快照。解析路径后只接受用户主目录内的普通 JSON 文件，拒绝已知的凭据文件名。单文件上限 256 KB。接入 API Key 的用户可以保留现有 HUD 或由网关提供下文的响应。
-- **agy** 可接收[官方状态栏](https://antigravity.google/docs/cli/statusline/)的 quota。点击账户详情里的「刷新额度」并确认才运行 [agy usage --json](https://antigravity.google/docs/cli/commands/usage/)。支持 CLI 1.5.22 起的登录会话，Gemini API Key 模式不支持此命令。官方 CLI 可能联网。应用本身不读取 Google 凭证，不探测内部 RPC，不发送模型提示。此策略参考 [CodexBar](https://github.com/steipete/CodexBar/blob/main/docs/antigravity.md) 和 [Antigravity 条款](https://antigravity.google/terms)，不承诺联网查询零风险。
+- **agy** 可接收[官方状态栏](https://antigravity.google/docs/cli/statusline/)的 quota。确认「连接并查询」后，Neko 定期运行 [agy usage --json](https://antigravity.google/docs/cli/commands/usage/)。支持 CLI 1.5.22 起的登录会话，Gemini API Key 模式不支持此命令。官方 CLI 可能联网。应用本身不读取 Google 凭证，不探测内部 RPC，不发送模型提示。此策略参考 [CodexBar](https://github.com/steipete/CodexBar/blob/main/docs/antigravity.md) 和 [Antigravity 条款](https://antigravity.google/terms)，不承诺联网查询零风险。
 - **Pi** 的会话日志提供用量。查余额时在 API 账户中选择实际服务商，Pi 不额外推测订阅窗口。
 
 ### 账户及周期
 
-「额度 → ＋」连接服务，点账户进入详情，点「…」查询、改名、暂停或移除。工具栏刷新只重读本机记录。暂停或移除连接不影响 Token 计量。移除本地来源后需主动重连。按服务和周期保存显示顺序，弹层可以单独隐藏周期。固定周剩余不使用 5 小时或最低额度替代。
+「额度 → ＋」优先展示已发现的服务。本机有客户端、模型记录或环境变量，只说明它可能可用，不证明当前登录或密钥有效。Pi、OpenCode 等客户端的 DeepSeek 和 GLM 模型记录按服务商合并，具体账户以用户选择的凭据为准。
+
+「连接并查询」会使用本机官方 CLI 当前登录的账号，立即查询并遵循全局联网频率。旧账户可在详情里确认连接或「仅查一次」。选择「仅使用本机快照」无需联网。账户详情的「…」可停止联网查询、改名、暂停或移除。额度页工具栏会同时刷新本机数据和已授权的账户，其他页面刷新只重读本机记录。
+
+全局频率默认每 15 分钟，也可选择 5、30、60 分钟或手动。已授权账户启动时检查是否到期，已知重置时间后约 5 秒补查，网络恢复和唤醒时重新检查。手动模式只在用户主动发起时查询。临时失败从 1 分钟开始退避，最长 30 分钟，服务商返回的更长等待时间优先。密钥被拒绝或钥匙串不可用时，本次运行停止自动重试，修复后可手动刷新。
+
+暂停或移除连接不影响 Token 计量。移除本地来源后需主动重连。按服务和周期保存显示顺序，弹层可以单独隐藏周期。固定周剩余不使用 5 小时或最低额度替代。
 
 一次观测中的套餐与周期一起使用。Codex 主动查询会核对查询前后的身份和工作区，只保存用于区分账号的摘要。主动查询结果存在内存里。更晚的匿名快照不足以核实身份，冲突时提示核对，常驻读数暂停使用该结果。重开后若不能确认是原账号，先隐藏原别名与周期偏好。核对后同一账号恢复原选择，不同账号重新配置。
 
@@ -74,13 +80,15 @@ Neko 只保存时间、模型、计数和金额等必要字段，位置见[存�
 
 ### 接入状态栏
 
-把 Neko 放到固定位置，在「额度 → ＋」中选 Claude Code 或 Antigravity，也可从已连接账户的「… → 接入方式」进入。复制命令，填入客户端的 `statusLine.command`。从 TokenScope 升级或移动应用后重新复制。兼容读取旧版 `~/.claude/tokenscope-usage.json`。
+把 Neko 放到固定位置，在「额度 → ＋」中选择 Claude Code，或从已连接账户的「… → 接入方式」进入。Antigravity 使用 CLI 查询时无需配置状态栏。复制命令，填入客户端的 `statusLine.command`。从 TokenScope 升级或移动应用后重新复制。兼容读取旧版 `~/.claude/tokenscope-usage.json`。
 
 已有状态栏渲染器时，把「复制管道前缀」的内容放在原命令之前。前缀将标准输入原样传给已有渲染器，只与可信的本地命令组合。只采集时选「复制命令」，此模式没有显示输出。回调只写额度和观测时间。Neko 不修改客户端配置，停用时恢复原命令即可。
 
 ## API 余额与套餐
 
-从「额度 → ＋」选择服务。「保存并查询」只查询一次，再次查询由用户发起。密钥存在本机钥匙串，使用 Bearer 请求头，只发给确认的 HTTPS 地址。客户端拒绝重定向，停用 Cookie、凭据缓存和 URL 缓存。自定义地址不能含用户信息、查询参数或片段。更换服务或地址必须重填密钥。
+从「额度 → ＋」选择服务。「保存并查询」会立即查询并按全局设置自动刷新。同一地址与密钥不能重复添加。DeepSeek 支持 `DEEPSEEK_API_KEY`，智谱国内站支持 `ZHIPUAI_API_KEY`、`BIGMODEL_API_KEY`、`GLM_API_KEY`。仅列出启动 Neko 时进程能看到的变量名，用户选择并确认后复制到 Neko 钥匙串。环境变量后续变化需重新保存。切换服务会取消已选变量，兼容接口只接受手动填写。
+
+密钥存在本机钥匙串，使用 Bearer 请求头，只发给确认的 HTTPS 地址。客户端拒绝重定向，停用 Cookie、凭据缓存和 URL 缓存。自定义地址不能含用户信息、查询参数或片段。更换服务或地址必须重填密钥。
 
 | 服务 | GET 路径 | 结果 |
 | --- | --- | --- |

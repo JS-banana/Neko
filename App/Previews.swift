@@ -13,6 +13,8 @@
             guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
             let model = delegate.model
             let now = Date.now
+            model.interval = -1
+            model.quotaInterval = 15
             model.now = now
             model.snapshot = fixture(now)
             if !Launcher.measuring { model.monitor.preview((0...60).map { systemSample($0) }) }
@@ -82,6 +84,18 @@
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "ring-\(theme).png"))
                 model.accounts.display["codex"].style = .bars
+                let saved = model.snapshot.quotas
+                let options = model.accounts.display["agy"]
+                model.accounts.display.connect("agy")
+                model.snapshot.quotas.removeAll { $0.id == "agy" }
+                model.selectedAccount = "agy"
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "agy-before-\(theme).png"))
+                model.accounts.display["agy"].queryApproved = true
+                model.snapshot.quotas = saved
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "agy-after-\(theme).png"))
+                model.accounts.display["agy"] = options
                 model.selectedAccount = nil
                 await settle()
                 model.connecting = true

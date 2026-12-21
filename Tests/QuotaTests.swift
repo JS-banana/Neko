@@ -11,6 +11,10 @@ struct QuotaTests {
         do {
             let request = try await client.authorizedRequest(account)
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + fixture)
+            #expect(try await client.matches(fixture, account: account))
+            #expect(try await !client.matches("different", account: account))
+            let quiet = try await client.authorizedRequest(account, background: true)
+            #expect(quiet.url == request.url)
         } catch {
             try await client.remove(account)
             throw error

@@ -92,7 +92,7 @@ nonisolated enum Antigravity {
         return false
     }
 
-    // Called exclusively by the dedicated button. The CLI owns authentication.
+    // Requires approval in the account UI. The CLI owns authentication.
     // Do not use "-p /usage", local RPC, or direct Google API fallbacks.
     @concurrent static func query() async throws -> Quota {
         let manager = FileManager.default

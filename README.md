@@ -27,16 +27,18 @@ macOS 15 or later · Apple silicon and Intel · Simplified Chinese interface
 
 Neko reads local usage records from Codex, Claude Code, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, import a CSV or JSON export under Settings → Local Usage (设置 → 本机用量).
 
-- **Token usage.** Pick a day to see which tools and models drove a spike. Export the filtered results as CSV.
+- **Token usage.** Smart refresh groups local file changes over three seconds and reconciles all sources every 30 minutes. Choose a different interval or manual refresh under Local Usage. Pick a day to see the tools and models behind a spike, then export the filtered results as CSV.
 - **API costs.** Neko uses recorded costs when available and estimates the rest at API rates. If some requests have no price, Neko marks the total with `≥` and still counts every token. Your subscription bill may differ.
-- **Quotas.** Open 额度 to connect an account. Neko reads limits for the current Codex account and accepts status line updates from Claude Code and Antigravity CLI. 周待更新 means there’s no recent weekly reading.
+- **Quotas.** Open 额度 → ＋ to find local clients. Connect Codex or Antigravity to query the account signed in to the official CLI. Claude Code and Claude HUD use local snapshots. DeepSeek and GLM support balance or plan checks. 周待更新 means there’s no recent weekly reading.
 - **System activity.** Check network speeds in the menu bar or open 系统状态 for the last 60 seconds of CPU, memory, and network activity.
 
 ## Privacy and network access
 
 No Neko account is required. Usage data, imports, and quota snapshots stay on your Mac. The index excludes conversation text. System monitoring keeps only recent, system-wide readings in memory.
 
-Refreshing the dashboard works offline. The official Codex or Antigravity CLI may go online when you confirm a quota check. For balance checks, Neko keeps API keys in Keychain and sends them only to your chosen HTTPS endpoint on request.
+Local usage refresh works offline. Approving a connection allows Neko to check quotas immediately and refresh them through the official CLI or the selected HTTPS endpoint. The global interval defaults to 15 minutes. Choose 5, 15, 30, 60 minutes or manual under 设置 → 联网额度刷新. A previous connection or a one-time check does not grant background access.
+
+When you confirm an API connection, Neko saves the key in Keychain. For DeepSeek and GLM you can select a supported environment variable visible to Neko instead of pasting a key. Finder may not inherit your shell variables. Neko does not read other clients’ credential stores. [Supported sources and limitations](docs/SOURCES.md)
 
 Neko checks GitHub for signed updates by default. Automatic installation is off. You can change both settings under Software Update (设置 → 软件更新).
 

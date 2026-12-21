@@ -49,7 +49,7 @@ struct StatusArtwork: Equatable {
                 return "内存\n" + Format.gigabytes(used) + " GB"
             case .network:
                 guard let up = sample?.upload, let down = sample?.download else {
-                    return sample?.offline == true ? "网络\n未连接" : "网络\n采样中"
+                    return sample?.offline == true ? "网络\n未连接" : "↑ —\n↓ —"
                 }
                 return "↑ " + Format.speed(up, short: layout.shortUnits) + "\n↓ "
                     + Format.speed(down, short: layout.shortUnits)
@@ -60,7 +60,7 @@ struct StatusArtwork: Equatable {
     var description: String {
         (["Neko", headline] + lines).filter { !$0.isEmpty }.joined(separator: "，")
             .replacingOccurrences(of: "↑", with: "上传").replacingOccurrences(of: "↓", with: "下载")
-            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "上传 — 下载 —", with: "网速暂不可用")
     }
 
     private static let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)

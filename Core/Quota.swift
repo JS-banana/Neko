@@ -231,6 +231,15 @@ nonisolated enum SnapshotReader {
         }
         inspect(root.appending(path: "heartbeat.json"), id: "claude", source: "Claude Code 状态栏")
         inspect(home.appending(path: ".claude/tokenscope-usage.json"), id: "claude", source: "Claude Code 状态栏")
+        for (url, external) in hudFiles(home: home) {
+            inspect(url, id: external ? "hud" : "claude", source: external ? "Claude HUD · 外部用量" : "Claude HUD · 订阅")
+        }
+        return result
+    }
+
+    static func hudFiles(home: URL) -> [(URL, Bool)] {
+        let root = home.appending(path: ".claude/plugins/claude-hud")
+        var files: [(URL, Bool)] = []
         if let display = read(root.appending(path: "config.json"))?["display"] as? [String: Any] {
             for key in ["externalUsagePath", "externalUsageWritePath"] {
                 guard var path = display[key] as? String else { continue }
@@ -246,12 +255,10 @@ nonisolated enum SnapshotReader {
                 guard url.pathExtension == "json", !blocked.contains(file),
                     url.path.hasPrefix(home.resolvingSymlinksInPath().standardizedFileURL.path + "/")
                 else { continue }
-                let external = key == "externalUsagePath"
-                inspect(
-                    url, id: external ? "hud" : "claude", source: external ? "Claude HUD · 外部用量" : "Claude HUD · 订阅")
+                files.append((url, key == "externalUsagePath"))
             }
         }
-        return result
+        return files
     }
 
     private static func read(_ url: URL) -> [String: Any]? {
