@@ -63,8 +63,10 @@ Pin your weekly quota and live network speeds beside the black cat in your menu 
 
 ## Install
 
-1. Download `Neko-macOS-universal.dmg` from [Releases](https://github.com/JS-banana/Neko/releases/latest). Open the disk image and drag `Neko.app` to **Applications**. The same installer runs natively on Apple silicon and Intel. If you use `Neko-macOS.zip`, unzip it first.
+1. Download the universal DMG from [Releases](https://github.com/JS-banana/Neko/releases/latest), such as `Neko-0.4.0-macOS-universal.dmg`. Open it and drag `Neko.app` to **Applications**. The same installer runs natively on Apple silicon and Intel. If you prefer the ZIP, unzip it first.
 2. Open Neko. Because builds are ad-hoc signed, if macOS blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+From 0.4.0 onward, `release-manifest.json` lists the build, source commit, supported architectures, signing status, file sizes, and SHA-256 hashes. To check both installers and the manifest, download all four release assets and run `shasum -a 256 -c SHA256SUMS` in that folder.
 
 ## Build from source
 

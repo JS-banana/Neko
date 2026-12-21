@@ -55,13 +55,15 @@ jobs:
           SOURCE: ${{ steps.candidate.outputs.sha }}
           TAG: ${{ steps.candidate.outputs.tag }}
           BUILD: ${{ steps.candidate.outputs.build }}
+          ARCHIVE: ${{ steps.candidate.outputs.archive }}
         run: |
           set -euo pipefail
           git switch --detach "$SOURCE"
+          echo "NEKO_ZIP=$RUNNER_TEMP/candidate/$ARCHIVE" >> "$GITHUB_ENV"
           echo "NEKO_RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
           echo "NEKO_RELEASE_BUILD=$BUILD" >> "$GITHUB_ENV"
           NEKO_RELEASE_VERSION="${TAG#v}" NEKO_RELEASE_BUILD="$BUILD" \
-            python3 -B scripts/test_updates.py "$RUNNER_TEMP/candidate/Neko-macOS.zip"
+            python3 -B scripts/test_updates.py "$RUNNER_TEMP/candidate/$ARCHIVE"
       - name: Sign only the accepted ZIP and appcast
         if: steps.candidate.outputs.sha != ''
         env:
@@ -70,7 +72,7 @@ jobs:
           set -euo pipefail
           test -n "$SPARKLE_PRIVATE_ED_KEY"
           printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" | env -u SPARKLE_PRIVATE_ED_KEY \
-            python3 -B scripts/updates.py feed "$RUNNER_TEMP/candidate/Neko-macOS.zip" \
+            python3 -B scripts/updates.py feed "$NEKO_ZIP" \
             --previous "$RUNNER_TEMP/candidate/previous.xml" --key-stdin
       - name: Verify both signatures and advance the feed
         if: steps.candidate.outputs.sha != ''
@@ -80,7 +82,7 @@ jobs:
           CHECKSUM: ${{ steps.candidate.outputs.checksum }}
         run: |
           set -euo pipefail
-          python3 -B scripts/updates.py verify-release "$RUNNER_TEMP/candidate/Neko-macOS.zip" \
+          python3 -B scripts/updates.py verify-release "$NEKO_ZIP" \
             --tag "$TAG" --sha256 "$CHECKSUM" --previous "$RUNNER_TEMP/candidate/previous.xml"
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
           cp .githooks/commit-msg "$RUNNER_TEMP/commit-msg"

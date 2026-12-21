@@ -69,15 +69,16 @@ jobs:
       - name: Compare the offline price list with published standard rates
         if: github.event_name == 'workflow_dispatch' && inputs.compare_prices
         run: make prices
-      - name: Keep the verified installer, update ZIP and checksums
+      - name: Keep the verified installer, update ZIP, manifest and checksums
         id: assets
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Neko-macOS-${{ github.run_attempt }}
           path: |
-            dist/Neko/Neko-macOS-universal.dmg
-            dist/Neko/Neko-macOS.zip
+            dist/Neko/Neko-*-macOS-universal.dmg
+            dist/Neko/Neko-*-macOS-universal.zip
+            dist/Neko/release-manifest.json
             dist/Neko/SHA256SUMS
           if-no-files-found: error
           retention-days: 90

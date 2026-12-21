@@ -5,6 +5,7 @@ import base64
 from contextlib import contextmanager
 import hashlib
 import html
+import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -22,9 +24,8 @@ BUNDLE = "io.github.js-banana.neko"
 REPO = "JS-banana/Neko"
 FEED = f"https://raw.githubusercontent.com/{REPO}/mac-updates/appcast.xml"
 APP = "Neko.app"
-ZIP = "Neko-macOS.zip"
-DMG = "Neko-macOS-universal.dmg"
-ASSETS = (DMG, ZIP, "SHA256SUMS")
+LEGACY_ZIP = "Neko-macOS.zip"
+MANIFEST = "release-manifest.json"
 SDK_VERSION = "2.11.0"
 SDK_SHA256 = "34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
 ARCHS = ("arm64", "x86_64")
@@ -46,16 +47,61 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def checksums(folder):
-    return "".join(f"{digest(folder / name)}  {name}\n" for name in (DMG, ZIP))
+class AssetNames(NamedTuple):
+    dmg: str
+    zip: str
+    manifest: str = MANIFEST
+    sums: str = "SHA256SUMS"
+
+
+def asset_names(version):
+    version_parts(version)
+    stem = f"Neko-{version}-macOS-universal"
+    return AssetNames(stem + ".dmg", stem + ".zip")
+
+
+def manifest_bytes(folder, info):
+    """Describe the sealed app and archives without including local build paths."""
+    version = info["CFBundleShortVersionString"]
+    names = asset_names(version)
+    revision = info.get("NekoSourceRevision")
+    require(revision is None or re.fullmatch("[0-9a-f]{40}", revision), "Invalid source revision")
+    data = {
+        "version": version, "build": info["CFBundleVersion"], "bundleIdentifier": info["CFBundleIdentifier"],
+        "sourceCommit": revision, "sourceIsClean": revision is not None,
+        "minimumSystemVersion": info["LSMinimumSystemVersion"],
+        "architectures": {"app": ARCHS, "updater": ARCHS},
+        "signatureType": "ad-hoc", "notarized": False,
+        "artifacts": [{"name": name, "bytes": (folder / name).stat().st_size,
+                       "sha256": digest(folder / name)} for name in (names.dmg, names.zip)],
+    }
+    return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def checksums(folder, names):
+    return "".join(f"{digest(folder / name)}  {name}\n" for name in (names.dmg, names.zip, names.manifest))
+
+
+def write_metadata(folder, info):
+    names = asset_names(info["CFBundleShortVersionString"])
+    (folder / names.manifest).write_bytes(manifest_bytes(folder, info))
+    (folder / names.sums).write_text(checksums(folder, names), encoding="ascii")
 
 
 def check_assets(folder):
-    for name in ASSETS:
+    manifest = folder / MANIFEST
+    require(manifest.is_file() and not manifest.is_symlink(), f"Missing or invalid {MANIFEST}")
+    raw = manifest.read_bytes()
+    names = asset_names(json.loads(raw)["version"])
+    for name in names:
         path = folder / name
-        require(path.is_file() and not path.is_symlink(), f"Missing or invalid {name}")
-    require((folder / "SHA256SUMS").read_bytes() == checksums(folder).encode("ascii"),
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size, f"Missing or invalid {name}")
+    require((folder / names.sums).read_bytes() == checksums(folder, names).encode("ascii"),
             "Mismatched SHA256SUMS")
+    info = archive_info(folder / names.zip)
+    check_info(info)
+    require(raw == manifest_bytes(folder, info), "Manifest does not match the packaged app and installers")
+    return names, info
 
 
 def create_dmg(app, image):
@@ -259,15 +305,17 @@ def package(source, output):
         if revision:
             settings["NekoSourceRevision"] = revision
         seal(app, sdk, settings)
-        check_info(plistlib.loads((app / "Contents/Info.plist").read_bytes()))
-        archive = stage / ZIP
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        check_info(info)
+        names = asset_names(version)
+        archive = stage / names.zip
         run("ditto", "-c", "-k", "--keepParent", app, archive)
-        create_dmg(app, stage / DMG)
-        (stage / "SHA256SUMS").write_text(checksums(stage), encoding="ascii")
+        create_dmg(app, stage / names.dmg)
+        write_metadata(stage, info)
         if destination.exists():
             destination.rename(stage / "previous.app")
         app.rename(destination)
-        for name in ASSETS:
+        for name in names:
             (stage / name).replace(output / name)
     print(f"Verified universal ad hoc application and constrained updater: {destination}")
 
@@ -282,8 +330,8 @@ def sign_tool(tool, *args, signing_key=None):
     return result.stdout.decode().strip()
 
 
-def archive_info(archive, *, app_name=APP):
-    require(archive.name == ZIP and not archive.is_symlink(), f"Expected a local {ZIP}")
+def archive_info(archive, *, app_name=APP, legacy=False):
+    require(archive.is_file() and not archive.is_symlink(), "Expected a local ZIP")
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         require(len(set(names)) == len(names) and all(
@@ -291,6 +339,9 @@ def archive_info(archive, *, app_name=APP):
         ), "Unexpected ZIP layout")
         require(z.testzip() is None, "Corrupt ZIP")
         info = plistlib.loads(z.read(f"{app_name}/Contents/Info.plist"))
+        version = info["CFBundleShortVersionString"]
+        expected = LEGACY_ZIP if legacy and version_parts(version) < (0, 4, 0) else asset_names(version).zip
+        require(archive.name == expected, "ZIP filename does not match the packaged version")
         helper = plistlib.loads(z.read(f"{app_name}/Contents/Helpers/Update.app/Contents/Info.plist"))
         require(helper.get("CFBundleIdentifier") == info["CFBundleIdentifier"] + ".updater",
                 "Helper and host identifiers do not match")
@@ -341,21 +392,20 @@ def verified_channel(feed, public_key):
 
 def verify_release(archive, tag, checksum, previous=None):
     """Read-only gate for a manually selected candidate. No signing identity or network access."""
-    require(archive.name == ZIP and archive.is_file() and not archive.is_symlink(), f"Expected a local {ZIP}")
+    require(archive.is_file() and not archive.is_symlink(), "Expected a local ZIP")
     require(checksum == digest(archive), "Selected release SHA-256 does not match the ZIP")
-    check_assets(archive.parent)
+    names, info = check_assets(archive.parent)
+    require(archive.name == names.zip, "Unexpected release ZIP")
     key = CONFIG["SUPublicEDKey"]
     channel = verified_channel(archive.parent / "appcast.xml", key)
     items = channel.findall("item")
     require(len(items) == 1 and len(items[0].findall("enclosure")) == 1, "Expected a single release and archive")
     item = items[0]
     download = item.find("enclosure")
-    require(download.get("url") == f"https://github.com/{REPO}/releases/download/{tag}/{ZIP}",
+    require(download.get("url") == f"https://github.com/{REPO}/releases/download/{tag}/{names.zip}",
             "Mismatched release tag or archive URL")
     require(download.get("length") == str(archive.stat().st_size), "Incorrect archive length")
     verify_signature(key, download.get(SU + "edSignature", ""), archive)
-    info = archive_info(archive)
-    check_info(info)
     check_revision(info)
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     require(tag == f"v{version}", "Tag and packaged version differ")
@@ -420,11 +470,10 @@ def write_feed(signer, archive, destination, info, download, *, notes="", previo
 
 
 def feed(archive, previous, signing_key=None):
-    info = archive_info(archive)
-    check_info(info)
+    names, info = check_assets(archive.parent)
     check_revision(info)
     require(info["SUFeedURL"] == FEED, "Unexpected feed URL")
-    check_assets(archive.parent)
+    require(names.zip == archive.name, "Unexpected release ZIP")
     version = info["CFBundleShortVersionString"]
     require((version, info["CFBundleVersion"]) == candidate_version(), "Incorrect release build settings")
     destination = archive.parent / "appcast.xml"
@@ -433,7 +482,7 @@ def feed(archive, previous, signing_key=None):
     notes = release_notes(version)
     with distribution() as sdk:
         write_feed(sdk / "bin/sign_update", archive, destination, info,
-                   f"https://github.com/{REPO}/releases/download/v{version}/{ZIP}",
+                   f"https://github.com/{REPO}/releases/download/v{version}/{archive.name}",
                    previous=previous, notes=notes, signing_key=signing_key)
     print(f"Signed ZIP and local appcast for {version} ({info['CFBundleVersion']}): {destination}")
 
@@ -441,6 +490,7 @@ def feed(archive, previous, signing_key=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("archive-name")
     build = commands.add_parser("package")
     build.add_argument("source", type=Path)
     build.add_argument("output", type=Path)
@@ -454,7 +504,9 @@ def main():
     check.add_argument("--sha256", required=True)
     check.add_argument("--previous", type=Path)
     args = parser.parse_args()
-    if args.command == "package":
+    if args.command == "archive-name":
+        print(asset_names(candidate_version()[0]).zip)
+    elif args.command == "package":
         package(args.source, args.output)
     elif args.command == "verify-release":
         version, build = verify_release(args.archive, args.tag, args.sha256, args.previous)
