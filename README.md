@@ -23,7 +23,7 @@ Neko 是原生 macOS 应用，支持 11 个 AI 客户端。用量在本机统计
 
 当前版本使用 ad hoc 签名，未经 Apple 公证。若 macOS 无法验证开发者，确认下载来源和校验结果可信后，按 [Apple 的说明](https://support.apple.com/102445)操作。后续可在「设置 → 软件更新」检查新版。[了解更新验证方式](docs/UPDATES.md)
 
-从 0.3.0 升级可直接使用应用内更新。手动安装时请先退出旧版，确认新版可用后再移走旧的 `Neko Monitor.app`。如果为 Claude Code 或 Antigravity 配置过状态栏命令，安装路径变化后请重新复制命令。
+从 0.3.0 在应用内更新会保留原文件名 `Neko Monitor.app`。如需统一名称，请退出应用，确认同一目录没有其他 `Neko.app` 后再改名。手动安装时请先退出旧版，确认新版可用后再移走旧版。安装路径变化后，已配置的 Claude Code 或 Antigravity 状态栏命令需要重新复制。
 
 ## 从源码运行
 

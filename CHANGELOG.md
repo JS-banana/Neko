@@ -5,7 +5,7 @@
 - 修复 Mac 跨过午夜时 Neko 可能意外退出的问题。修改系统时间或切换时区时，也会在主线程刷新日期和用量。
 - 新安装包中的应用统一命名为 `Neko.app`，保留原有应用标识、数据和更新通道。
 
-0.3.0 用户可以在应用内检查更新。手动安装请先退出旧版，将 `Neko.app` 移到「应用程序」，确认新版正常后再移走旧的 `Neko Monitor.app`。若安装路径变化，已配置的 Claude Code 或 Antigravity 状态栏命令需要重新复制。请勿覆盖同名的其他应用。
+从 0.3.0 在应用内更新会保留原文件名 `Neko Monitor.app`。如需统一名称，请退出应用，确认同一目录没有其他 `Neko.app` 后再改名。手动安装时请先退出旧版，确认新版可用后再移走旧版。安装路径变化后，已配置的 Claude Code 或 Antigravity 状态栏命令需要重新复制。
 
 适用于 macOS 15 及以上的 Apple Silicon 和 Intel Mac。下载 `Neko-macOS.zip` 和 `SHA256SUMS`，在同一目录执行 `shasum -a 256 -c SHA256SUMS` 校验。本版使用 ad hoc 签名，未经 Apple 公证。首次打开如遇提示，请核对来源后参阅 [Apple 的说明](https://support.apple.com/102445)。
 
