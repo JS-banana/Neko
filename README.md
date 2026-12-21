@@ -1,58 +1,75 @@
-# Neko
-
-<img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" align="right" width="80" alt="Neko’s black cat">
-
-English · [简体中文](zh.md)
-
-Keep an eye on your weekly Codex quota from your Mac’s menu bar. Click the cat to compare today’s token usage and estimated API costs across 11 coding tools.
-
-**[Download for Mac](https://github.com/JS-banana/Neko/releases/latest/download/Neko-macOS.zip)** · [Checksum](https://github.com/JS-banana/Neko/releases/latest/download/SHA256SUMS) · [Install](#install)<br>
-macOS 15 or later · Apple silicon and Intel · Simplified Chinese interface
+<div align="center">
+  <img src="App/Resources/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="88" alt="Neko app icon">
+  <h1>Neko</h1>
+  <p><strong>English</strong> · <a href="README.zh.md">简体中文</a></p>
+  <p>Track AI coding tokens, API costs, quotas, and Mac vitals from your menu bar.</p>
+  <p>
+    <a href="https://github.com/JS-banana/Neko/releases/latest/download/Neko-macOS.zip"><strong>Download for Mac</strong></a> ·
+    <a href="https://github.com/JS-banana/Neko/releases/latest">Releases</a> ·
+    <a href="CHANGELOG.md">Changelog (中文)</a>
+  </p>
+  <p><sub>macOS 15+ · Apple silicon &amp; Intel · Simplified Chinese UI · MIT License</sub></p>
+</div>
 
 <picture>
-  <source media="(max-width: 540px)" srcset="docs/images/menu.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img src="docs/images/overview.png" alt="Today’s token usage and estimated costs for Codex, Claude Code, and Antigravity CLI in Neko">
+  <img src="docs/images/overview.png" alt="Neko usage dashboard showing today’s token usage, estimated API costs, cache hit rate, per-tool breakdown, and 30-day trend">
 </picture>
 
-[Menu bar](docs/images/menu.png) · [Dashboard](docs/images/overview.png) · Sample data from a development build
+<p align="center"><sub>
+  <a href="docs/images/overview.png">Light</a> ·
+  <a href="docs/images/overview-dark.png">Dark</a> ·
+  <a href="docs/images/menu.png">Menu bar</a> ·
+  <a href="docs/images/activity.png">Activity</a> ·
+  <a href="docs/images/system.png">System</a> ·
+  Sample data from a development build
+</sub></p>
+
+## Usage & costs
+
+Neko tracks 11 coding tools — reading local logs automatically from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy, and importing CSV or JSON exports for Cursor under **Settings → Local Usage** (设置 → 本机用量).
+
+- **Breakdowns & trends.** Filter by date range, tool, or model to see what drove a spike, review 30-day trends and a 365-day activity heatmap, and export filtered results to CSV.
+- **API-equivalent cost estimates.** Honors logged costs when available and estimates the rest using public API rates so you can compare spend across tools. Actual subscription bills may differ.
+- **Token & cache insights.** Splits input, output, cache reads/writes, and reasoning tokens so cache hit rates are clear at a glance.
+
+## Quotas & menu bar
+
+![Neko Quotas view showing Codex, Claude Code, and Antigravity subscription limits, a DeepSeek API balance, and the menu bar preview](docs/images/limits.png)
+
+Pin a weekly quota and live network speeds beside the black cat in your menu bar. Click the cat anytime for a compact popover with today’s usage, active quotas, and system vitals.
+
+- **Subscription quotas.** Reads local Codex limits, plus status-line quota updates from Claude Code, Claude HUD, and Antigravity CLI — with optional on-demand checks through the official Codex or Antigravity CLI.
+- **API balances & plans.** Queries prepaid balances and plan limits for DeepSeek, GLM, and compatible HTTPS endpoints on request.
+- **Live system vitals.** Shows upload and download speeds in the menu bar and 60-second CPU, memory, and network trends in **System** (系统状态).
+
+## Local-first & private
+
+- **Everything stays on your Mac.** No account, no telemetry, and no cloud sync. The local index excludes conversation text, and system vitals stay in memory only.
+- **Offline by default.** Refreshing usage never touches the network. Official CLIs or API endpoints are contacted only when you explicitly request a check.
+- **Keychain keys & signed updates.** API keys live in macOS Keychain and are sent only to the HTTPS endpoint you configure. Signed update checks against GitHub are on by default with automatic install off (**Settings → Software Update**, 设置 → 软件更新).
 
 ## Install
 
-1. Save `Neko-macOS.zip` and `SHA256SUMS` in the same folder. In Terminal, run `shasum -a 256 -c SHA256SUMS` from that folder.
-2. Once you see `Neko-macOS.zip: OK`, unzip the archive and drag `Neko.app` to Applications. Check for an unrelated app with the same name before replacing anything.
-3. Open Neko. The app has an ad hoc signature and hasn’t been notarized by Apple. If macOS blocks it, [review Apple’s guidance](https://support.apple.com/102445) and proceed only if you trust the download.
+1. Download [`Neko-macOS.zip`](https://github.com/JS-banana/Neko/releases/latest/download/Neko-macOS.zip) from the [latest release](https://github.com/JS-banana/Neko/releases/latest), unzip it, and drag `Neko.app` into **Applications**.
+2. Open Neko. Builds are ad-hoc signed and not yet notarized by Apple — if macOS blocks the first launch, follow [Apple’s guide](https://support.apple.com/102445) to approve it.
 
-## What Neko tracks
-
-Neko reads local usage records from Codex, Claude Code, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, import a CSV or JSON export under Settings → Local Usage (设置 → 本机用量).
-
-- **Token usage.** Pick a day to see which tools and models drove a spike. Export the filtered results as CSV.
-- **API costs.** Neko uses recorded costs when available and estimates the rest at API rates. If some requests have no price, Neko marks the total with `≥` and still counts every token. Your subscription bill may differ.
-- **Quotas.** Open 额度 to connect an account. Neko reads limits for the current Codex account and accepts status line updates from Claude Code and Antigravity CLI. 周待更新 means there’s no recent weekly reading.
-- **System activity.** Check network speeds in the menu bar or open 系统状态 for the last 60 seconds of CPU, memory, and network activity.
-
-## Privacy and network access
-
-No Neko account is required. Usage data, imports, and quota snapshots stay on your Mac. The index excludes conversation text. System monitoring keeps only recent, system-wide readings in memory.
-
-Refreshing the dashboard works offline. The official Codex or Antigravity CLI may go online when you confirm a quota check. For balance checks, Neko keeps API keys in Keychain and sends them only to your chosen HTTPS endpoint on request.
-
-Neko checks GitHub for signed updates by default. Automatic installation is off. You can change both settings under Software Update (设置 → 软件更新).
-
-## Upgrading
-
-- **Neko 0.3.0.** An in-app update keeps the filename `Neko Monitor.app`. To rename it, quit Neko and check that the folder doesn’t already contain `Neko.app`.
-- **TokenScope.** Quit TokenScope and install Neko manually. Neko copies missing settings, accounts, Cursor imports, and quota snapshots, then rebuilds the index. It leaves the original data intact. Approve each API key transfer in 额度.
-
-If you move or rename the app, copy the status line command again for Claude Code or Antigravity CLI.
+To verify the archive first, save [`SHA256SUMS`](https://github.com/JS-banana/Neko/releases/latest/download/SHA256SUMS) in the same folder and run `shasum -a 256 -c SHA256SUMS`. Upgrading from TokenScope or 0.3.0? See the [update guide](docs/UPDATES.md) (中文).
 
 ## Build from source
 
-Install the full Xcode app and Python 3.9 or later, then run `make run` from the repository root. The development build uses a separate index and skips update checks.
+Requires Xcode and Python 3.9 or later:
 
-To contribute, enable the hook with `git config --local core.hooksPath .githooks`. Write [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) in English, for example `fix(menu): refresh the weekly quota`. Run `make check` before submitting changes. Use synthetic data in tests and bug reports.
+```bash
+git clone https://github.com/JS-banana/Neko.git
+cd Neko
+make run
+```
 
-Docs in Chinese · [Usage and pricing](docs/SOURCES.md) · [Build and testing](docs/ARCHITECTURE.md) · [Updates and signing](docs/UPDATES.md) · [Changelog](CHANGELOG.md)
+The dev build uses a separate bundle ID and index, and skips update checks. See [Architecture & testing](docs/ARCHITECTURE.md) (中文) for tests, previews, and release verification.
 
-[MIT license](LICENSE) · [Third-party notices](App/Resources/ThirdPartyNotices.txt)
+---
+
+Docs (中文): [Usage & pricing](docs/SOURCES.md) · [Architecture & testing](docs/ARCHITECTURE.md) · [Updates & signing](docs/UPDATES.md) · [Changelog](CHANGELOG.md)
+
+[MIT License](LICENSE) · [Third-party notices](App/Resources/ThirdPartyNotices.txt)
