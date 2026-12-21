@@ -1,54 +1,46 @@
 # Contributing to Neko
 
-Thanks for your interest in contributing to Neko. Before making substantial changes, read the relevant design and accounting docs (in Chinese):
+Neko is a native macOS menu bar app. It reads local usage records, checks quotas with permission, and samples system activity. These paths run independently. Start with the one that owns the behavior you want to change.
 
-- [Architecture & local verification](docs/ARCHITECTURE.md)
-- [Usage, pricing & quota sources](docs/SOURCES.md)
-- [Software updates & signing](docs/UPDATES.md)
+## Find the right code
+
+| If you are changing | Read first |
+| --- | --- |
+| The dashboard, menu bar, refresh behavior, data migration, or test setup | [Architecture, source files, and tests](docs/ARCHITECTURE.md) |
+| A supported client, token counting, pricing, or a quota provider | [Usage, pricing, and quota sources](docs/SOURCES.md) |
+| Packaging, GitHub drafts, signing, or updates | [Distribution and updates](docs/UPDATES.md) |
+
+The engineering guides are in Chinese. If you use a coding agent, start it in the repository root and point it to [AGENTS.md](AGENTS.md). Keep the rules there. `CLAUDE.md` imports that file and `GEMINI.md` links to it.
 
 ## Local setup
 
-Requires macOS 15+, full Xcode, and Python 3.9 or later.
+Use macOS 15 or later, the full Xcode app, and Python 3.9 or later.
 
 ```bash
 git clone https://github.com/JS-banana/Neko.git
 cd Neko
 git config --local core.hooksPath .githooks
-make run
+make debug
 ```
 
-- `make run` builds and launches the isolated development app (`io.github.js-banana.neko.dev`) with its own index and update checks disabled.
-- Put any local build overrides in `Config/Local.xcconfig` (ignored by Git).
-- Add new Swift files inside the Xcode-synchronized `App/`, `Core/`, or `Tests/` directories (`Core/` compiles into both the app and the hostless test target).
+- `make debug` builds the app. `make run` also launches it. The development app uses a separate bundle ID and index and skips software update checks. It can still read local client logs. Use `make previews` for screenshots with synthetic data.
+- Put personal build overrides in the ignored `Config/Local.xcconfig`. Add Swift files to the Xcode-synchronized `App/`, `Core/`, or `Tests/` directories. Both the app and the hostless test target compile `Core/`.
 
-## Commit messages & PR titles
+## Privacy and test data
 
-Write commit messages and PR titles in English following [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
-
-```text
-fix(menu): refresh the weekly quota
-docs(readme): clarify Cursor import steps
-```
-
-The local hook checks each commit message. GitHub Actions checks the commit history when CI runs.
-
-## Changelog
-
-Write all entries in [CHANGELOG.md](CHANGELOG.md) in English, with the newest version first. Use a heading such as `## 0.4.0` with no prefix or date. The release workflow reads the first section for the configured version. Describe changes users will notice and include any upgrade steps they need to take.
+Use synthetic logs, offline quota snapshots, and temporary Keychain items. Keep real session content, personal usage exports, credentials, local paths, and real account screenshots out of commits, issues, and PRs. Do not integrate Claude OAuth or read another client's credential store. Report security issues through [private vulnerability reporting](SECURITY.md#reporting-a-vulnerability).
 
 ## Verification
 
-Run the checks that match your change before opening a PR:
+- For code changes, run `make lint` and `make test` while iterating, then `make check` before opening a PR. Choose a fresh output directory with `make check DIST=dist/candidate` to preserve a previous build. The full check includes a universal build, DMG and ZIP comparison, manifest verification, and update tests. It does not publish.
+- For UI changes, run `make previews` and `make motion`. Review light and dark appearances, narrow windows, intermediate frames, and Reduce Motion. Verify the affected interactions in an isolated development build.
+- For sampling changes, run `make measure`. For rate changes, cover historical repricing and run `make prices` against the public OpenAI and Anthropic tables.
+- For documentation-only changes, check relative links, anchors, commands, and bilingual consistency locally. [Path filters](.github/workflows/macOS.yml) skip the macOS workflow when all changes are documentation. Explain the checks you ran in the PR.
 
-- **Default gate**: `make check` (Swift format lint, offline unit tests, universal Release build, packaging, and update signature checks).
-- **Quick offline tests**: `make test` and `make lint` (`make format` to auto-format).
-- **UI changes**: `make previews` and `make motion`, checking light/dark appearance, narrow windows (`868 × 590`), intermediate frames, and Reduce Motion, plus manual verification in the dev app.
-- **Sampling changes**: `make measure` (or `NEKO_MEASURE=resident make measure` for longer resident trends).
-- **Rate card changes**: `make prices` to compare against public OpenAI and Anthropic tables, and ensure index invalidation / historical recalculation is covered.
-- **Documentation**: keep `README.md`, `README.zh.md`, and `docs/*.md` in sync whenever entry points, storage, or commands change.
+## Commits and documentation
 
-## Privacy & test data
+Use English [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for commit messages, PR titles, and merge titles. Start the subject with a verb. For example, `fix(menu): refresh the weekly quota`. Separate the subject and body with a blank line. The [local hook](.githooks/commit-msg) checks the subject format. Run `.githooks/commit-msg --history HEAD` to check the full history the same way CI does.
 
-- Always use synthetic fixtures, offline snapshots, and temporary Keychain items in tests, screenshots, and bug reports.
-- Never commit or post real session logs, personal usage exports, API keys, client credentials, personal file paths, or real account screenshots.
-- Do not integrate real Claude OAuth flows or read third-party client credential files.
+Update [README.md](README.md) and [README.zh.md](README.zh.md) together when user-facing behavior changes. Keep the relevant engineering guide and agent routing in sync with changes to modules, commands, or storage.
+
+Write [CHANGELOG.md](CHANGELOG.md) in English, newest version first. Use a heading such as `## 0.4.0` with no prefix or date. For the configured version, the release workflow reads the first section. Include upgrade steps when needed. Eligible changes merged into `main` prepare a draft. Maintainers decide when to publish.
