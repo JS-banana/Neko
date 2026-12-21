@@ -63,7 +63,7 @@ Neko 会自动读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harne
 
 ## 安装
 
-1. 前往[最新发布页](https://github.com/JS-banana/Neko/releases/latest)下载安装包，将 `Neko.app` 拖入「应用程序」。
+1. 从[最新发布页](https://github.com/JS-banana/Neko/releases/latest)下载 `Neko-macOS-universal.dmg`，打开后将 `Neko.app` 拖到「应用程序」。同一个安装包原生支持 Apple 芯片和 Intel Mac。也可下载 `Neko-macOS.zip`，解压后安装。
 2. 打开 Neko。由于当前版本采用 ad hoc 签名，首次打开如被 macOS 拦截，前往 **系统设置 → 隐私与安全性** 点击「仍要打开」即可。
 
 ## 从源码运行

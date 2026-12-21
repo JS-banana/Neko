@@ -63,7 +63,7 @@ Pin your weekly quota and live network speeds beside the black cat in your menu 
 
 ## Install
 
-1. Download the latest build from [Releases](https://github.com/JS-banana/Neko/releases/latest) and drag `Neko.app` into **Applications**.
+1. Download `Neko-macOS-universal.dmg` from [Releases](https://github.com/JS-banana/Neko/releases/latest). Open the disk image and drag `Neko.app` to **Applications**. The same installer runs natively on Apple silicon and Intel. If you use `Neko-macOS.zip`, unzip it first.
 2. Open Neko. Because builds are ad-hoc signed, if macOS blocks the first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ## Build from source

@@ -1,11 +1,19 @@
 # Mac 软件更新与发布
 
+## 维护者发布
+
+1. 有代码变更的 PR 合入 `main` 后，等待 [macOS CI](../.github/workflows/macOS.yml) 的 `draft` 任务成功。在 [GitHub Releases](https://github.com/JS-banana/Neko/releases) 打开自动生成的 Draft。只有有权限的维护者能看到草稿。
+2. 核对版本、构建、说明和附件。下载 DMG 试装，确认应用能启动。需要时先用下方的隔离演练检查从上一版升级。草稿保留期间不会通知用户。编辑正文时保留末尾的 `<!-- neko-ci:… -->`，它关联已验收的原包。后续代码合入会更新同一版本的自动草稿及其说明。
+3. 准备就绪后，在 GitHub 点击 **Publish release**，保持正式版并设为 Latest。GitHub 在发布时创建版本标签。发布动作不由 CI 代办。确认[更新清单工作流](../.github/workflows/release.yml)完成，再用上一版核对线上检查、下载、安装、重启、权限和数据保留。
+
 ## 安装与更新
+
+`Neko-macOS-universal.dmg` 和 `Neko-macOS.zip` 包含同一份 `Neko.app`。主程序和更新助手均有 arm64、x86_64 两种架构。打开只读 DMG，把应用拖到「应用程序」后推出镜像。ZIP 也用于 Sparkle 升级。两份文件都下载后，在附件目录运行 `shasum -a 256 -c SHA256SUMS` 可同时核对摘要。
 
 TokenScope 用户先退出旧版，再手动安装一次 Neko。将 `Neko.app` 放在固定、当前用户可写的位置。[迁移和回退](ARCHITECTURE.md#身份存储与回退)保留原有数据。两款应用的标识不同，旧版清单不能用于 Neko。
 
 - 打包版可在应用菜单或「设置 → 软件更新」检查更新。默认自动检查，自动下载安装默认关闭。普通新版在工具栏和菜单栏弹层提醒，手动检查和关键更新使用 Sparkle 窗口。
-- 开启自动下载安装后，框架可在后台下载、验证，并在退出进程时安装。关闭主窗口仍会驻留菜单栏，要从「…」退出应用。关闭自动检查后仍可手动检查。
+- 开启自动下载安装后，框架可在后台下载、验证，并在退出进程时安装。关闭主窗口仍会驻留菜单栏，要点弹层右上角的电源按钮退出应用。关闭自动检查后仍可手动检查。
 - 上次检查时间只在成功读取签名清单后更新。下载或安装失败会单独提示，保留上次成功检查时间。检查更新不上传用量。
 - 当前分发包使用 ad hoc 签名，未经 Developer ID 签名或公证。ad hoc 签名不提供开发者身份证明。下载后先核对来源与校验和，再按 [Apple 安装说明](https://support.apple.com/102445)操作。更换构建后，系统可能重新询问权限。
 - [签名更新清单](https://raw.githubusercontent.com/JS-banana/Neko/mac-updates/appcast.xml)随正式版本更新，应用从 [GitHub Releases](https://github.com/JS-banana/Neko/releases) 下载对应安装包。
@@ -29,13 +37,13 @@ TokenScope 用户先退出旧版，再手动安装一次 Neko。将 `Neko.app` �
 
 ## 准备本地候选
 
-1. 在 [Base.xcconfig](../Config/Base.xcconfig) 确认版本号，严格递增构建号。在 [CHANGELOG.md](../CHANGELOG.md) 顶部写同名的 `## X.Y.Z` 章节。先提交变更再从干净检出打包。以下命令以 0.3.1 为例，使用新的输出目录。
+1. 在 [Base.xcconfig](../Config/Base.xcconfig) 确认版本号，严格递增构建号。在 [CHANGELOG.md](../CHANGELOG.md) 顶部写同名的 `## X.Y.Z` 章节。先提交变更再从干净检出打包。以下命令以 0.4.0 为例，使用新的输出目录。
 2. 运行完整检查。源码来自干净 Git 检出且不存在 `Config/Local.xcconfig` 时，打包器会在签名前写入 `NekoSourceRevision`。未提交的工作区或没有 Git 历史的源码仍可本地构建，但不具备正式发布所需的提交标识。
 
    ```sh
-   make check DIST=dist/Neko-0.3.1
+   make check DIST=dist/Neko-0.4.0
    (
-     cd dist/Neko-0.3.1
+     cd dist/Neko-0.4.0
      shasum -a 256 -c SHA256SUMS
      codesign --verify --all-architectures --deep --strict --verbose=2 "Neko.app"
      plutil -extract NekoSourceRevision raw "Neko.app/Contents/Info.plist"
@@ -52,13 +60,13 @@ Release 构建在签名前移除调试符号，打包时还会检查主程序和
 在有桌面的 Mac 上分别运行两个命令。一次完成后再开始下一次。
 
 ```sh
-python3 -B scripts/test_updates.py dist/Neko-0.3.1/Neko-macOS.zip --try-update
-python3 -B scripts/test_updates.py dist/Neko-0.3.1/Neko-macOS.zip --try-automatic
+python3 -B scripts/test_updates.py dist/Neko-0.4.0/Neko-macOS.zip --try-update
+python3 -B scripts/test_updates.py dist/Neko-0.4.0/Neko-macOS.zip --try-automatic
 ```
 
 每次生成唯一测试标识、临时密钥、合成主目录和仅监听 `127.0.0.1` 的更新源。两份副本共用该次测试身份，均不迁移正式数据。不要公开分发测试副本。
 
-默认从同一候选派生两份副本，把已安装副本标为 0.0.1（构建 1）。手边有上一版原包时，在任一命令末尾加 `--from-archive dist/Neko-0.3.0/Neko-macOS.zip`。仅旧包允许使用 `Neko Monitor.app`。从 0.3.0 在应用内升级时，Sparkle 会保留原安装路径，按旧文件名重开并核对版本号。新包必须只包含 `Neko.app`。脚本会检查两份包的校验和、签名、应用标识、Sparkle 版本和构建顺序，保留各自的主程序与更新助手，仅在临时副本中调整配置并重新签名。起始包必须是使用当前固定版 Sparkle 的 Neko，不能传入 TokenScope。
+默认从同一候选派生两份副本，把已安装副本标为 0.0.1（构建 1）。手边有上一版原包时，在任一命令末尾加 `--from-archive dist/Neko-0.3.1/Neko-macOS.zip`。仅旧包允许使用 `Neko Monitor.app`。从 0.3.0 在应用内升级时，Sparkle 会保留原安装路径，按旧文件名重开并核对版本号。新包必须只包含 `Neko.app`。脚本会检查两份包的校验和、签名、应用标识、Sparkle 版本和构建顺序，保留各自的主程序与更新助手，仅在临时副本中调整配置并重新签名。起始包必须是使用当前固定版 Sparkle 的 Neko，不能传入 TokenScope。
 
 - **手动更新**。打开终端打印的测试应用，确认总览读到 301,000 Token。使用「检查更新」打开 Sparkle 窗口，下载并重启，核对设置中的版本和合成用量。
 - **自动安装**。测试副本已开启自动下载。等待回环服务器收到 ZIP 请求并下载完成，正常退出测试应用。待更新完成后重新打开同一路径，核对版本和用量。
@@ -73,31 +81,26 @@ test -f "$sample_home/.codex/sessions/fixture.jsonl" && \
 
 退出测试应用后在终端按回车。脚本检查两次下载、应用身份、版本、构建号、代码签名、可执行文件及合成索引，然后清理临时包和测试偏好。取消、未安装成功或读到其他数据均不能通过。
 
-## 签署原包
+## 自动草稿和版本号
 
-仅在维护者确认正式发布和密钥使用后执行。Sparkle 签名身份沿用钥匙串的 `tokenscope` 账户。私钥只保存在钥匙串与受控离线备份中，不能出现在仓库、命令参数、日志或聊天中。不要使用其他项目的密钥。丢失签名身份需要规划手动迁移。
+工作流忽略 `docs/**`、Markdown、MDX、RST、许可证和 Issue 模板。PR 只做验证，标签与手动 CI 也不会创建草稿。只有上游仓库 `main` 的有效推送会先读上一版正式 ZIP 的版本和构建号。若源码版本更高则采用源码版本，否则补丁号加一。构建号取配置值和上次构建号加一的较大值。自动补丁版使用上一标签以来的主线提交标题，明确指定的新版本使用 `CHANGELOG.md` 对应首节。版本覆盖只用于候选打包，不回写分支。
 
-在已验收的检出中为**原 ZIP** 生成清单。提供上一版原始签名文件，不要手动编辑。首次发布尚无清单时才使用 `make feed DIST=对应目录`。
+`make check` 生成 DMG、ZIP 和 `SHA256SUMS`。校验器只读挂载 DMG，比较 ZIP 解包后的应用文件、可执行位、符号链接，并检查主程序、更新助手、Sparkle 与签名。通过后上传本次构建产物，独立的草稿任务按产物 ID 下载并复核。该任务不能读取正式密钥，拒绝已发布版本、已有标签、手工草稿和陌生附件。
+
+## 公开后的签名与恢复
+
+GitHub 仅将已公开正式版的 ID 转发给默认分支的 `repository_dispatch`。签名任务限定为本仓库的 `main`，使用只允许该分支的 `release` 环境。只有 Latest 正式版能推进更新清单。主分支检查版本标签、源码提交、原始 CI 运行与尝试编号、三份公开附件、上一份已签名清单和严格递增的构建号。公开下载必须与主分支 CI 留存的原文件完全一致，发布后不重建 ZIP。
+
+本机 Sparkle 签名沿用钥匙串账户 `tokenscope`。同一身份的加密副本存入 GitHub `release` 环境 Secret `SPARKLE_PRIVATE_ED_KEY`，仅签名步骤通过标准输入交给固定版本的 Sparkle 工具。禁止写入仓库、日志、命令行参数、构建产物或聊天记录。保留受控离线备份。丢失身份需要规划手动迁移。
+
+工作流验证原 ZIP 与清单的 Ed25519 签名后向 `mac-updates` 提交原始 `appcast.xml`，不会强推。已同步的同一构建可安全重试。若公开下载或签名校验失败，GitHub Release 仍公开，应用继续使用上一份有效清单。修复后可在 GitHub Actions 对 `main` 手动运行更新清单工作流重试。CI 产物请求保留 90 天，过期时拒绝签名。过期草稿需在发布前通过新的主分支构建刷新。已发布附件需要更换时发布更高版本。
+
+## 本地签名复核
+
+日常发布无需本机签名。获得单独授权后，可在与原 ZIP 对应的干净检出中运行以下命令。将 `ACCEPTED_SHA256` 设为验收记录中的 ZIP 摘要。自动补丁版还需设置对应的 `NEKO_RELEASE_VERSION` 和 `NEKO_RELEASE_BUILD`。只使用上一版已验证的原始签名清单，不要编辑或覆盖任何已签文件。
 
 ```sh
-python3 -B scripts/updates.py feed dist/Neko-0.3.1/Neko-macOS.zip --previous dist/Neko-0.3.0/appcast.xml
+python3 -B scripts/updates.py feed dist/Neko-0.4.0/Neko-macOS.zip --previous dist/Neko-0.3.1/appcast.xml
+python3 -B scripts/updates.py verify-release dist/Neko-0.4.0/Neko-macOS.zip \
+  --tag v0.4.0 --sha256 "$ACCEPTED_SHA256" --previous dist/Neko-0.3.1/appcast.xml
 ```
-
-签名工具先核对源码、校验和、更新设置及上一版签名，拒绝降级或改写同一构建。已存在的目标清单只接受逐字节一致的结果。下列复核命令不使用私钥。将 `ACCEPTED_SHA256` 设为验收记录中的摘要，后续版本同样传入 `--previous`。公开发布要求构建号严格递增。
-
-```sh
-python3 -B scripts/updates.py verify-release dist/Neko-0.3.1/Neko-macOS.zip \
-  --tag v0.3.1 --sha256 "$ACCEPTED_SHA256" --previous dist/Neko-0.3.0/appcast.xml
-```
-
-## 经授权后发布
-
-[常规 CI](../.github/workflows/macOS.yml) 每次推送和 PR 都会检查提交历史；涉及源码、配置、脚本或更新记录的变更，以及版本标签和手动运行会执行 `make check`。推送版本标签或手动运行时保留检查产物，手动运行还可选择核对公开价目表。正式发布始终复用已验收和签名的原文件，常规 CI 产物不能直接替换它们。
-
-[发布流程](../.github/workflows/release.yml)只接受 `JS-banana/Neko` 仓库主分支的手动触发，默认不发布。建仓、推送标签、创建草稿、发布及变更清单均须事先获得授权。
-
-1. 核对目标仓库及公开范围，配置 GitHub 的 `release` 环境、审批和分支权限。确认 `main`、现有 `vX.Y.Z` 标签和验收包指向同一提交。确认常规 CI 通过。
-2. 准备非预发布的 Release 草稿。正文逐字使用更新记录首节正文，附件仅包含原 `Neko-macOS.zip` 与 `SHA256SUMS`。
-3. 手动工作流接收标签、验收时保存的 SHA-256 和签名清单的单行 Base64。可用 `base64 < dist/Neko-0.3.1/appcast.xml | tr -d '\n'` 生成最后一项。清单是公开数据，工作流不接触正式密钥。明确选择 `publish` 才会执行。
-4. 工作流重新检查源码、格式、测试、清单和包签名、说明与构建顺序。转正后从公开地址下载两个附件，逐字节比较并再次校验摘要，成功后才向 `mac-updates` 分支提交原始清单，不强推。首次发布才允许没有旧版清单。
-5. 公共下载核验失败时，先核对已发布文件和前一份签名清单。若原文件一致且仅缺清单，可用相同输入重试。已发布包需变更时使用新版本号与更高构建号。发布后仍须用上一版实测线上检查、下载、安装、重启、数据保留和权限。
