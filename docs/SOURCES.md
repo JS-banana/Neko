@@ -43,7 +43,7 @@ Neko 只保存时间、模型、计数和金额等必要字段，位置见[存�
 
 ### 价目表维护
 
-本版为 `2026-12-20.1`，币种为美元，单价按每百万 Token 计。价目表随版本分发。应用不会自动下载费率。日志保留原型号，查价时识别路径末段、明确的型号别名和支持的版本后缀。
+价目表随应用分发，版本号见 [RateCard.revision](../Core/RateCard.swift)，导出时写入 CSV 的 `rate_card` 列。单价按每百万 Token 计，币种为美元。应用不会自动下载费率。日志保留原型号，查价时识别路径末段、明确的型号别名和支持的版本后缀。
 
 - [OpenAI](https://developers.openai.com/api/docs/pricing/) 有长上下文分档的 GPT 型号以每次请求的含缓存输入选档。超过 272,000 Token 时整次调用使用长档。用量只有缓存写入数且未提供时长时按短时价估算，无法区分 12 小时写入。
 - [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) 的 Haiku 5.5 分界为 100,000 输入 Token。Claude Code 在日志提供时使用 1 小时写入单价。
@@ -68,7 +68,14 @@ Neko 只保存时间、模型、计数和金额等必要字段，位置见[存�
 
 「额度 → ＋」优先展示已发现的服务。本机有客户端、模型记录或环境变量，只说明它可能可用，不证明当前登录或密钥有效。Pi、OpenCode 等客户端的 DeepSeek 和 GLM 模型记录按服务商合并，具体账户以用户选择的凭据为准。
 
-「连接并查询」会使用本机官方 CLI 当前登录的账号，立即查询并遵循全局联网频率。旧账户可在详情里确认连接或「仅查一次」。选择「仅使用本机快照」无需联网。账户详情的「…」可停止联网查询、改名、暂停或移除。额度页工具栏会同时刷新本机数据和已授权的账户，其他页面刷新只重读本机记录。
+| 用户操作 | 本次行为 | 后续联网 |
+| --- | --- | --- |
+| 仅使用本机快照 | 从本机日志或快照取数 | 不授权后台查询 |
+| 仅查一次 | 主动查询一次 | 不授予后台权限 |
+| 连接并查询、保存并查询 | 通过官方 CLI 或指定的 HTTPS 地址查询 | 按全局联网设置刷新 |
+| 停止联网查询 | 撤销该连接的联网授权 | 再次确认后才能恢复自动查询 |
+
+旧数据缺少 `queryApproved` 时按未授权处理。更换密钥、服务或目标地址后需要重新确认。额度页工具栏刷新本机快照和已授权账户，其他页面与菜单栏弹层的刷新只重读本机记录。账户详情的「…」提供暂停、移除和停止联网查询等操作。
 
 「设置 → 联网额度刷新」对所有已授权账户生效，可选 1、3、5、10、15 分钟或手动，默认每 3 分钟刷新。升级时保留已有选择。原先选用的 30 或 60 分钟仍然有效，改选后不再提供。
 
@@ -113,7 +120,7 @@ Neko 只保存时间、模型、计数和金额等必要字段，位置见[存�
 
 ## 核对数据
 
-先对齐时区、日期、客户端、模型和最后一次扫描时间，再比较 Token 各项、价目表版本与金额来源。云端保留的历史可能多于本地现存文件。验证使用合成响应、离线管道和隔离的临时钥匙串条目，未以真实 API Key 或登录会话查询。
+先对齐时区、日期、客户端、模型和最后一次扫描时间，再比较 Token 各项、价目表版本与金额来源。云端保留的历史可能多于本地现存文件。回归测试使用合成响应、离线管道和隔离的临时钥匙串条目，分别核对成功、缺失、拒绝授权和重试。
 
 解析参考 [ccusage](https://github.com/ccusage/ccusage/blob/main/rust/adapters/codex/src/parser/usage.rs)、[Tokscale](https://github.com/junhoyeo/tokscale/blob/main/crates/tokscale-core/src/sessions/codex.rs)、[Tokens 各客户端实现](https://github.com/missuo/tokens/tree/main/cli/tokens-core/src/sessions)、[OpenCode 的用量定义](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)、[Hermes 的汇总结构](https://github.com/NousResearch/hermes-agent/blob/main/persistence/sqlite/_schema_ddl.py)和[计数口径](https://github.com/NousResearch/hermes-agent/blob/main/agent/usage_pricing.py)、[Kimi Code 会话](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md)、[DeepSeek Harness 架构](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)。
 

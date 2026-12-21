@@ -2,7 +2,7 @@
 
 ## 维护者发布
 
-1. 有代码变更的 PR 合入 `main` 后，等待 [macOS CI](../.github/workflows/macOS.yml) 的 `draft` 任务成功。在 [GitHub Releases](https://github.com/JS-banana/Neko/releases) 打开自动生成的 Draft。只有有权限的维护者能看到草稿。
+1. 有效变更进入 `main` 后，在 [Actions](https://github.com/JS-banana/Neko/actions/workflows/macOS.yml) 核对 `verify` 和 `draft` 任务。维护者从 [Releases](https://github.com/JS-banana/Neko/releases) 打开草稿。仅文档改动不会刷新草稿，草稿所指提交可能早于当前 `main`。
 2. 核对版本、构建、说明和四份附件。下载 DMG 试装，确认应用能启动。用下方的隔离演练核对旧版 ZIP 升级至新文件名的路径。草稿保留期间不会通知用户。编辑正文时保留末尾的 `<!-- neko-ci:… -->`，它关联已验收的原包。后续代码合入会更新同一版本的自动草稿及其说明。
 3. 准备就绪后，在 GitHub 点击 **Publish release**，保持正式版并设为 Latest。GitHub 在发布时创建版本标签。发布动作不由 CI 代办。确认[更新清单工作流](../.github/workflows/release.yml)完成，再用上一版核对线上检查、下载、安装、重启、权限和数据保留。
 
@@ -55,6 +55,8 @@ TokenScope 用户先退出旧版，再手动安装一次 Neko。将 `Neko.app` �
 
 3. 对照最后两行的提交号，记录本次验收 ZIP 的 SHA-256，用该包完成下方演练。普通检查不需要正式密钥。不要覆盖在用应用或已有 `appcast.xml` 的目录。
 
+复核 GitHub 原件时，以草稿的目标提交、`release-manifest.json` 的 `sourceCommit` 和 ZIP 中的 `NekoSourceRevision` 为准，核对三者一致。用该提交的干净检出做复验，保留日常工作树中的未提交文件。需要验证清单签名时遵循[本地签名复核](#本地签名复核)的授权要求。
+
 Release 构建在签名前移除调试符号，打包时还会检查主程序和助手中的本机构建路径。需要定位崩溃时在本机保留同一构建的 `Neko.app.dSYM`，不要随 ZIP 分发。
 
 ## 本机更新演练
@@ -85,9 +87,18 @@ test -f "$sample_home/.codex/sessions/fixture.jsonl" && \
 
 ## 自动草稿和版本号
 
-工作流忽略 `docs/**`、Markdown、MDX、RST、许可证和 Issue 模板。PR 只做验证，标签与手动 CI 也不会创建草稿。只有上游仓库 `main` 的有效推送会先读上一版正式 ZIP 的版本和构建号。若源码版本更高则采用源码版本，否则补丁号加一。构建号取配置值和上次构建号加一的较大值。自动补丁版使用上一标签以来的主线提交标题，明确指定的新版本使用 `CHANGELOG.md` 对应首节。版本覆盖只用于候选打包，不回写分支。
+[macOS 工作流](../.github/workflows/macOS.yml)与[发布脚本](../scripts/release.py)共同决定是否生成草稿。
 
-`make check` 生成通用 DMG、ZIP、`release-manifest.json` 和 `SHA256SUMS`。校验器只读挂载 DMG，比较 ZIP 解包后的应用文件、可执行位、符号链接，并检查主程序、更新助手、Sparkle 与签名。通过后上传本次构建产物，独立的草稿任务按产物 ID 下载并复核。该任务不能读取正式密钥，拒绝已发布版本、已有标签、手工草稿和陌生附件。迁移 0.4.0 自动草稿时，只有在四个新附件校验通过后才移除旧命名的安装包。
+| 事件 | 结果 |
+| --- | --- |
+| PR 或主分支推送只涉及 `docs/**`、Markdown、MDX、RST、根目录 `LICENSE` 或 Issue 模板 | 跳过该工作流，保留现有草稿和附件 |
+| 其他 PR | 检查提交历史并运行 `make check`，不生成草稿 |
+| 上游 `main` 的有效推送 | 选版、构建、校验并保存产物，通过后为当前提交创建或刷新自动草稿 |
+| 版本标签或手动运行 macOS 工作流 | 校验并保存产物，不生成草稿。手动运行可额外核对公开费率 |
+
+自动选版时先读取上一版正式 ZIP 的版本和构建号。若源码版本更高则采用源码版本，否则补丁号加一。构建号取配置值和上次构建号加一的较大值。自动补丁版使用上一标签以来的主线提交标题，明确指定的新版本使用 `CHANGELOG.md` 对应首节。版本覆盖只用于候选打包，不回写分支。
+
+`make check` 生成通用 DMG、ZIP、`release-manifest.json` 和 `SHA256SUMS`。校验器只读挂载 DMG，比较 ZIP 解包后的应用文件、可执行位、符号链接，并检查主程序、更新助手、Sparkle 与签名。通过后上传本次构建产物，独立的草稿任务按产物 ID 下载并复核。该任务不能读取正式密钥，拒绝已发布版本、已有标签、手工草稿和陌生附件。同版本的自动草稿可刷新。已公开的附件保持原样。
 
 ## 公开后的签名与恢复
 
