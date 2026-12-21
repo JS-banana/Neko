@@ -73,7 +73,6 @@ nonisolated enum LegacyMigration {
                 let destination = SnapshotReader.captureURL(in: folder, client: agent.rawValue)
                 guard fm.fileExists(atPath: source.path), !fm.fileExists(atPath: destination.path) else { continue }
                 let quota = try SnapshotReader.captured(in: old, agent: agent)
-                guard quota.hasData else { throw CocoaError(.fileReadCorruptFile) }
                 // A callback may write a newer file concurrently. Publish only if the name is still free.
                 let staged = folder.appending(path: "." + UUID().uuidString)
                 defer { try? fm.removeItem(at: staged) }

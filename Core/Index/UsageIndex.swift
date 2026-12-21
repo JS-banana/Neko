@@ -79,7 +79,14 @@ actor UsageIndex {
             }
         }
         var sources = initial
-        let keys = Set(files.map(\.key))
+        // A damaged JSON cache can outlive the CSV that supplied its indexed rows.
+        let keys = Set(
+            files.compactMap { file -> String? in
+                if file.agent == .cursor, entries[file.key]?.cursor.cursorCSVStamp != nil, file.cursorCSV == nil {
+                    return nil
+                }
+                return file.key
+            })
         // Keep only a bounded set of active logs for writers that keep a descriptor open.
         let retained = recentLogs.filter { scope?.contains($0.agent) == false && !keys.contains($0.key) }
         let candidates = retained + files.filter(\.appendable)
@@ -98,7 +105,9 @@ actor UsageIndex {
             if useCodex && old?.cursor.deferredQuota == true {
                 return Work(file: file, cursor: nil, replacing: true)
             }
-            if let old, old.inode == file.inode, old.modified == file.modified, old.size == file.size {
+            if let old, old.inode == file.inode, old.modified == file.modified, old.size == file.size,
+                old.cursor.cursorCSVStamp == nil || old.cursor.cursorCSVStamp == file.cursorCSV?.stamp
+            {
                 return nil
             }
             let cursor = old?.resume(for: file)

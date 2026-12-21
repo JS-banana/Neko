@@ -27,7 +27,7 @@
 
 ## 用量与费用
 
-Neko 读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机用量记录。Cursor 用户可在「设置 → 本机用量」导入 CSV 或 JSON。
+Neko 读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机用量记录。Neko 会自动识别 Cursor 的[缓存导出文件](docs/SOURCES.md#导入-cursor)，也可在「设置 → 本机用量」导入 CSV 或 JSON。
 
 - **智能刷新**。合并本机文件变化，增量更新用量，每 30 分钟核对全部来源。也可切换为定时或手动刷新。
 - **明细与趋势**。按日期和客户端筛选，按模型对比用量，导出筛选后的 CSV。还可查看 30 天趋势与 365 天热力图。

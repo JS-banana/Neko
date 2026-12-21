@@ -214,7 +214,7 @@ nonisolated enum SnapshotReader {
             throw CocoaError(.fileReadCorruptFile)
         }
         let quota = try JSONDecoder().decode(Quota.self, from: Data(contentsOf: url))
-        guard quota.id == agent.rawValue else { throw CocoaError(.fileReadCorruptFile) }
+        guard quota.id == agent.rawValue, quota.hasData else { throw CocoaError(.fileReadCorruptFile) }
         return quota
     }
 

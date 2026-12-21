@@ -12,7 +12,7 @@
 | [Antigravity CLI](../Core/Index/AgyDatabase.swift) | 检查点可能只在步骤表。模型编号只能在同库唯一匹配时使用；无对应有效数据库时读备用日志，不解析旧加密 PB。未公开的 ModelUsageStats 字段 1 是模型编号，2/3 是非缓存输入和含推理输出，4/5 是缓存写入和读取，9/10 是推理和普通输出 |
 | [DeepSeek Harness、Kimi、WorkBuddy](../Core/Index/AgentLog.swift) | DeepSeek 跳过继承前缀，扩展名不保证已压缩。Kimi 的步骤汇总可能与 turn 重复，session 仅补配对的压缩请求。WorkBuddy 积分不折算成美元 |
 | [ZCode、OpenCode、Hermes](../Core/Index/AgentDatabase.swift) | ZCode 新旧记录的缓存和推理可能已计入输入输出。OpenCode 分支可能改写 ID，旧 JSON 只补数据库缺项。Hermes 是会话汇总，按最后活动日归集，缺失则取开始日；不能还原逐日分布或单次请求档位 |
-| [Cursor](../Core/Index/CursorUsage.swift) | 只认用量导出，不按聊天推算。缓存自动发现要求文件名以 `usage.` 开头、以 `.json` 或 `.csv` 结尾，同名优先 JSON |
+| [Cursor](../Core/Index/CursorUsage.swift) | 只认用量导出，不按聊天推算。自动缓存只读以 `usage.` 开头、以 `.json` 或 `.csv` 结尾的普通文件。见[导入与缓存规则](#导入-cursor) |
 
 回归用合成样本对照[增量与冷启动](ARCHITECTURE.md#索引一致性)。上游格式参考 [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)、[Hermes](https://github.com/NousResearch/hermes-agent/blob/main/persistence/sqlite/_schema_ddl.py)、[Kimi](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md)、[DeepSeek](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)。
 
@@ -27,7 +27,9 @@
 
 在「设置 → 本机用量 → Cursor 用量」导入 CSV 或带 `usageEventsDisplay` 的 JSON。日期用 ISO 8601，原文件与归一化结果各限 64 MiB。JSON 的 `totalCents` 和 `chargedCents` 是美分；CSV 的 `Cost` 是美元，部分表头的缓存写入已含基础输入。
 
-自动缓存目录为 `~/.config/tokens/cursor-cache/`。重复导入不增加用量。保留原始导出；撤回时退出应用，把相应 `.scopeusage` 文件移出[支持目录](ARCHITECTURE.md#身份存储与回退)下的 Cursor 文件夹，再重新打开。
+在 `~/.config/tokens/cursor-cache/` 中，同名文件优先读取 JSON。JSON 无法读取或解析时改用 CSV，期间跟踪 CSV 的变化。JSON 恢复后只计 JSON，避免两份相加。目录和符号链接不参与选择。
+
+重复导入不增加用量。请保留原始导出。撤回时退出应用，把相应 `.scopeusage` 文件移出[支持目录](ARCHITECTURE.md#身份存储与回退)下的 Cursor 文件夹，再重新打开。
 
 ## 费用估算
 
@@ -53,7 +55,7 @@
 
 - 旧设置缺少 `queryApproved` 视为未授权。更换密钥、服务或地址要重新确认。额度页刷新会查询已授权账户；其他页面和弹层只刷新本机记录。暂停或移除不影响 Token 计量。
 - 「设置 → 联网额度刷新」默认 3 分钟，手动模式不自动查询。启动、恢复网络和唤醒时检查是否到期。临时失败退避，尊重服务端更长的等待时间。密钥被拒或钥匙串不可用时停止自动重试，修复后手动刷新。
-- 套餐和周期必须来自一次观测。匿名快照不能确认切号或补缺失窗口；身份冲突时停用常驻读数，未确认身份前隐藏旧别名和周期偏好。主动查询结果只在内存中保留。
+- 套餐和周期必须来自一次观测。忽略没有任何额度或余额的快照。新快照只含部分周期时，不从旧快照补齐。匿名快照不能确认切号。身份冲突时停用常驻读数，未确认身份前隐藏旧别名和周期偏好。主动查询结果只在内存中保留。
 - 已知重置点到时隐藏，不假定恢复 100%。无重置点最多显示 1 小时，旧观测不用于常驻读数。重读不会延长有效期。固定周剩余只认 Codex 主桶 10,080 分钟窗口，不拿短周期或独立额度替代。
 
 ### 订阅和快照

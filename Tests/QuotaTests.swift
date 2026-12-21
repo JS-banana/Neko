@@ -97,6 +97,11 @@ struct QuotaTests {
             #expect(snapshots.count == 1)
             #expect(snapshots.first?.windows.map(\.remaining) == [70])
         }
+        let empty = Quota(id: "claude", title: "Claude Code", source: "test", observed: .distantFuture)
+        try JSONEncoder().encode(empty).write(to: home.appending(path: "claude-limits.json"))
+        #expect(throws: CocoaError.self) { try SnapshotReader.captured(in: home, agent: .claude) }
+        let latest = try #require(SnapshotReader.local(home: home, folder: home).first)
+        #expect(latest.windows.map(\.remaining) == [70])
     }
 
     @Test func claudeHUDReadsTheConfiguredPathAndPreservesObservationTime() throws {

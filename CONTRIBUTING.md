@@ -8,7 +8,7 @@
 | A supported client, token counting, pricing, or a quota provider | [Usage, pricing, and quota sources](docs/SOURCES.md) |
 | Packaging, GitHub drafts, signing, or updates | [Distribution and updates](docs/UPDATES.md) |
 
-The engineering guides are in Chinese. For coding agents, use [AGENTS.md](AGENTS.md) at the repository root. `CLAUDE.md` imports it.
+The engineering guides are in Chinese. Keep repository rules in [AGENTS.md](AGENTS.md). `CLAUDE.md` imports it and `GEMINI.md` links to it.
 
 ## Local setup
 

@@ -17,6 +17,7 @@ nonisolated struct FileCursor: Codable, Sendable {
     var forkStart: Date?
     var quota: Quota?
     var deferredQuota: Bool?
+    var cursorCSVStamp: String?
     var skipped = 0
     var latest: Date?
 }

@@ -302,7 +302,8 @@ extension ConnectionTests {
 // Simulate denied and retried keychain operations without prompting for real credentials.
 private actor LockedAccounts: APIAccountClient {
     var locked = true
-    private(set) var queries = 0
+    private(set) var backgroundQueries: [Bool] = []
+    var queries: Int { backgroundQueries.count }
 
     func lock(_ value: Bool) { locked = value }
 
@@ -325,7 +326,7 @@ private actor LockedAccounts: APIAccountClient {
 
     func matches(_ secret: String, account: APIAccount) -> Bool { secret == "same-test-key" }
     func query(_ account: APIAccount, background: Bool) async throws -> Quota {
-        queries += 1
+        backgroundQueries.append(background)
         if locked { throw QuotaError.keychain }
         return try account.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: .now)
     }
@@ -425,6 +426,28 @@ extension ConnectionTests {
         await reopened.query(restored, mode: .refresh)
         await reopened.query(restored, mode: .scheduled)
         #expect(await client.queries == 1)
+    }
+
+    @Test func onlyScheduledQueriesRunInBackgroundAndRevocationInvalidatesOldRows() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .deepSeek, name: "Example")
+        try await store.save(wallet, key: "fixture")
+        let row = Connection(id: wallet.id, api: wallet, options: .init())
+        await store.query(row, mode: .once)
+        store.display[wallet.id].queryApproved = true
+        let approved = Connection(id: wallet.id, api: wallet, options: store.display[wallet.id])
+        await store.query(approved, mode: .refresh)
+        await store.query(approved, mode: .scheduled)
+        #expect(await client.backgroundQueries == [false, false, true])
+        store.display[wallet.id].queryApproved = false
+        await store.query(approved, mode: .refresh)
+        await store.query(approved, mode: .scheduled)
+        #expect(await client.queries == 3)
     }
 
     @Test func existingConnectionsNeedConsentBeforeScheduledQueries() async throws {
