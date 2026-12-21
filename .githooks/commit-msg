@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Check a proposed commit message or the history of a Git revision."""
+
+import re
+import subprocess
+import sys
+
+
+header = re.compile(
+    r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)"
+    r"(\([a-z0-9]+(?:-[a-z0-9]+)*\))?!?: [A-Za-z].*"
+)
+
+
+def check(commit, message):
+    lines = message.splitlines()
+    if not lines or not header.fullmatch(lines[0]):
+        sys.exit(
+            f"{commit}: use type(scope): description or type: description. "
+            "Start with an English verb, e.g. 'fix(menu): refresh the weekly quota'."
+        )
+    if len(lines) > 1 and lines[1].strip():
+        sys.exit(f"{commit}: leave a blank line between the subject and body")
+
+
+if sys.argv[1] == "--history":
+    log = subprocess.check_output(
+        ["git", "log", "-z", "--format=%h %B", sys.argv[2]], text=True
+    )
+    for entry in log.removesuffix("\0").split("\0"):
+        commit, message = entry.split(" ", 1)
+        check(commit, message)
+else:
+    with open(sys.argv[1], "rb") as source:
+        message = subprocess.check_output(
+            ["git", "stripspace", "--strip-comments"], stdin=source, text=True
+        )
+    check("commit-msg", message)

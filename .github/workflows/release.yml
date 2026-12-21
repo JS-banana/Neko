@@ -110,6 +110,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The feed branch contains only appcast.xml. Keep the hook for the switch.
+          cp .githooks/commit-msg "$CANDIDATE/commit-msg"
           if test -f "$CANDIDATE/previous.xml"; then
             git switch --create mac-updates --track origin/mac-updates
           else
@@ -118,5 +120,5 @@ jobs:
           cp "$CANDIDATE/appcast.xml" appcast.xml
           git add -- appcast.xml
           git -c user.name='github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -m "Publish signed Neko feed for $TAG"
+            -c core.hooksPath="$CANDIDATE" commit -m "chore(updates): publish the signed Neko feed for $TAG"
           git push origin HEAD:refs/heads/mac-updates
