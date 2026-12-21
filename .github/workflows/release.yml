@@ -1,124 +1,92 @@
-name: Publish verified Neko release
-
+name: Update the signed Neko feed
 on:
+  release:
+    types: [published]
+  repository_dispatch:
+    types: [neko-stable-published]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing version tag at the head of main, e.g. v0.3.0
-        required: true
-        type: string
-      sha256:
-        description: SHA-256 of the exact ZIP accepted locally
-        required: true
-        type: string
-      appcast:
-        description: Base64 of the original signed appcast.xml (public data only)
-        required: true
-        type: string
-      publish:
-        description: Publish the prepared release and update the signed feed
-        required: true
-        default: false
-        type: boolean
 
 permissions: {}
 
-concurrency:
-  group: publish-neko
-  cancel-in-progress: false
-
 jobs:
-  publish:
-    if: inputs.publish && github.repository == 'JS-banana/Neko' && github.ref == 'refs/heads/main'
+  # A release event runs at a tag. Relay only its ID to the default branch.
+  request:
+    if: github.repository == 'JS-banana/Neko' && github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Request verification on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/dispatches" \
+            -f event_type=neko-stable-published -f "client_payload[release_id]=$RELEASE_ID"
+
+  sync:
+    if: github.repository == 'JS-banana/Neko' && github.ref == 'refs/heads/main' && github.event_name != 'release'
     runs-on: macos-26
     timeout-minutes: 20
     environment: release
+    concurrency:
+      group: neko-signed-feed
+      cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      TAG: ${{ inputs.tag }}
-      CHECKSUM: ${{ inputs.sha256 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - name: Check the tagged sources without rebuilding the accepted ZIP
-        run: make lint test
-      - name: Verify tag and retrieve the previously accepted files
+          persist-credentials: false
+      - name: Compare public downloads against the successful main build
+        id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLIC_FEED: ${{ inputs.appcast }}
-        shell: bash
+          RELEASE_ID: ${{ github.event.client_payload.release_id }}
+        run: python3 -B scripts/release.py verify-public "$RUNNER_TEMP/candidate"
+      - name: Check the release source and test the unchanged packages
+        if: steps.candidate.outputs.sha != ''
+        env:
+          SOURCE: ${{ steps.candidate.outputs.sha }}
+          TAG: ${{ steps.candidate.outputs.tag }}
+          BUILD: ${{ steps.candidate.outputs.build }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse refs/remotes/origin/main)" = "$GITHUB_SHA"
-          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
-          if ! git show-ref --verify --quiet refs/remotes/origin/mac-updates; then
-            gh release list --exclude-drafts --exclude-pre-releases --limit 2 --json tagName \
-              | jq -e --arg tag "$TAG" 'all(.[]; .tagName == $tag)'
-          fi
-          CANDIDATE="$RUNNER_TEMP/neko-candidate"
-          echo "CANDIDATE=$CANDIDATE" >> "$GITHUB_ENV"
-          mkdir "$CANDIDATE"
-          gh release view "$TAG" --json tagName,isDraft,isPrerelease,assets,body > "$CANDIDATE/release.json"
-          jq -e --arg tag "$TAG" '.tagName == $tag and (.isPrerelease | not)
-            and ([.assets[].name] | sort == ["Neko-macOS.zip","SHA256SUMS"])' "$CANDIDATE/release.json"
-          python3 -B - "$CANDIDATE/release.json" "$TAG" <<'PY'
-          import json, sys
-          from pathlib import Path
-          from scripts.updates import release_notes, require
-          draft = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          require((draft["body"] or "").strip().replace("\r\n", "\n") == release_notes(sys.argv[2][1:]),
-                  "The GitHub release notes must match CHANGELOG.md")
-          PY
-          gh release download "$TAG" -p Neko-macOS.zip -p SHA256SUMS -D "$CANDIDATE"
-          python3 -c 'import base64, os, sys; sys.stdout.buffer.write(base64.b64decode(os.environ["PUBLIC_FEED"], validate=True))' > "$CANDIDATE/appcast.xml"
-      - name: Check source, signatures, release notes, previous build and bundle
-        shell: bash
+          git switch --detach "$SOURCE"
+          echo "NEKO_RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "NEKO_RELEASE_BUILD=$BUILD" >> "$GITHUB_ENV"
+          NEKO_RELEASE_VERSION="${TAG#v}" NEKO_RELEASE_BUILD="$BUILD" \
+            python3 -B scripts/test_updates.py "$RUNNER_TEMP/candidate/Neko-macOS.zip"
+      - name: Sign only the accepted ZIP and appcast
+        if: steps.candidate.outputs.sha != ''
+        env:
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
         run: |
           set -euo pipefail
-          set --
-          if git show-ref --verify --quiet refs/remotes/origin/mac-updates; then
-            git show refs/remotes/origin/mac-updates:appcast.xml > "$CANDIDATE/previous.xml"
-            set -- --previous "$CANDIDATE/previous.xml"
-          fi
-          python3 -B scripts/updates.py verify-release "$CANDIDATE/Neko-macOS.zip" \
-            --tag "$TAG" --sha256 "$CHECKSUM" "$@"
-          python3 -B scripts/test_updates.py "$CANDIDATE/Neko-macOS.zip"
-      - name: Publish the draft and verify both public downloads
+          test -n "$SPARKLE_PRIVATE_ED_KEY"
+          printf '%s\n' "$SPARKLE_PRIVATE_ED_KEY" | env -u SPARKLE_PRIVATE_ED_KEY \
+            python3 -B scripts/updates.py feed "$RUNNER_TEMP/candidate/Neko-macOS.zip" \
+            --previous "$RUNNER_TEMP/candidate/previous.xml" --key-stdin
+      - name: Verify both signatures and advance the feed
+        if: steps.candidate.outputs.sha != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        shell: bash
+          TAG: ${{ steps.candidate.outputs.tag }}
+          CHECKSUM: ${{ steps.candidate.outputs.checksum }}
         run: |
           set -euo pipefail
-          if jq -e .isDraft "$CANDIDATE/release.json" >/dev/null; then
-            gh release edit "$TAG" --draft=false --latest
-          fi
-          mkdir "$CANDIDATE/public"
-          cd "$CANDIDATE/public"
-          for asset in Neko-macOS.zip SHA256SUMS; do
-            curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors \
-              --max-time 120 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$asset" -o "$asset"
-            cmp "$asset" "../$asset"
-          done
-          shasum -a 256 -c SHA256SUMS
-      - name: Publish the unchanged appcast only after download verification
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The feed branch contains only appcast.xml. Keep the hook for the switch.
-          cp .githooks/commit-msg "$CANDIDATE/commit-msg"
-          if test -f "$CANDIDATE/previous.xml"; then
-            git switch --create mac-updates --track origin/mac-updates
-          else
-            git switch --orphan mac-updates
-          fi
-          cp "$CANDIDATE/appcast.xml" appcast.xml
+          python3 -B scripts/updates.py verify-release "$RUNNER_TEMP/candidate/Neko-macOS.zip" \
+            --tag "$TAG" --sha256 "$CHECKSUM" --previous "$RUNNER_TEMP/candidate/previous.xml"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          cp .githooks/commit-msg "$RUNNER_TEMP/commit-msg"
+          git switch --create mac-updates --track origin/mac-updates
+          cp "$RUNNER_TEMP/candidate/appcast.xml" appcast.xml
           git add -- appcast.xml
           git -c user.name='github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' \
-            -c core.hooksPath="$CANDIDATE" commit -m "chore(updates): publish the signed Neko feed for $TAG"
-          git push origin HEAD:refs/heads/mac-updates
+            -c core.hooksPath="$RUNNER_TEMP" commit -m "chore(updates): publish the signed Neko feed for $TAG"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/mac-updates

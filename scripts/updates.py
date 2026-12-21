@@ -11,6 +11,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -22,6 +23,8 @@ REPO = "JS-banana/Neko"
 FEED = f"https://raw.githubusercontent.com/{REPO}/mac-updates/appcast.xml"
 APP = "Neko.app"
 ZIP = "Neko-macOS.zip"
+DMG = "Neko-macOS-universal.dmg"
+ASSETS = (DMG, ZIP, "SHA256SUMS")
 SDK_VERSION = "2.11.0"
 SDK_SHA256 = "34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e"
 ARCHS = ("arm64", "x86_64")
@@ -41,6 +44,52 @@ def run(*args):
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def checksums(folder):
+    return "".join(f"{digest(folder / name)}  {name}\n" for name in (DMG, ZIP))
+
+
+def check_assets(folder):
+    for name in ASSETS:
+        path = folder / name
+        require(path.is_file() and not path.is_symlink(), f"Missing or invalid {name}")
+    require((folder / "SHA256SUMS").read_bytes() == checksums(folder).encode("ascii"),
+            "Mismatched SHA256SUMS")
+
+
+def create_dmg(app, image):
+    with tempfile.TemporaryDirectory(dir=image.parent) as directory:
+        root = Path(directory)
+        run("ditto", app, root / APP)
+        (root / "Applications").symlink_to("/Applications", target_is_directory=True)
+        shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
+        run("hdiutil", "create", "-fs", "HFS+", "-format", "UDZO", "-volname", "Neko",
+            "-srcfolder", root, image)
+    run("hdiutil", "verify", image)
+
+
+def verify_dmg(image, extracted):
+    """Compare the mounted, read-only installer to the app unpacked from the update ZIP."""
+    def tree(root):
+        return {p.relative_to(root): ("link", os.readlink(p)) if p.is_symlink()
+                else (digest(p), p.stat().st_mode & 0o111)
+                for p in root.rglob("*") if p.is_symlink() or p.is_file()}
+
+    with tempfile.TemporaryDirectory() as directory:
+        volume = Path(directory) / "Neko"
+        run("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", volume, image)
+        try:
+            require(os.readlink(volume / "Applications") == "/Applications", "Invalid Applications link")
+            require((volume / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(), "Wrong DMG license")
+            require({p.name for p in volume.iterdir() if not p.name.startswith(".")}
+                    == {APP, "Applications", "LICENSE"}, "Unexpected DMG contents")
+            app = volume / APP
+            require(app.is_dir() and not app.is_symlink() and tree(app) == tree(extracted),
+                    "DMG and ZIP contain different apps")
+            run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
+        finally:
+            run("hdiutil", "detach", volume)
 
 
 @contextmanager
@@ -68,6 +117,8 @@ def verify_code(app, expected_hashes):
     run("codesign", "--verify", "--deep", "--all-architectures", "--strict", app)
     for target in (app, helper):
         binary = target / "Contents/MacOS" / ("Neko" if target == app else "Update")
+        require(set(run("lipo", "-archs", binary).stdout.split()) == set(ARCHS),
+                "Expected a universal arm64 and x86_64 executable")
         image = binary.read_bytes()
         require(not any(path in image for path in (os.fsencode(ROOT), b"/Users/", b"/var/folders/", b"/DerivedData/Build/")),
                 "The shipped executable contains a local build path")
@@ -159,6 +210,31 @@ def check_revision(info):
             "Build the candidate from the same clean source commit without Local.xcconfig")
 
 
+def version_parts(value):
+    require(re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", value),
+            "Expected a numeric major.minor.patch version")
+    return tuple(map(int, value.split(".")))
+
+
+def build_settings():
+    settings = (ROOT / "Config/Base.xcconfig").read_text(encoding="utf-8")
+    def setting(name):
+        values = re.findall(rf"^{name}\s*=\s*(\S+)\s*$", settings, re.MULTILINE)
+        require(len(values) == 1, f"Missing or ambiguous {name}")
+        return values[0]
+    return setting("MARKETING_VERSION"), setting("CURRENT_PROJECT_VERSION"), setting("MACOSX_DEPLOYMENT_TARGET")
+
+
+def candidate_version():
+    version, build, _ = build_settings()
+    candidate = os.environ.get("NEKO_RELEASE_VERSION", version)
+    number = os.environ.get("NEKO_RELEASE_BUILD", build)
+    require(version_parts(candidate) >= version_parts(version)
+            and re.fullmatch(r"[1-9]\d*", number) and int(number) >= int(build),
+            "Release versions cannot go backwards")
+    return candidate, number
+
+
 def package(source, output):
     require(CONFIG["SUFeedURL"] == FEED, "Update repository mismatch")
     revision = source_revision()
@@ -178,25 +254,28 @@ def package(source, output):
         run("ditto", source, app)
         embed_helper(app, sdk)
         settings = dict(CONFIG)
+        version, build = candidate_version()
+        settings.update(CFBundleShortVersionString=version, CFBundleVersion=build)
         if revision:
             settings["NekoSourceRevision"] = revision
         seal(app, sdk, settings)
         check_info(plistlib.loads((app / "Contents/Info.plist").read_bytes()))
         archive = stage / ZIP
         run("ditto", "-c", "-k", "--keepParent", app, archive)
-        (stage / "SHA256SUMS").write_text(f"{digest(archive)}  {ZIP}\n", encoding="ascii")
+        create_dmg(app, stage / DMG)
+        (stage / "SHA256SUMS").write_text(checksums(stage), encoding="ascii")
         if destination.exists():
             destination.rename(stage / "previous.app")
         app.rename(destination)
-        archive.replace(output / ZIP)
-        (stage / "SHA256SUMS").replace(output / "SHA256SUMS")
+        for name in ASSETS:
+            (stage / name).replace(output / name)
     print(f"Verified universal ad hoc application and constrained updater: {destination}")
 
 
-def sign_tool(tool, *args, test_key=None):
-    """Use a project-scoped Keychain identity. Test seeds stay in the input pipe."""
-    auth = ["--account", "tokenscope"] if test_key is None else ["--ed-key-file", "-"]
-    result = subprocess.run([tool, *auth, *args], input=test_key, capture_output=True,
+def sign_tool(tool, *args, signing_key=None):
+    """Use a project-scoped Keychain identity. CI and test keys stay in the input pipe."""
+    auth = ["--account", "tokenscope"] if signing_key is None else ["--ed-key-file", "-"]
+    result = subprocess.run([tool, *auth, *args], input=signing_key, capture_output=True,
                             env={k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ})
     # Never pass through diagnostics which could include malformed key material.
     require(result.returncode == 0, "Sparkle signing or verification failed. Check the project key and file.")
@@ -227,6 +306,13 @@ def verify_signature(public_key, signature, path):
 def release_notes(version):
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     sections = re.split(r"^## (.+)$", changelog, flags=re.MULTILINE)
+    if version_parts(version) > version_parts(build_settings()[0]):
+        major, minor, patch = version_parts(version)
+        require(patch > 0, "Missing CHANGELOG for a new major or minor version")
+        base = f"v{major}.{minor}.{patch - 1}"
+        changes = run("git", "-C", ROOT, "log", "--first-parent", "--format=%s", f"{base}..HEAD").stdout
+        require(changes.strip(), "Missing changes for automatic patch release")
+        return "\n".join("- " + title for title in changes.splitlines() if title)
     require(len(sections) >= 3 and sections[1] == version and sections[2].strip(),
             "The first CHANGELOG.md section must describe the packaged version")
     return sections[2].strip()
@@ -257,8 +343,7 @@ def verify_release(archive, tag, checksum, previous=None):
     """Read-only gate for a manually selected candidate. No signing identity or network access."""
     require(archive.name == ZIP and archive.is_file() and not archive.is_symlink(), f"Expected a local {ZIP}")
     require(checksum == digest(archive), "Selected release SHA-256 does not match the ZIP")
-    require((archive.parent / "SHA256SUMS").read_text(encoding="ascii").strip() == f"{checksum}  {ZIP}",
-            "Mismatched SHA256SUMS")
+    check_assets(archive.parent)
     key = CONFIG["SUPublicEDKey"]
     channel = verified_channel(archive.parent / "appcast.xml", key)
     items = channel.findall("item")
@@ -274,11 +359,8 @@ def verify_release(archive, tag, checksum, previous=None):
     check_revision(info)
     version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
     require(tag == f"v{version}", "Tag and packaged version differ")
-    settings = (ROOT / "Config/Base.xcconfig").read_text(encoding="utf-8")
-    for name, value in [("MARKETING_VERSION", version), ("CURRENT_PROJECT_VERSION", build),
-                        ("MACOSX_DEPLOYMENT_TARGET", info["LSMinimumSystemVersion"])]:
-        require(re.findall(rf"^{name}\s*=\s*(\S+)\s*$", settings, re.MULTILINE) == [value],
-                f"Incorrect source setting: {name}")
+    require((version, build) == candidate_version()
+            and info["LSMinimumSystemVersion"] == build_settings()[2], "Incorrect release build settings")
     require(info["SUFeedURL"] == FEED and item.findtext(SU + "shortVersionString") == version
             and item.findtext(SU + "version") == build
             and item.findtext(SU + "minimumSystemVersion") == info["LSMinimumSystemVersion"],
@@ -291,19 +373,19 @@ def verify_release(archive, tag, checksum, previous=None):
     return version, build
 
 
-def write_feed(signer, archive, destination, info, download, *, notes="", previous=None, test_key=None):
+def write_feed(signer, archive, destination, info, download, *, notes="", previous=None, signing_key=None):
     """Sign and verify before replacing anything. A given build is immutable."""
     version = info["CFBundleShortVersionString"]
     build = info["CFBundleVersion"]
     bundle = info["CFBundleIdentifier"]
     if previous is not None:
-        sign_tool(signer, "--verify", previous, test_key=test_key)
+        sign_tool(signer, "--verify", previous, signing_key=signing_key)
         channel = ET.parse(previous).find("channel")
         require(channel.findtext(SU + "bundleIdentifier") == bundle, "Appcast is for another app")
         old_build = max(int(item.findtext(SU + "version")) for item in channel.findall("item"))
         require(int(build) >= old_build, "Refusing an update feed downgrade")
 
-    signature = sign_tool(signer, "-p", archive, test_key=test_key)
+    signature = sign_tool(signer, "-p", archive, signing_key=signing_key)
     verify_signature(info["SUPublicEDKey"], signature, archive)
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
@@ -325,8 +407,8 @@ def write_feed(signer, archive, destination, info, download, *, notes="", previo
     with tempfile.TemporaryDirectory(dir=destination.parent) as d:
         feed = Path(d) / "appcast.xml"
         ET.ElementTree(rss).write(feed, encoding="utf-8", xml_declaration=True)
-        sign_tool(signer, "-p", feed, test_key=test_key)
-        sign_tool(signer, "--verify", feed, test_key=test_key)
+        sign_tool(signer, "-p", feed, signing_key=signing_key)
+        sign_tool(signer, "--verify", feed, signing_key=signing_key)
         if previous is not None and int(build) == old_build:
             require(previous.read_bytes() == feed.read_bytes(), "Refusing to rewrite an existing build")
         try:
@@ -337,14 +419,14 @@ def write_feed(signer, archive, destination, info, download, *, notes="", previo
                     "Refusing to rewrite an existing build. Choose a new DIST.")
 
 
-def feed(archive, previous):
+def feed(archive, previous, signing_key=None):
     info = archive_info(archive)
     check_info(info)
     check_revision(info)
     require(info["SUFeedURL"] == FEED, "Unexpected feed URL")
-    require((archive.parent / "SHA256SUMS").read_text().strip() == f"{digest(archive)}  {ZIP}",
-            "Release ZIP changed after packaging")
+    check_assets(archive.parent)
     version = info["CFBundleShortVersionString"]
+    require((version, info["CFBundleVersion"]) == candidate_version(), "Incorrect release build settings")
     destination = archive.parent / "appcast.xml"
     if previous is None and destination.exists():
         previous = destination
@@ -352,7 +434,7 @@ def feed(archive, previous):
     with distribution() as sdk:
         write_feed(sdk / "bin/sign_update", archive, destination, info,
                    f"https://github.com/{REPO}/releases/download/v{version}/{ZIP}",
-                   previous=previous, notes=notes)
+                   previous=previous, notes=notes, signing_key=signing_key)
     print(f"Signed ZIP and local appcast for {version} ({info['CFBundleVersion']}): {destination}")
 
 
@@ -364,6 +446,7 @@ def main():
     build.add_argument("output", type=Path)
     publish = commands.add_parser("feed")
     publish.add_argument("archive", type=Path)
+    publish.add_argument("--key-stdin", action="store_true", help="Read the CI signing key from stdin only.")
     publish.add_argument("--previous", type=Path, help="Previously signed stable appcast, if any.")
     check = commands.add_parser("verify-release")
     check.add_argument("archive", type=Path)
@@ -377,7 +460,11 @@ def main():
         version, build = verify_release(args.archive, args.tag, args.sha256, args.previous)
         print(f"Verified Neko {version} ({build}), archive, checksum and signed appcast")
     else:
-        feed(args.archive, args.previous)
+        key = None
+        if args.key_stdin:
+            key = sys.stdin.buffer.read().strip()
+            require(key and len(base64.b64decode(key, validate=True)) in (32, 96), "Invalid signing key input")
+        feed(args.archive, args.previous, key)
 
 
 if __name__ == "__main__":
