@@ -7,6 +7,7 @@
 - The connection picker lists detected clients first. Once you approve a connection, Neko checks Codex or Antigravity quotas immediately through the official CLI. Antigravity's optional status line setup is now in the connection details.
 - Online quota checks default to every 3 minutes. Choose 1, 3, 5, 10, or 15 minutes, or refresh manually. The setting applies to all connected accounts. Existing accounts need your approval before background checks begin. DeepSeek and GLM can use API keys from environment variables available to Neko.
 - Local usage now refreshes incrementally when log files change. Neko preserves your existing scheduled or manual refresh setting.
+- If a Cursor JSON cache is unreadable, Neko uses the matching CSV until the JSON recovers. Empty quota snapshots no longer hide valid readings.
 - The menu bar cat glances sideways while loading. The popover hides empty cards, and you can connect services from the main window. Once network speeds appear, they keep their place during missed samples, network changes, and disconnections.
 - The memory graph changes color with system pressure. At critical pressure, a subtle halo pulses at the end of the line. Quota bars and rings turn amber below 15% remaining. With Reduce Motion enabled, these cues stay still.
 

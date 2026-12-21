@@ -42,12 +42,8 @@ nonisolated struct UsageLocations: Sendable {
             + [(.cursor, folder.appending(path: "Cursor").path)]
         hudConfig = home.appending(path: ".claude/plugins/claude-hud/config.json").path
         let paths =
-            [
-                folder.appending(path: "claude-limits.json"), folder.appending(path: "agy-limits.json"),
-                home.appending(path: ".claude/tokenscope-usage.json"),
-                home.appending(path: ".claude/plugins/claude-hud/heartbeat.json"),
-            ]
-            + SnapshotReader.hudFiles(home: home).map { $0.0 }
+            SnapshotReader.capturedAgents.map { SnapshotReader.captureURL(in: folder, client: $0.rawValue) }
+            + SnapshotReader.claudeFiles(home: home).map(\.url)
         snapshots = Set(paths.map(\.path))
         var folders = (logs + databases).map { $0.1 }
         folders += paths.map { $0.deletingLastPathComponent().path }
@@ -123,9 +119,7 @@ nonisolated struct UsageLocations: Sendable {
                 else { return }
             case .cursor:
                 guard
-                    file.hasSuffix(".scopeusage")
-                        || (file.hasPrefix("usage.") && (file.hasSuffix(".csv") || file.hasSuffix(".json")))
-                        || (directory && structural)
+                    file.hasSuffix(".scopeusage") || SourceFile.isCursorCache(file) || (directory && structural)
                 else { return }
             case .agy:
                 guard

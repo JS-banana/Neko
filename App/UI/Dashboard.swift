@@ -138,7 +138,7 @@ struct Dashboard: View {
                             .help("选择起止日期")
                             .popover(isPresented: $chooseDates) {
                                 DateRangePicker(selection: app.report.selection, today: app.report.today) { dates in
-                                    app.selection.period = .custom(dates)
+                                    app.selection.selectPeriod(.custom(dates))
                                     chooseDates = false
                                 }
                             }

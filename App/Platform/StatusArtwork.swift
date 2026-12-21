@@ -164,8 +164,6 @@ struct StatusArtwork: Equatable {
         return result
     }
 
-    // Coordinates from the approved 40 × 32 menu.svg. The left ear is lower
-    // and both pupils look up and to the left at rest.
     private nonisolated static func drawCat(in context: CGContext, blink: CGFloat, gaze: CGFloat) {
         context.saveGState()
         defer { context.restoreGState() }

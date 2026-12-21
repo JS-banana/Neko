@@ -96,7 +96,7 @@ struct Overview: View {
                         } else if report.period == .all && app.selection.focus == nil {
                             Button("查看数据来源") { app.page = .settings }
                         } else {
-                            Button("查看全部记录") { app.selection.period = .all }
+                            Button("查看全部记录") { app.selection.selectPeriod(.all) }
                         }
                     }
                 }
@@ -163,7 +163,7 @@ struct Overview: View {
             Menu {
                 ForEach(Period.presets) { period in
                     Button {
-                        app.selection.period = period
+                        app.selection.selectPeriod(period)
                     } label: {
                         if period == report.period && app.selection.focus == nil {
                             Label(period.title, systemImage: "checkmark")

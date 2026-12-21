@@ -51,6 +51,17 @@ nonisolated struct SourceFile: Sendable {
         }
     }
 
+    static func isCursorCache(_ name: String) -> Bool {
+        name.hasPrefix("usage.") && (name.hasSuffix(".csv") || name.hasSuffix(".json"))
+    }
+
+    var cursorCSV: SourceFile? {
+        guard agent == .cursor, url.pathExtension == "json" else { return nil }
+        return SourceFile(url.deletingPathExtension().appendingPathExtension("csv"), agent: .cursor)
+    }
+
+    var stamp: String { "\(inode):\(size):\(modified)" }
+
     static func discover(home: URL, imports: URL? = nil, only: Set<Agent>? = nil) -> (
         files: [SourceFile], status: [Agent: SourceStatus]
     ) {
@@ -135,12 +146,12 @@ nonisolated struct SourceFile: Sendable {
             } catch { status[.hermes]?.accessible = false }
         }
         let cursor = home.appending(path: ".config/tokens/cursor-cache")
-        collect(.cursor, cursor) { url in
-            let name = url.lastPathComponent
-            guard name.hasPrefix("usage.") else { return false }
-            return url.pathExtension == "json"
-                || (url.pathExtension == "csv"
-                    && !fm.fileExists(atPath: url.deletingPathExtension().appendingPathExtension("json").path))
+        let start = files.count
+        collect(.cursor, cursor) { isCursorCache($0.lastPathComponent) }
+        let json = Set(
+            files[start...].compactMap { $0.url.pathExtension == "json" ? $0.url.deletingPathExtension() : nil })
+        if !json.isEmpty {
+            files[start...].removeAll { $0.url.pathExtension == "csv" && json.contains($0.url.deletingPathExtension()) }
         }
         if let imports { collect(.cursor, imports) { $0.pathExtension == "scopeusage" } }
         let agy = home.appending(path: ".gemini/antigravity-cli")

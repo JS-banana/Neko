@@ -20,7 +20,6 @@ extension UsageTests {
         #expect(abs(long.pricing.surcharge - 0.216) < 1e-12)
         #expect(abs(long.pricing.cacheCost - 0.232) < 1e-12)
 
-        // The same total split into two calls is entirely in the ordinary tier.
         let halves = """
             {"type":"event_msg","timestamp":"2026-12-01T12:00:03Z","payload":{"type":"token_count","info":{"model":"gpt-6.3-astra","last_token_usage":{"input_tokens":150000,"cached_input_tokens":145000,"output_tokens":500,"reasoning_output_tokens":50}},"rate_limits":{"primary":{"used_percent":"bad"}}}}
             {"type":"token_usage_record","timestamp":"2026-12-01T12:00:04Z","payload":{"response_id":"short","model":"gpt-6.3-astra","usage":{"input_tokens":150000,"cached_input_tokens":145000,"output_tokens":500,"reasoning_output_tokens":50}}}
@@ -150,8 +149,6 @@ extension UsageTests {
         #expect(try await index.refresh().days == first.days)
         #expect(try !UsageStore(folder: folder).revisionsChanged)
 
-        // A parser change must rebuild even unchanged files, without trying
-        // to decode obsolete cursors or touching a prior version's database.
         try db.execute("DROP TRIGGER no_reparse; UPDATE revisions SET parser=0; UPDATE files SET cursor='obsolete'")
         #expect(try await index.refresh().days == first.days)
         #expect(try await index.importCursor(csv) == 1)

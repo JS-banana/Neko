@@ -5,14 +5,8 @@ nonisolated struct UsageSelection {
     var client: Agent?
     var metric = Metric.tokens
     var byModel = false
-    var period = Period.today {
-        didSet {
-            focus = nil
-            parent = nil
-            activityReturn = nil
-        }
-    }
-    var focus: Date?
+    private(set) var period = Period.today
+    private(set) var focus: Date?
     var activityDate: Date?
     var trendPeriod = Period.month
     var compositionPeriod = Period.month
@@ -29,22 +23,28 @@ nonisolated struct UsageSelection {
         return nil
     }
 
+    mutating func selectPeriod(_ period: Period) {
+        self.period = period
+        focus = nil
+        parent = nil
+        activityReturn = nil
+    }
+
     mutating func back() {
         if let previous = activityReturn {
-            period = previous.period
-            parent = previous.parent
-            focus = previous.focus
+            (period, parent, focus) = previous
+            activityReturn = nil
         } else if focus != nil {
             focus = nil
         } else {
-            period = parent ?? .today
+            selectPeriod(parent ?? .today)
         }
     }
 
     mutating func selectTrend(_ day: Date, report: Report) {
         if report.monthly {
             let previous = period
-            period = .custom(report.monthRange(for: day))
+            selectPeriod(.custom(report.monthRange(for: day)))
             parent = previous
         } else if day == focus {
             back()
@@ -59,11 +59,10 @@ nonisolated struct UsageSelection {
     }
 
     mutating func openActivityDay(_ day: Date) {
-        let previous = activityReturn ?? (period, parent, focus)
+        if activityReturn == nil { activityReturn = (period, parent, focus) }
         period = .today
-        activityReturn = previous
-        focus = day
-        activityDate = day
+        parent = nil
+        selectDay(day)
     }
 
     // Dates in the picker and the back stack describe calendar days, not instants.
@@ -80,18 +79,16 @@ nonisolated struct UsageSelection {
             guard case .custom(let dates) = value else { return value }
             return .custom(day(dates.lowerBound)...day(dates.upperBound))
         }
-        // Assigning period clears all three return points.
-        let savedFocus = focus, savedParent = parent, savedActivity = activityReturn
         period = range(period)
-        parent = savedParent.map(range)
-        focus = savedFocus.map(day)
+        parent = parent.map(range)
+        focus = focus.map(day)
         activityDate = activityDate.map(day)
-        activityReturn = savedActivity.map { (range($0.period), $0.parent.map(range), $0.focus.map(day)) }
+        activityReturn = activityReturn.map { (range($0.period), $0.parent.map(range), $0.focus.map(day)) }
     }
 
     mutating func showToday(for client: Agent?) {
         self.client = client
-        period = .today
+        selectPeriod(.today)
     }
 
     func report(in days: [DailyUsage], now: Date) -> Report {

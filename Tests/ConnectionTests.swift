@@ -261,6 +261,15 @@ extension ConnectionTests {
         #expect(throws: QuotaError.self) {
             try api.parse(Data(#"{"currency":"123","balance":15}"#.utf8), observed: now)
         }
+        #expect(throws: QuotaError.self) {
+            try api.parse(Data(#"{"currency":"USD","balance":true}"#.utf8), observed: now)
+        }
+        for invalid: Any in [true, "20"] {
+            let snapshot = SnapshotReader.parse(
+                ["five_hour": ["used_percentage": invalid]], id: "hud", title: "Claude", source: "HUD",
+                fallbackDate: now)
+            #expect(snapshot == nil)
+        }
         let malformed = CodexLimits(primary: .init(window_minutes: 10080, used_percent: 12, resets_at: -1))
         #expect(malformed.quota(at: now) == nil)
         for document in [
@@ -293,7 +302,8 @@ extension ConnectionTests {
 // Simulate denied and retried keychain operations without prompting for real credentials.
 private actor LockedAccounts: APIAccountClient {
     var locked = true
-    private(set) var queries = 0
+    private(set) var backgroundQueries: [Bool] = []
+    var queries: Int { backgroundQueries.count }
 
     func lock(_ value: Bool) { locked = value }
 
@@ -316,7 +326,7 @@ private actor LockedAccounts: APIAccountClient {
 
     func matches(_ secret: String, account: APIAccount) -> Bool { secret == "same-test-key" }
     func query(_ account: APIAccount, background: Bool) async throws -> Quota {
-        queries += 1
+        backgroundQueries.append(background)
         if locked { throw QuotaError.keychain }
         return try account.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: .now)
     }
@@ -339,14 +349,14 @@ extension ConnectionTests {
         await store.migrateKey(entry)
         #expect(store.errors[entry.id] != nil && store.loading.isEmpty)
         #expect(try APIAccount.saved(in: defaults) == [entry])
-        await store.query(try row())
+        await store.query(try row(), mode: .once)
         #expect(await client.queries == 0)
 
         await client.lock(false)
         await store.migrateKey(entry)
         let active = try #require(store.saved.first)
         #expect(active.needsLegacyKey == nil && store.errors.isEmpty)
-        await store.query(try row())
+        await store.query(try row(), mode: .once)
         #expect(await client.queries == 1)
         let reading = try #require(store.latest[entry.id])
         #expect(reading.balances.first?.total == 12.34)
@@ -396,6 +406,50 @@ extension ConnectionTests {
 }
 
 extension ConnectionTests {
+    @Test func oneTimeQueryDoesNotAuthorizeRefreshAcrossRestart() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .deepSeek, name: "Example")
+        try await store.save(wallet, key: "fixture")
+        let row = Connection(id: wallet.id, api: wallet, options: .init())
+        await store.query(row, mode: .once)
+        #expect(store.latest[wallet.id] != nil && store.display[wallet.id].queryApproved != true)
+        let reopened = Accounts(client: client, defaults: defaults)
+        let rows = reopened.display.rows(local: [], active: reopened.latest, saved: reopened.saved, now: .now)
+        let restored = try #require(rows.first)
+        #expect(restored.quota == nil && !restored.canRefresh)
+        #expect(reopened.nextQuery(restored, minutes: 3) == nil)
+        await reopened.query(restored, mode: .refresh)
+        await reopened.query(restored, mode: .scheduled)
+        #expect(await client.queries == 1)
+    }
+
+    @Test func onlyScheduledQueriesRunInBackgroundAndRevocationInvalidatesOldRows() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .deepSeek, name: "Example")
+        try await store.save(wallet, key: "fixture")
+        let row = Connection(id: wallet.id, api: wallet, options: .init())
+        await store.query(row, mode: .once)
+        store.display[wallet.id].queryApproved = true
+        let approved = Connection(id: wallet.id, api: wallet, options: store.display[wallet.id])
+        await store.query(approved, mode: .refresh)
+        await store.query(approved, mode: .scheduled)
+        #expect(await client.backgroundQueries == [false, false, true])
+        store.display[wallet.id].queryApproved = false
+        await store.query(approved, mode: .refresh)
+        await store.query(approved, mode: .scheduled)
+        #expect(await client.queries == 3)
+    }
+
     @Test func existingConnectionsNeedConsentBeforeScheduledQueries() async throws {
         let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -419,24 +473,24 @@ extension ConnectionTests {
         await #expect(throws: QuotaError.self) { try await store.save(duplicate, key: "same-test-key") }
         #expect(store.saved == [wallet])
         let entry = try #require(rows().first { $0.id == wallet.id })
-        await store.query(entry, background: true)
+        await store.query(entry, mode: .scheduled)
         #expect(await client.queries == 0)
         store.display[wallet.id].queryApproved = true
         let approved = try #require(rows().first { $0.id == wallet.id })
         #expect(store.nextQuery(approved, minutes: 0) == nil)
         #expect(store.nextQuery(approved, minutes: 15) == .distantPast)
-        await store.query(approved, background: true)
+        await store.query(approved, mode: .scheduled)
         #expect(await client.queries == 1)
         let refreshed = try #require(rows().first { $0.id == wallet.id })
         #expect(try #require(store.nextQuery(refreshed, minutes: 15)).timeIntervalSinceNow > 895)
         let restored = Accounts(client: client, defaults: defaults)
         #expect(restored.display[wallet.id].queryApproved == true)
         store.display[wallet.id].paused = true
-        await store.query(refreshed, background: true)
+        await store.query(refreshed, mode: .scheduled)
         store.display[wallet.id].paused = false
         try await store.save(wallet, key: "new-test-key", replacing: wallet)
         #expect(store.display[wallet.id].queryApproved == nil)
-        await store.query(refreshed, background: true)
+        await store.query(refreshed, mode: .scheduled)
         #expect(await client.queries == 1)
         #expect(await store.remove(refreshed))
         #expect(store.display[wallet.id].queryApproved == nil)

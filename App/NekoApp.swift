@@ -308,8 +308,8 @@ final class AppModel {
 
     func queryNow(_ id: String) {
         Task {
-            guard let row = connections.first(where: { $0.id == id }), row.canRefresh else { return }
-            await accounts.query(row)
+            guard let row = connections.first(where: { $0.id == id }) else { return }
+            await accounts.query(row, mode: .refresh)
             updateClock()
         }
     }
@@ -356,7 +356,7 @@ final class AppModel {
                 guard !suspended, online, let current = connections.first(where: { $0.id == row.id }),
                     let next = accounts.nextQuery(current, minutes: quotaInterval), next <= Date.now
                 else { return }
-                await accounts.query(current, background: true)
+                await accounts.query(current, mode: .scheduled)
                 updateClock()
             }
         }
@@ -686,7 +686,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             hasShownNetwork: model.monitor.hasShownNetwork, blink: blink,
             gaze: gaze, loading: loading && !asleep)
         guard artwork != next else { return }
-        // Keep sampling configured metrics even while their first reading is missing.
         if artwork?.layout.width != next.layout.width {
             item.length = next.layout.width + StatusLayout.padding
         }

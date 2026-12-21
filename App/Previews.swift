@@ -123,14 +123,14 @@
                 model.selection.back()
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "activity-\(theme).png"))
-                model.selection.period = .month
+                model.selection.selectPeriod(.month)
                 model.selection.metric = .cost
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "cost-\(theme).png"))
-                model.selection.period = .all
+                model.selection.selectPeriod(.all)
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "all-\(theme).png"))
-                model.selection.period = .today
+                model.selection.selectPeriod(.today)
                 model.selection.metric = .tokens
                 window.setContentSize(minimum)
                 for page in Page.allCases {

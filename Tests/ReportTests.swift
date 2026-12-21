@@ -108,7 +108,6 @@ struct ReportTests {
     }
 
     @Test func deepSeekRatesFollowUTCCutoffsAndCSVKeepsTinyPrices() throws {
-        // 2026-12-14 is a Monday.
         let monday = try #require(Timestamp.parse("2026-12-14T00:00:00Z"))
         let model = "deepseek-v4.1-flash"
         for (hour, rate) in [(0, 0.15), (1, 0.3), (4, 0.15), (6, 0.3), (10, 0.15), (121, 0.15)] {

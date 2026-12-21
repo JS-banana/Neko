@@ -27,8 +27,15 @@ nonisolated enum CursorUsage {
     }
 
     static func read(_ file: SourceFile) throws -> ParsedFile {
-        let rows = try records(file)
         var result = ParsedFile(cursor: FileCursor())
+        let rows: [Record]
+        do {
+            rows = try records(file)
+        } catch {
+            guard let csv = file.cursorCSV else { throw error }
+            rows = try records(csv)
+            result.cursor.cursorCSVStamp = csv.stamp
+        }
         for row in rows { result.append(row.generation) }
         return result
     }

@@ -80,6 +80,76 @@ extension UsageTests {
         #expect(try await index.refresh(changes: edits).days.isEmpty)
     }
 
+    @Test func cursorCacheDiscoveryAndFileEventsAgree() throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let routes = UsageLocations(home: home, folder: home.appending(path: "index"))
+        for name in ["usage.csv", "usage.json", "usage.month.csv", "usage-old.csv", "usage.txt"] {
+            let file = try log("", in: home, path: ".config/tokens/cursor-cache/" + name)
+            var changes = UsageChanges()
+            routes.record(file.path, flags: 0, in: &changes)
+            #expect(changes.rescan.contains(.cursor) == ["usage.csv", "usage.json", "usage.month.csv"].contains(name))
+        }
+        let files = SourceFile.discover(home: home, only: [.cursor]).files
+        #expect(Set(files.map { $0.url.lastPathComponent }) == ["usage.json", "usage.month.csv"])
+    }
+
+    @Test func cursorCacheFallsBackAndRecoversWithoutDoubleCounting() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        var index = UsageIndex(home: home, folder: folder)
+        let csv = try log(
+            "Date,Model,Input Tokens,Output Tokens\n2026-11-01T10:00:00Z,auto,10,2\n",
+            in: home, path: ".config/tokens/cursor-cache/usage.month.csv")
+        let json = csv.deletingPathExtension().appendingPathExtension("json")
+        let preferred = Data(
+            #"{"usageEventsDisplay":[{"timestamp":"2026-11-01T10:00:00Z","model":"auto","tokenUsage":{"inputTokens":90}}]}"#
+                .utf8
+        )
+        let routes = UsageLocations(home: home, folder: folder)
+        func check(_ file: URL, tokens: Int) async throws {
+            var edits = UsageChanges()
+            routes.record(file.path, flags: 0, in: &edits)
+            let updated = try await index.refresh(changes: edits)
+            #expect(updated.days.totalUsage.tokens.total == tokens)
+            #expect(updated.days.totalUsage.requests == 1)
+            #expect(updated.sources[.cursor]?.files == 1)
+            let cold = UsageIndex(home: home, folder: home.appending(path: UUID().uuidString))
+            #expect(try await cold.refresh().days == updated.days)
+        }
+        try await check(csv, tokens: 12)
+        try Data("{".utf8).write(to: json)
+        try await check(json, tokens: 12)
+        index = UsageIndex(home: home, folder: folder)
+        let revised = Data("Date,Model,Input Tokens,Output Tokens\n2026-11-01T10:00:00Z,auto,25,2\n".utf8)
+        try revised.write(to: csv, options: .atomic)
+        try await check(csv, tokens: 27)
+        try preferred.write(to: json, options: .atomic)
+        try await check(json, tokens: 90)
+        try Data("{}".utf8).write(to: json, options: .atomic)
+        try await check(json, tokens: 27)
+        try FileManager.default.removeItem(at: csv)
+        let missing = try await index.refresh(changes: UsageChanges(rescan: [.cursor]))
+        #expect(missing.days.isEmpty && missing.incomplete)
+        try revised.write(to: csv, options: .atomic)
+        try FileManager.default.removeItem(at: json)
+        try await check(json, tokens: 27)
+    }
+
+    @Test func cursorCacheIgnoresDirectoriesAndSymlinksWithJSONNames() throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let csv = try log("", in: home, path: ".config/tokens/cursor-cache/usage.csv")
+        let json = csv.deletingPathExtension().appendingPathExtension("json")
+        let fm = FileManager.default
+        try fm.createDirectory(at: json, withIntermediateDirectories: false)
+        #expect(SourceFile.discover(home: home, only: [.cursor]).files.map(\.url.lastPathComponent) == ["usage.csv"])
+        try fm.removeItem(at: json)
+        try fm.createSymbolicLink(at: json, withDestinationURL: csv)
+        #expect(SourceFile.discover(home: home, only: [.cursor]).files.map(\.url.lastPathComponent) == ["usage.csv"])
+    }
+
     @Test func ongoingWritesAreReportedBeforeTheFileIsClosed() async throws {
         let home = try temporaryHome().resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: home) }

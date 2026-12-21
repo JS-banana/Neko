@@ -65,6 +65,45 @@ struct QuotaTests {
         #expect(quota.activeWindows(at: now.addingTimeInterval(3600)).map(\.name) == ["每周"])
     }
 
+    @Test func capturedQuotaRequiresTheMatchingRegularFile() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let value = #"{"rate_limits":{"seven_day":{"used_percentage":20}}}"#
+        try SnapshotReader.capture(Data(value.utf8), client: "claude", folder: folder)
+        let claude = folder.appending(path: "claude-limits.json")
+        let agy = folder.appending(path: "agy-limits.json")
+        try FileManager.default.moveItem(at: claude, to: agy)
+        try FileManager.default.createSymbolicLink(at: claude, withDestinationURL: agy)
+        #expect(SnapshotReader.local(home: home, folder: folder).isEmpty)
+    }
+
+    @Test func newestClaudeSnapshotWinsWithoutBackfillingMissingPeriods() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let hud = home.appending(path: ".claude/plugins/claude-hud")
+        try FileManager.default.createDirectory(at: hud, withIntermediateDirectories: true)
+        let old = #"{"updated_at":"2026-01-01T00:00:00Z","rate_limits":{"seven_day":{"used_percentage":20}}}"#
+        let new = #"{"updated_at":"2026-01-02T00:00:00Z","rate_limits":{"five_hour":{"used_percentage":30}}}"#
+        let file = hud.appending(path: "heartbeat.json")
+        let routes = UsageLocations(home: home, folder: home)
+        var changes = UsageChanges()
+        routes.record(file.path, flags: 0, in: &changes)
+        #expect(changes.snapshots)
+        for (heartbeat, captured) in [(old, new), (new, old)] {
+            try Data(heartbeat.utf8).write(to: file)
+            try SnapshotReader.capture(Data(captured.utf8), client: "claude", folder: home)
+            let snapshots = SnapshotReader.local(home: home, folder: home)
+            #expect(snapshots.count == 1)
+            #expect(snapshots.first?.windows.map(\.remaining) == [70])
+        }
+        let empty = Quota(id: "claude", title: "Claude Code", source: "test", observed: .distantFuture)
+        try JSONEncoder().encode(empty).write(to: home.appending(path: "claude-limits.json"))
+        #expect(throws: CocoaError.self) { try SnapshotReader.captured(in: home, agent: .claude) }
+        let latest = try #require(SnapshotReader.local(home: home, folder: home).first)
+        #expect(latest.windows.map(\.remaining) == [70])
+    }
+
     @Test func claudeHUDReadsTheConfiguredPathAndPreservesObservationTime() throws {
         let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }

@@ -1,7 +1,6 @@
 import Foundation
 import SQLite3
 
-// A connection is confined to one index actor, or to a single read of one agy file.
 nonisolated final class SQLite {
     struct Failure: Error {
         let code: Int32
