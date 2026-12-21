@@ -43,6 +43,7 @@ class PackageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.info = u.archive_info(ARCHIVE)
+        cls.names = u.asset_names(cls.info["CFBundleShortVersionString"])
         u.check_info(cls.info)
         cls.distribution = u.distribution()
         cls.sdk = cls.distribution.__enter__()
@@ -62,7 +63,7 @@ class PackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             u.run("ditto", "-x", "-k", ARCHIVE, work)
             app = Path(work) / u.APP
-            u.verify_dmg(ARCHIVE.parent / u.DMG, app)
+            u.verify_dmg(ARCHIVE.parent / self.names.dmg, app)
             helper = app / "Contents/Helpers/Update.app"
             original = self.sdk / "Sparkle.framework"
             actual = helper / "Contents/Frameworks/Sparkle.framework"
@@ -77,19 +78,78 @@ class PackageTests(unittest.TestCase):
     def test_both_installers_are_required_and_bound_to_checksums(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            for name in u.ASSETS:
+            for name in self.names:
                 (folder / name).write_bytes((ARCHIVE.parent / name).read_bytes())
             u.check_assets(folder)
-            for name in (u.DMG, u.ZIP):
+            for name in (self.names.dmg, self.names.zip, self.names.manifest):
                 file = folder / name
                 original = file.read_bytes()
-                file.write_bytes(original + b"modified")
+                file.write_bytes(original + b"\n")
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
                     u.check_assets(folder)
                 file.write_bytes(original)
-            (folder / u.DMG).unlink()
+            (folder / self.names.dmg).unlink()
             with self.assertRaisesRegex(ValueError, "Missing"):
                 u.check_assets(folder)
+
+    def test_manifest_matches_the_sealed_app_even_if_sums_are_rewritten(self):
+        names = self.names
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            for name in (names.dmg, names.zip):
+                (folder / name).write_bytes((ARCHIVE.parent / name).read_bytes())
+            record = json.loads((ARCHIVE.parent / names.manifest).read_bytes())
+            self.assertEqual(record["sourceCommit"], self.info.get("NekoSourceRevision"))
+            self.assertEqual(record["architectures"], {"app": list(u.ARCHS), "updater": list(u.ARCHS)})
+            self.assertEqual(record["minimumSystemVersion"], self.info["LSMinimumSystemVersion"])
+            for field, value in [("notarized", True), ("build", "0"), ("sourceCommit", "f" * 40),
+                                 ("signatureType", "Developer ID"), ("architectures", {}), ("artifacts", [])]:
+                with self.subTest(field=field):
+                    altered = json.dumps({**record, field: value}, indent=2, sort_keys=True) + "\n"
+                    (folder / names.manifest).write_text(altered)
+                    (folder / names.sums).write_text(u.checksums(folder, names))
+                    with self.assertRaisesRegex(ValueError, "Manifest"):
+                        u.check_assets(folder)
+            renamed = folder / "Neko-0.0.0-macOS-universal.zip"
+            (folder / names.zip).rename(renamed)
+            with self.assertRaisesRegex(ValueError, "filename"):
+                u.archive_info(renamed)
+
+    def test_versioned_names_follow_the_tag_including_automatic_patches(self):
+        for version in ("0.4.0", "0.4.1", "1.12.35"):
+            self.assertEqual(u.asset_names(version), (f"Neko-{version}-macOS-universal.dmg",
+                                                      f"Neko-{version}-macOS-universal.zip",
+                                                      "release-manifest.json", "SHA256SUMS"))
+        for invalid in ("../1.2.3", "1.2", "v1.2.3", "1.2.3\n", "1.2.3-rc"):
+            with self.assertRaises(ValueError):
+                u.asset_names(invalid)
+        for previous, expected in [("0.3.1", u.LEGACY_ZIP), ("0.4.0", "Neko-0.4.0-macOS-universal.zip")]:
+            info = {**self.info, "CFBundleShortVersionString": previous}
+            with patch.object(r, "latest", return_value={"tag_name": "v" + previous}), \
+                    patch.object(r, "gh") as gh, patch.object(u, "archive_info", return_value=info):
+                r.plan()
+                self.assertIn(expected, gh.call_args[0])
+
+    def test_only_obsolete_assets_of_a_verified_bot_draft_are_removed(self):
+        tag = "v0.4.0"
+        sha = "1" * 40
+        hashes = {n: "sha256:" + str(i) for i, n in enumerate(u.asset_names(tag[1:]))}
+        new = [{"id": i, "name": n, "digest": h, "state": "uploaded"} for i, (n, h) in enumerate(hashes.items())]
+        old = [{"id": i + 10, "name": n} for i, n in enumerate(sorted(r.OLD_DRAFT_INSTALLERS))]
+        draft = {"tag_name": tag, "target_commitish": sha, "draft": True, "prerelease": False,
+                 "author": {"login": "github-actions[bot]"}, "body": "<!-- neko-ci:123:1 -->"}
+        with patch.object(r, "gh") as gh:
+            for change in [{"assets": old + new[:-1]}, {"draft": False}, {"target_commitish": "2" * 40},
+                           {"assets": old + new + [{"name": "custom.dmg"}]}]:
+                with patch.object(r, "api", return_value={**draft, "assets": old + new, **change}), \
+                        self.assertRaises(ValueError):
+                    r.verify_draft_assets("releases/1", tag, sha, hashes)
+            gh.assert_not_called()
+            with patch.object(r, "api", side_effect=[{**draft, "assets": old[i:] + new} for i in range(3)]):
+                saved = r.verify_draft_assets("releases/1", tag, sha, hashes)
+            self.assertEqual(saved["assets"], new)
+            self.assertEqual([call.args for call in gh.call_args_list],
+                             [("api", "-X", "DELETE", f"{r.API}/releases/assets/{i}") for i in (10, 11)])
 
     def test_release_version_and_build_advance_independently(self):
         self.assertEqual(r.next_version("0.4.0", "11", "0.3.1", "10"), ("0.4.0", "11"))
@@ -109,7 +169,7 @@ class PackageTests(unittest.TestCase):
                        {"assets": [{"name": "custom.zip"}]}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 r.check_draft({**release, **change}, tag)
-        hashes = r.asset_hashes(ARCHIVE.parent)
+        hashes = r.asset_hashes(ARCHIVE.parent, self.names)
         assets = [{"name": name, "state": "uploaded", "digest": digest} for name, digest in hashes.items()]
         r.check_uploaded({"assets": assets}, hashes)
         for invalid in [assets[1:], assets + [assets[0]], [{**assets[0], "digest": "bad"}] + assets[1:]]:
@@ -121,7 +181,7 @@ class PackageTests(unittest.TestCase):
         info = {**self.info, "NekoSourceRevision": sha}
         current = {}
         writes = []
-        hashes = r.asset_hashes(ARCHIVE.parent)
+        hashes = r.asset_hashes(ARCHIVE.parent, self.names)
 
         def api(path, method="GET", payload=None):
             if path == "git/ref/heads/main":
@@ -149,7 +209,7 @@ class PackageTests(unittest.TestCase):
 
         env = dict(GITHUB_SHA=sha, GITHUB_EVENT_NAME="push", GITHUB_RUN_ID="11", BUILD_ATTEMPT="1")
         with patch.dict(os.environ, env), patch.object(r, "api", side_effect=api), \
-                patch.object(r, "gh", side_effect=cli), patch.object(u, "archive_info", return_value=info), \
+                patch.object(r, "gh", side_effect=cli), patch.object(u, "check_assets", return_value=(self.names, info)), \
                 patch.object(u, "source_revision", return_value=sha):
             r.draft(ARCHIVE.parent)
             self.assertEqual(writes, ["POST", "upload"])
@@ -202,7 +262,7 @@ class PackageTests(unittest.TestCase):
 
     def test_previous_filename_is_not_a_release_layout(self):
         with tempfile.TemporaryDirectory() as work:
-            archive = Path(work) / u.ZIP
+            archive = Path(work) / self.names.zip
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr(f"{PREVIOUS_APP}/Contents/Info.plist", plistlib.dumps(self.info))
                 z.writestr(f"{PREVIOUS_APP}/Contents/Helpers/Update.app/Contents/Info.plist",
@@ -230,7 +290,7 @@ class PackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(u.CONFIG, SUPublicEDKey=self.public), \
                 patch.object(u, "source_revision", return_value=revision):
             root = Path(tmp)
-            archive = root / u.ZIP
+            archive = root / self.names.zip
             u.run("ditto", "-x", "-k", ARCHIVE, root)
             u.seal(root / u.APP, self.sdk, {**u.CONFIG, "NekoSourceRevision": revision})
             u.run("ditto", "-c", "-k", "--keepParent", root / u.APP, archive)
@@ -240,15 +300,15 @@ class PackageTests(unittest.TestCase):
             tag = f"v{version}"
             checksum = u.digest(archive)
             sums = root / "SHA256SUMS"
-            u.create_dmg(root / u.APP, root / u.DMG)
-            sums.write_text(u.checksums(root))
+            u.create_dmg(root / u.APP, root / self.names.dmg)
+            u.write_metadata(root, info)
             feed = root / "appcast.xml"
             previous = root / "previous.xml"
-            url = f"https://github.com/{u.REPO}/releases/download/{tag}/{u.ZIP}"
+            url = f"https://github.com/{u.REPO}/releases/download/{tag}/{self.names.zip}"
             notes = u.release_notes(version)
             u.write_feed(self.signer, archive, previous, {**info, "CFBundleVersion": str(int(build) - 1)},
                          url, notes=notes, signing_key=self.seed)
-            u.write_feed(self.signer, archive, feed, info, url, notes=notes, signing_key=self.seed)
+            u.feed(archive, previous, signing_key=self.seed)
             signed = feed.read_bytes()
             self.assertEqual(u.verify_release(archive, tag, checksum), (version, build))
             self.assertEqual(u.verify_release(archive, tag, checksum, previous), (version, build))
@@ -285,9 +345,9 @@ class PackageTests(unittest.TestCase):
         info = {**self.info, "SUPublicEDKey": self.public, "CFBundleVersion": "10"}
         with tempfile.TemporaryDirectory() as tmp:
             feed = Path(tmp) / "appcast.xml"
-            archive = Path(tmp) / u.ZIP
+            archive = Path(tmp) / self.names.zip
             archive.write_bytes(ARCHIVE.read_bytes())
-            url = f"https://example.invalid/{u.ZIP}"
+            url = f"https://example.invalid/{self.names.zip}"
             def sign(meta, previous=None, notes=""):
                 u.write_feed(self.signer, archive, feed, meta, url,
                              previous=previous, notes=notes, signing_key=self.seed)
@@ -330,10 +390,10 @@ class PackageTests(unittest.TestCase):
 def local_upgrade(archive, automatic=False, previous=None):
     """Run a loopback-only exercise with a unique app ID and disposable signing key."""
     def checked_info(path, app_name, legacy=False):
-        info = u.archive_info(path, app_name=app_name)
+        info = u.archive_info(path, app_name=app_name, legacy=legacy)
         u.check_info(info)
-        if legacy and not (path.parent / u.DMG).exists():
-            u.require((path.parent / "SHA256SUMS").read_text(encoding="ascii").strip() == f"{u.digest(path)}  {u.ZIP}",
+        if legacy and path.name == u.LEGACY_ZIP:
+            u.require((path.parent / "SHA256SUMS").read_text(encoding="ascii").strip() == f"{u.digest(path)}  {path.name}",
                       "Rehearsal ZIP and SHA256SUMS do not match")
         else:
             u.check_assets(path.parent)
@@ -353,7 +413,7 @@ def local_upgrade(archive, automatic=False, previous=None):
     with tempfile.TemporaryDirectory(prefix="Neko-UpdateTest-") as tmp, u.distribution() as sdk:
         home = Path(tmp)
         feed = home / "appcast.xml"
-        signed = home / u.ZIP
+        signed = home / archive.name
         sample_home = home / "SampleHome"
         sessions = sample_home / ".codex/sessions"
         sessions.mkdir(parents=True)
@@ -367,7 +427,7 @@ def local_upgrade(archive, automatic=False, previous=None):
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                payload = {"/appcast.xml": feed, "/" + u.ZIP: signed}.get(self.path.split("?")[0])
+                payload = {"/appcast.xml": feed, "/" + archive.name: signed}.get(self.path.split("?")[0])
                 if not payload or not payload.is_file():
                     self.send_error(404)
                     return
@@ -399,7 +459,7 @@ def local_upgrade(archive, automatic=False, previous=None):
                 if role == "new":
                     u.run("ditto", "-c", "-k", "--keepParent", app, signed)
                     u.write_feed(sdk / "bin/sign_update", signed, feed, u.archive_info(signed),
-                                 url+u.ZIP, signing_key=seed, notes="仅供本机验收，使用独立测试密钥。")
+                                 url+archive.name, signing_key=seed, notes="仅供本机验收，使用独立测试密钥。")
             threading.Thread(target=server.serve_forever, daemon=True).start()
             print(f"Open this test copy: {app}\nIsolated ID: {identity}", flush=True)
             try:

@@ -82,7 +82,7 @@ Neko 面向 macOS 15 及以上，使用 Swift 6、默认 MainActor 隔离和并�
 | `make test` | 离线 Swift Testing，默认跳过临时钥匙串及上游价目表比对 |
 | `TEST_RUNNER_NEKO_TEST_KEYCHAIN=1 make test` | 在隔离服务中验证随机临时密钥，测试不连接服务商 |
 | `make prices` | 只下载 OpenAI 和 Anthropic 的公开价格表并比对标准文本价格，不改应用数据 |
-| `make check` | 格式、Swift 测试、通用 Release、DMG 挂载与 ZIP 对照、验签及更新测试 |
+| `make check` | 格式、Swift 测试、通用 Release、DMG 挂载与 ZIP 对照、发布清单与校验和、验签及更新测试 |
 | `make check DIST=dist/候选目录` | 将产物写入独立目录，保留其他版本 |
 
 预览和录屏的输出位置见命令末行。最小外框按 868 × 590 pt 验收，SwiftUI 按实际安全区换算最小内容高度。预览会检查四个页面的默认和最小外框、关窗驻留及重新打开状态。开发版仍须用真实窗口验证鼠标、键盘、可访问性、CSV 和导入。远程 CI、实体 Intel 设备、最低系统运行、真实登录和线上更新须各自验证。

@@ -7,7 +7,7 @@ BUILD := xcodebuild -quiet -scheme Neko -derivedDataPath "$(DATA)" -disableAutom
 LOCAL := $(BUILD) -destination "platform=macOS,arch=$(ARCH)" ONLY_ACTIVE_ARCH=YES -configuration Debug
 PRODUCTS := $(DATA)/Build/Products
 DIST ?= dist/Neko
-ARCHIVE := $(DIST)/Neko-macOS.zip
+ARCHIVE = $(DIST)/$(shell python3 -B scripts/updates.py archive-name)
 
 .PHONY: debug run test release package feed test-updates previews motion measure prices lint format check
 

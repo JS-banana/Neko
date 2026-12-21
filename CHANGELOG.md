@@ -2,7 +2,8 @@
 
 ## 0.4.0
 
-- Install Neko from a universal disk image. Open `Neko-macOS-universal.dmg` and drag `Neko.app` to Applications. The same installer runs natively on Apple silicon and Intel Macs. ZIP downloads and in-app updates remain available.
+- Install Neko from a universal disk image. Open `Neko-0.4.0-macOS-universal.dmg` and drag `Neko.app` to Applications. The same installer runs natively on Apple silicon and Intel Macs. ZIP downloads and in-app updates remain available.
+- Both installers include the version and architecture in their filenames. The new `release-manifest.json` records build details and installer hashes. `SHA256SUMS` covers both installers and the manifest.
 - The connection picker lists detected clients first. Once you approve a connection, Neko checks Codex or Antigravity quotas immediately through the official CLI. Antigravity's optional status line setup is now in the connection details.
 - Online quota checks default to every 3 minutes. Choose 1, 3, 5, 10, or 15 minutes, or refresh manually. The setting applies to all connected accounts. Existing accounts need your approval before background checks begin. DeepSeek and GLM can use API keys from environment variables available to Neko.
 - Local usage now refreshes incrementally when log files change. Neko preserves your existing scheduled or manual refresh setting.
