@@ -32,7 +32,7 @@ nonisolated enum CodexAccount {
         return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
     }
 
-    private static func executable(home: URL) throws -> URL {
+    static func executable(home: URL) throws -> URL {
         let manager = FileManager.default
         var paths = [
             home.appending(path: ".local/bin/codex"), URL(filePath: "/opt/homebrew/bin/codex"),
@@ -68,7 +68,7 @@ nonisolated enum CodexAccount {
         throw Failure.missing
     }
 
-    // Invoked only by the explicit account action. Starting the CLI can itself discover workspace routing.
+    // Requires approval in the account UI. Starting the CLI can itself discover workspace routing.
     @concurrent static func query() async throws -> Quota {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let process = Process()

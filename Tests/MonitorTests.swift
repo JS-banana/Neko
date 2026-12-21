@@ -27,9 +27,71 @@ struct MonitorTests {
         #expect(restored.panel == [.memory, .cpu] && restored.bar == [.network, .cpu])
     }
 
+    @Test func missingMenuDataReclaimsSpaceWithoutStoppingSampling() {
+        let settings = MonitorPreferences()
+        var layout = StatusLayout(settings, available: 100, hasHeadline: false)
+        #expect(layout.mode == .off && layout.metrics == [.network])
+        #expect(layout.width + StatusLayout.padding == 95)
+        let sample = SystemSample(time: 1, memory: 256)
+        #expect(MenuReading(.network, sample: sample) == nil)
+        #expect(settings.demand(detail: false, popover: false, visibleBar: layout.metrics, asleep: false)?.seconds == 2)
+        layout.metrics = layout.metrics.compactMap { MenuReading($0, sample: sample)?.id }
+        #expect(layout.width == StatusLayout.cat)
+        #expect(SystemMetric.allCases.compactMap { MenuReading($0, sample: sample)?.id } == [.memory])
+        #expect(MenuReading(.network, sample: SystemSample(time: 2, upload: 0)) == nil)
+        let zero = SystemSample(time: 3, cpu: 0, memory: 0, upload: 0, download: 0)
+        #expect(SystemMetric.allCases.compactMap { MenuReading($0, sample: zero)?.id } == SystemMetric.allCases)
+        #expect(MenuReading(.network, sample: SystemSample(time: 4, upload: 1, download: 2, offline: true)) == nil)
+    }
+
+    #if DEBUG
+        @Test(arguments: [1, 2])
+        func speedColumnSurvivesMissingSamplesAndInterfaceChanges(seconds: Int) {
+            let monitor = SystemMonitor()
+            func sample(_ time: Double, _ bytes: UInt64?, interface: UInt32 = 1) -> MenuReading? {
+                var snapshot = CounterSnapshot(time: time)
+                if let bytes {
+                    snapshot.network =
+                        interface == 0 ? [:] : [interface: .init(name: "en\(interface)", sent: bytes, received: bytes)]
+                }
+                monitor.previewCounter(snapshot, seconds: seconds)
+                return MenuReading(.network, sample: monitor.statusSample, hasShownNetwork: monitor.hasShownNetwork)
+            }
+            #expect(sample(0, 100) == nil)
+            #expect(sample(2, 300)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            #expect(sample(4, nil)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            #expect(monitor.history.last?.download == nil)
+            #expect(sample(6, 700)?.id == .network)
+            #expect(monitor.statusSample?.upload == 100)
+            guard case .networkGap(.recovering) = sample(8, nil) else {
+                Issue.record("Old speeds must expire without dropping the column")
+                return
+            }
+            #expect(monitor.statusSample?.download == nil)
+            guard case .networkGap(.offline) = sample(10, 0, interface: 0) else {
+                Issue.record("Offline must have its own visual state")
+                return
+            }
+            #expect(sample(12, 800, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == nil)
+            #expect(sample(14, 800, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == 0)
+            #expect(sample(16, 10, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == nil)
+            #expect(sample(18, 210, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            monitor.configure(SampleDemand(metrics: [.network], seconds: seconds))
+            monitor.configure(nil)
+            #expect(!monitor.hasShownNetwork && monitor.statusSample == nil)
+        }
+    #endif
+
     @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
         var preferences = MonitorPreferences()
         let normal = StatusLayout(preferences)
+        #expect(normal.width + StatusLayout.padding == 150)
         #expect(!normal.shortUnits && normal.mode == .week && normal.metrics == [.network])
         let tighter = StatusLayout(preferences, available: normal.width + StatusLayout.padding - 1)
         #expect(tighter.shortUnits && tighter.metrics == [.network])
@@ -38,7 +100,7 @@ struct MonitorTests {
         let icon = StatusLayout(preferences, available: 10)
         #expect(icon.metrics.isEmpty && icon.mode == .off && icon.width == 20)
         preferences.bar = [.cpu, .network, .memory]
-        #expect(StatusLayout(preferences, available: 150).metrics == [.cpu])
+        #expect(StatusLayout(preferences, available: 135).metrics == [.cpu])
     }
 
     @Test func demandStopsWhenHiddenDisabledOrAsleep() {
@@ -51,6 +113,9 @@ struct MonitorTests {
         #expect(demand(true) == SampleDemand(metrics: [.cpu, .memory, .network], seconds: 1))
         #expect(demand(false, true) == demand(true))
         #expect(demand(true, true, asleep: true) == nil)
+        settings.bar = [.cpu, .memory]
+        #expect(demand()?.seconds == 3)
+        settings.bar = [.network]
         settings.panel = [.memory]
         #expect(demand(false, true) == SampleDemand(metrics: [.memory, .network], seconds: 1))
         settings.iconOnly = true

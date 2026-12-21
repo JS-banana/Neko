@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 private nonisolated final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(
@@ -16,7 +17,8 @@ nonisolated protocol APIAccountClient: Actor {
     func update(_ old: APIAccount, to account: APIAccount, key: String) throws
     func remove(_ account: APIAccount) throws
     func copyKey(for account: APIAccount, from oldBundleID: String) throws
-    func query(_ account: APIAccount) async throws -> Quota
+    func matches(_ secret: String, account: APIAccount) throws -> Bool
+    func query(_ account: APIAccount, background: Bool) async throws -> Quota
 }
 
 actor QuotaClient: APIAccountClient {
@@ -103,8 +105,18 @@ actor QuotaClient: APIAccountClient {
         try save(secret, for: account)
     }
 
-    private func key(for account: APIAccount, service source: String? = nil) throws -> String? {
+    func matches(_ secret: String, account: APIAccount) throws -> Bool {
+        try key(for: account, background: true) == secret
+    }
+
+    private func key(for account: APIAccount, service source: String? = nil, background: Bool = false) throws -> String?
+    {
         var item = identifier(account, service: source)
+        if background {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            item[kSecUseAuthenticationContext as String] = context
+        }
         item[kSecReturnData as String] = true
         item[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
@@ -116,14 +128,14 @@ actor QuotaClient: APIAccountClient {
         return key
     }
 
-    func authorizedRequest(_ account: APIAccount) throws -> URLRequest {
-        guard let key = try key(for: account) else { throw QuotaError.keychain }
+    func authorizedRequest(_ account: APIAccount, background: Bool = false) throws -> URLRequest {
+        guard let key = try key(for: account, background: background) else { throw QuotaError.keychain }
         return try account.request(key: key)
     }
 
-    func query(_ account: APIAccount) async throws -> Quota {
-        if let date = blockedUntil[account.id], date > Date.now { throw QuotaError.throttled }
-        let request = try authorizedRequest(account)
+    func query(_ account: APIAccount, background: Bool) async throws -> Quota {
+        if let date = blockedUntil[account.id], date > Date.now { throw QuotaError.throttled(until: date) }
+        let request = try authorizedRequest(account, background: background)
         do {
             let (responseBytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw QuotaError.network }
@@ -132,8 +144,9 @@ actor QuotaClient: APIAccountClient {
             case 401, 403: throw QuotaError.unauthorized
             case 429:
                 let retry = http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init) ?? 300
-                blockedUntil[account.id] = Date.now.addingTimeInterval(max(60, retry))
-                throw QuotaError.throttled
+                let until = Date.now.addingTimeInterval(retry.isFinite ? max(60, retry) : 300)
+                blockedUntil[account.id] = until
+                throw QuotaError.throttled(until: until)
             default: throw QuotaError.network
             }
             var body = Data()

@@ -1,10 +1,18 @@
 import SwiftUI
 
+private extension Provider {
+    var availableVariables: [String] {
+        guard !Launcher.preview else { return [] }
+        return environmentNames.filter { getenv($0) != nil }
+    }
+}
+
 struct ConnectService: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searching: Bool
     @State private var search = ""
+    @State private var discovery = ServiceDiscovery()
     @State private var local: LocalService?
     @State private var provider: Provider?
     private let columns = Array(repeating: GridItem(.flexible(), spacing: Layout.medium), count: 3)
@@ -21,16 +29,40 @@ struct ConnectService: View {
                     Spacer()
                     closeButton
                 }
-                LocalSetup(service: local)
+                let current = app.connections.first { $0.id == local.id }
+                if current?.canRefresh == true {
+                    Label("已连接 · " + app.quotaFrequency, systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Color(.inkTeal))
+                } else if local.canQuery {
+                    let found = discovery.local.contains(local)
+                    Label(
+                        found ? "已找到本机客户端" : "连接时检查本机客户端",
+                        systemImage: found ? "checkmark.circle.fill" : "desktopcomputer"
+                    )
+                    .foregroundStyle(found ? Color(.inkTeal) : Color(.muted))
+                    Text(
+                        local == .agy
+                            ? "使用 Antigravity CLI 当前登录的账号向 Google 查询额度。无需配置状态栏。"
+                            : "使用 Codex 官方客户端向 OpenAI 查询当前 ChatGPT 账号的额度。")
+                    Text("连接后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
+                        .font(Layout.label).foregroundStyle(Color(.muted))
+                } else {
+                    LocalSetup(service: local)
+                }
                 HStack {
+                    if local.canQuery && current?.canRefresh != true {
+                        Button("仅使用本机快照") { connect(local, online: false) }
+                    }
                     Spacer()
-                    let connected = app.connections.contains { $0.id == local.id }
-                    Button(connected ? "查看账户" : "连接") {
-                        if !connected { app.accounts.display.connect(local.id) }
-                        app.selectedAccount = local.id
-                        app.refresh()
-                        dismiss()
-                    }.keyboardShortcut(.defaultAction)
+                    if current?.canRefresh == true || (!local.canQuery && current != nil && current?.paused == false) {
+                        Button("查看账户") {
+                            app.selectedAccount = local.id; dismiss()
+                        }
+                        .keyboardShortcut(.defaultAction)
+                    } else {
+                        Button(local.canQuery ? "连接并查询" : "连接") { connect(local, online: local.canQuery) }
+                            .keyboardShortcut(.defaultAction)
+                    }
                 }
             } else {
                 HStack(spacing: Layout.regular) {
@@ -49,44 +81,17 @@ struct ConnectService: View {
                         .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
                     closeButton
                 }
-                let sources = LocalService.allCases.filter {
-                    ($0 != .hud || app.accounts.display[$0.id].removed || app.connections.contains { $0.local == .hud })
-                        && matches($0.title + " " + $0.id + " 本机 快照" + ($0 == .claude ? " Claude HUD" : ""))
+                let sources = LocalService.allCases.filter { service in
+                    (service != .hud || app.accounts.display[service.id].removed
+                        || app.connections.contains { $0.local == .hud })
+                        && matches(
+                            service.title + " " + service.id + " 本机 快照" + (service == .claude ? " Claude HUD" : ""))
                 }
-                let services = [Provider.deepSeek, .bigModel, .compatible].filter {
-                    matches($0.title + " API 密钥" + ($0 == .bigModel ? " 智谱 Coding Plan" : ""))
+                let services = [Provider.deepSeek, .bigModel, .compatible].filter { item in
+                    matches(item.title + " API 密钥 " + (item == .bigModel ? " 智谱 Coding Plan" : "") + agentNames(item))
                 }
-                if !sources.isEmpty {
-                    VStack(alignment: .leading, spacing: Layout.medium) {
-                        sectionLabel("本机与快照")
-                        LazyVGrid(columns: columns) {
-                            ForEach(sources) { source in
-                                tile(
-                                    source.title, agent: source.agent,
-                                    connected: app.connections.contains { $0.id == source.id }
-                                ) {
-                                    local = source
-                                }
-                            }
-                        }
-                    }
-                }
-                if !services.isEmpty {
-                    VStack(alignment: .leading, spacing: Layout.medium) {
-                        sectionLabel("API 密钥")
-                        LazyVGrid(columns: columns) {
-                            ForEach(services) { item in
-                                let title = item == .bigModel ? "GLM" : item == .compatible ? "兼容接口" : item.title
-                                tile(
-                                    title, agent: item == .deepSeek ? .dsh : nil,
-                                    symbol: item == .compatible ? "link" : "key.horizontal"
-                                ) {
-                                    provider = item
-                                }
-                            }
-                        }
-                    }
-                }
+                group("本机已发现", sources: sources.filter(isLocal), services: services.filter(isDetected))
+                group("其他服务", sources: sources.filter { !isLocal($0) }, services: services.filter { !isDetected($0) })
                 if sources.isEmpty && services.isEmpty {
                     ContentUnavailableView("没有匹配的服务", systemImage: "magnifyingglass", description: Text("试试服务名称或接入方式。"))
                 }
@@ -97,10 +102,68 @@ struct ConnectService: View {
         .frame(minHeight: 336, alignment: .top)
         .background(Color(.canvas))
         .onAppear { searching = true }
+        .task {
+            if Launcher.preview {
+                discovery = ServiceDiscovery(
+                    local: [.codex, .agy, .claude], agents: [.deepSeek: [.dsh, .pi], .bigModel: [.zcode]])
+            } else {
+                discovery = await ServiceDiscovery.detect(days: app.snapshot.days)
+            }
+        }
     }
 
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text).font(Layout.label).foregroundStyle(Color(.muted)).accessibilityAddTraits(.isHeader)
+    private func connect(_ service: LocalService, online: Bool) {
+        app.accounts.display.connect(service.id)
+        app.accounts.display[service.id].queryApproved = online
+        app.selectedAccount = service.id
+        dismiss()
+        if online { app.queryNow(service.id) }
+        app.refresh()
+    }
+
+    private func isLocal(_ service: LocalService) -> Bool {
+        discovery.local.contains(service) || app.connections.contains { $0.local == service && $0.quota != nil }
+    }
+
+    private func isDetected(_ item: Provider) -> Bool {
+        discovery.agents[item] != nil || !item.availableVariables.isEmpty
+    }
+
+    private func agentNames(_ item: Provider) -> String {
+        Agent.allCases.filter { discovery.agents[item]?.contains($0) == true }.map(\.title).joined(separator: "、")
+    }
+
+    @ViewBuilder private func group(_ title: String, sources: [LocalService], services: [Provider]) -> some View {
+        if !sources.isEmpty || !services.isEmpty {
+            VStack(alignment: .leading, spacing: Layout.medium) {
+                Text(title).font(Layout.label).foregroundStyle(Color(.muted)).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: columns) {
+                    ForEach(sources) { source in
+                        let row = app.connections.first { $0.local == source }
+                        let detail =
+                            row?.paused == true
+                            ? "已暂停"
+                            : row?.canRefresh == true
+                                ? "已连接"
+                                : row?.quota != nil ? "本机快照" : source.canQuery ? "连接并查询" : "本机数据"
+                        tile(source.title, detail: detail, agent: source.agent) { local = source }
+                    }
+                    ForEach(services) { item in
+                        let name = item == .bigModel ? "GLM" : item == .compatible ? "兼容接口" : item.title
+                        let agents = agentNames(item)
+                        let count = discovery.agents[item]?.count ?? 0
+                        let detail =
+                            !item.availableVariables.isEmpty
+                            ? "可用环境变量"
+                            : count > 1 ? "\(count) 个客户端" : agents.isEmpty ? "API Key" : agents
+                        tile(
+                            name, detail: detail, agent: item == .deepSeek ? .dsh : nil,
+                            symbol: item == .compatible ? "link" : "key.horizontal"
+                        ) { provider = item }
+                    }
+                }
+            }
+        }
     }
 
     private func matches(_ text: String) -> Bool {
@@ -108,26 +171,24 @@ struct ConnectService: View {
     }
 
     private func tile(
-        _ name: String, agent: Agent?, symbol: String = "key.horizontal", connected: Bool = false,
+        _ name: String, detail: String, agent: Agent?, symbol: String = "key.horizontal",
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Surface(inset: Layout.medium) {
                 HStack(spacing: Layout.small) {
                     MarkTile(agent: agent, size: 30, fallback: symbol)
-                    Text(name).font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.9)
-                    Spacer(minLength: 0)
-                    if connected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color(.inkTeal)).accessibilityLabel("已连接")
+                    VStack(alignment: .leading, spacing: Layout.tiny) {
+                        Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
+                        Text(detail).font(Layout.detail).foregroundStyle(Color(.muted)).lineLimit(1)
                     }
+                    Spacer(minLength: 0)
                 }.frame(minHeight: 42)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressFeedback(corner: Layout.corner))
-        .help(connected ? "查看 \(name) 的接入方式" : "连接 \(name)")
+        .help(name + " · " + detail)
     }
 
     private var backButton: some View {
@@ -151,14 +212,14 @@ struct LocalSetup: View {
             switch service {
             case .codex:
                 Text("从本机 Codex 会话读取最近的额度快照。快照不能证明当前登录身份。")
-                Text("只有确认“刷新额度”后，才通过本机官方 Codex 查询当前 ChatGPT 账号。查询可能联网。Neko 不读取登录凭证，也不切换账号。")
+                Text("确认连接后通过官方 Codex 查询当前 ChatGPT 账号。Neko 不读取登录凭证，也不切换账号。")
             case .hud:
                 Text("读取 Claude HUD 已配置的本地用量快照，不登录 Claude。请在 Claude HUD 中设置外部用量文件。")
             case .claude, .agy:
                 if service == .claude {
                     Text("订阅账号请在 Claude Code 中登录。配置状态栏后，等 Claude Code 回复一次，再回到 Neko 重读本机额度。已有 Claude HUD 快照也可直接读取。")
                 } else {
-                    Text("被动接收 agy 状态栏快照。只有确认查询时才会运行官方 CLI，可能连接 Google 服务。")
+                    Text("默认通过 agy usage --json 查询。也可以选择只接收状态栏快照。")
                 }
                 Text("将命令填入客户端的 statusLine.command。已有状态栏时，把管道前缀放在原命令前，只搭配可信的本地命令使用。")
                 HStack {
@@ -189,6 +250,7 @@ struct APIEditor: View {
     @State private var name: String
     @State private var address: String
     @State private var key = ""
+    @State private var variable: String?
     @State private var saving = false
     @State private var error: String?
     @State private var id: String
@@ -207,7 +269,7 @@ struct APIEditor: View {
         return APIAccount(
             id: id, provider: provider, name: title.isEmpty ? provider.title : String(title.prefix(64)),
             customURL: provider == .compatible ? address.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
-            needsLegacyKey: key.isEmpty ? previous?.needsLegacyKey : nil)
+            needsLegacyKey: key.isEmpty && variable == nil ? previous?.needsLegacyKey : nil)
     }
 
     var body: some View {
@@ -229,6 +291,7 @@ struct APIEditor: View {
                 }.onChange(of: provider) { oldValue, _ in
                     if name == oldValue.title { name = "" }
                     key = ""
+                    variable = nil
                     error = nil
                 }
                 TextField("名称", text: $name, prompt: Text(provider.title))
@@ -238,9 +301,17 @@ struct APIEditor: View {
                             key = ""; error = nil
                         }
                 }
-                SecureField(
-                    "API Key", text: $key,
-                    prompt: Text(changed ? "填写此服务的密钥" : "留空则保留原密钥"))
+                if !provider.availableVariables.isEmpty {
+                    Picker("密钥来源", selection: $variable) {
+                        Text("手动填写").tag(String?.none)
+                        ForEach(provider.availableVariables, id: \.self) { Text($0).tag(Optional($0)) }
+                    }.onChange(of: variable) {
+                        key = ""; error = nil
+                    }
+                }
+                if variable == nil {
+                    SecureField("API Key", text: $key, prompt: Text(changed ? "填写此服务的密钥" : "留空则保留原密钥"))
+                }
             }
             if let url = entry.url {
                 Label("密钥保存到本机钥匙串。查询时仅发往 \(url.host ?? "")。", systemImage: "lock")
@@ -249,12 +320,19 @@ struct APIEditor: View {
             } else {
                 Text("只支持 HTTPS GET 与 Bearer 密钥。请填写完整地址，不含账号、查询参数或片段。")
             }
+            if previous == nil {
+                Text("保存后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
+                    .font(Layout.detail).foregroundStyle(Color(.muted))
+            }
+            if previous != nil && !changed && (!key.isEmpty || variable != nil) {
+                Text("更换密钥后请重新确认联网查询。").font(Layout.detail).foregroundStyle(Color(.muted))
+            }
             if previous != nil && changed {
                 Text("更换服务或地址需要新密钥，保存后移除旧地址的本机密钥。")
                     .font(Layout.detail).foregroundStyle(Color(.muted))
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color(.inkLow))
+                Label(error, systemImage: "key.horizontal").foregroundStyle(Color(.muted))
             }
             HStack {
                 Spacer()
@@ -264,20 +342,27 @@ struct APIEditor: View {
                     Task {
                         defer { saving = false }
                         do {
-                            try await app.accounts.save(entry, key: secret, replacing: previous)
+                            var value = secret
+                            if let variable {
+                                guard provider.availableVariables.contains(variable),
+                                    entry.url?.absoluteString == provider.endpoint,
+                                    let raw = getenv(variable), let token = String(validatingCString: raw),
+                                    !token.isEmpty
+                                else { throw QuotaError.configuration }
+                                value = token
+                            }
+                            try await app.accounts.save(entry, key: value, replacing: previous)
                             key = ""
                             app.selectedAccount = entry.id
                             dismiss()
-                            if previous == nil, let row = app.connections.first(where: { $0.id == entry.id }) {
-                                await app.accounts.query(row)
-                                app.updateClock()
-                            }
+                            if previous == nil { app.authorizeAndQuery(entry.id) }
+                            app.updateClock()
                         } catch {
                             self.error = error.localizedDescription
                         }
                     }
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(entry.url == nil || (changed && secret.isEmpty) || (secret.isEmpty && !key.isEmpty))
+                    .disabled(entry.url == nil || (variable == nil && secret.isEmpty && (changed || !key.isEmpty)))
             }
         }.disabled(saving).interactiveDismissDisabled(saving)
     }

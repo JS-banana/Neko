@@ -13,7 +13,9 @@ final class SystemMonitor {
     @ObservationIgnored private var firstPath = true
     @ObservationIgnored private var previous: CounterSnapshot?
     @ObservationIgnored private var speeds = StatusSpeeds()
-    @ObservationIgnored private(set) var statusSample: SystemSample?
+    @ObservationIgnored private var networkDisplay = NetworkDisplay()
+    private(set) var statusSample: SystemSample?
+    private(set) var hasShownNetwork = false
     @ObservationIgnored var onSample: (() -> Void)?
     private let counters = SystemCounters()
     let totalMemory: UInt64
@@ -29,6 +31,8 @@ final class SystemMonitor {
         demand = next
         speeds = StatusSpeeds()
         if next?.metrics.contains(.network) != true {
+            networkDisplay = NetworkDisplay()
+            hasShownNetwork = false
             path?.cancel()
             path = nil
         }
@@ -77,12 +81,22 @@ final class SystemMonitor {
         }
         previous = snapshot
         append(point)
+        let reading = demand.metrics.contains(.network) ? networkDisplay.reading(point, snapshot: snapshot) : point
         if demand.seconds == 2 && demand.metrics == [.network] {
             guard let value = speeds.consume(snapshot, point: point) else { return }
-            statusSample = value
+            // Keep the actual displayed average through a missed sample.
+            if value.download == nil, reading.download != nil { return }
+            publish(value)
         } else {
-            statusSample = point
+            publish(reading)
         }
+    }
+
+    private func publish(_ reading: SystemSample) {
+        if !hasShownNetwork, reading.upload != nil, reading.download != nil, !reading.offline {
+            hasShownNetwork = true
+        }
+        statusSample = reading
         onSample?()
     }
 
@@ -97,10 +111,37 @@ final class SystemMonitor {
         func preview(_ points: [SystemSample]) {
             guard demand == nil else { return }
             for point in points { append(point) }
-            statusSample = latest
-            onSample?()
+            if let latest { publish(latest) }
+        }
+
+        func previewCounter(_ snapshot: CounterSnapshot, seconds: Int) {
+            guard demand == nil else { return }
+            consume(snapshot, demand: SampleDemand(metrics: [.network], seconds: seconds))
         }
     #endif
+}
+
+// Both menu surfaces bridge brief failures. History always keeps the raw gap.
+nonisolated struct NetworkDisplay {
+    private var valid: (CounterSnapshot, SystemSample)?
+
+    mutating func reading(_ point: SystemSample, snapshot: CounterSnapshot) -> SystemSample {
+        if point.upload != nil, point.download != nil {
+            valid = (snapshot, point)
+            return point
+        }
+        guard let (last, reading) = valid else { return point }
+        guard !snapshot.networkChanged, !point.offline, point.time - last.time <= 4.5,
+            snapshot.network == nil || snapshot.sample(since: last).download != nil
+        else {
+            valid = nil
+            return point
+        }
+        var value = point
+        value.upload = reading.upload
+        value.download = reading.download
+        return value
+    }
 }
 
 // Repainting the status item also rebuilds AppKit's secondary menu bar images.

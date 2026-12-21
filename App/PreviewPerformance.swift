@@ -69,7 +69,7 @@
                 let sampled = app.monitor.latest?.time != start
                 let count = app.monitor.history.count
                 let note =
-                    "\(name) sampled=\(sampled) retained=\(count) scan=\(app.isScanning) query=\(!app.accounts.loading.isEmpty)\n"
+                    "\(name) sampled=\(sampled) retained=\(count) scan=\(app.isScanning) query=\(!app.accounts.loading.isEmpty) main=\(app.windowVisible) popover=\(delegate.popover.isShown)/\(app.popoverVisible) matching=\(matchesState())\n"
                 FileHandle.standardError.write(Data(note.utf8))
                 guard matchesState(), sampled == (name != "off"), count <= 64, !app.isScanning,
                     app.accounts.loading.isEmpty

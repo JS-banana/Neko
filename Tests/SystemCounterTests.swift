@@ -107,9 +107,34 @@ struct SystemCounterTests {
         #expect(resumed.sample(since: next).upload == 10)
     }
 
+    @Test func menuSpeedBridgesOnlyBriefGapsOnTheSameLink() throws {
+        var display = NetworkDisplay()
+        let first = CounterSnapshot(time: 1, network: [1: .init(name: "Wi-Fi", sent: 100, received: 200)])
+        let live = CounterSnapshot(time: 3, network: [1: .init(name: "Wi-Fi", sent: 160, received: 300)])
+        let point = live.sample(since: first)
+        #expect(display.reading(point, snapshot: live).download == 50)
+        let bad = CounterSnapshot(time: 5)
+        #expect(display.reading(bad.sample(since: live), snapshot: bad).download == 50)
+        let stalled = CounterSnapshot(time: 8)
+        #expect(display.reading(stalled.sample(since: bad), snapshot: stalled).download == nil)
+        for next in [
+            CounterSnapshot(time: 5, network: [:]),
+            CounterSnapshot(time: 5, network: [1: .init(name: "Wi-Fi", sent: 0, received: 0)]),
+            CounterSnapshot(time: 5, network: [2: .init(name: "以太网", sent: 180, received: 350)]),
+            CounterSnapshot(time: 5, network: live.network, networkChanged: true),
+        ] {
+            _ = display.reading(point, snapshot: live)
+            #expect(display.reading(next.sample(since: live), snapshot: next).download == nil)
+        }
+    }
+
     @Test func realHostReadsOnlyRequestedCounters() async throws {
         let counters = SystemCounters()
         let network = await counters.read([.network], refreshInterfaces: true)
+        let rechecked = await counters.read([.network], refreshInterfaces: true)
+        if let a = network.network, let b = rechecked.network, a.mapValues(\.name) == b.mapValues(\.name) {
+            #expect(!rechecked.networkChanged)
+        }
         #expect(network.cpu == nil && network.memory == nil && network.pressure == nil)
         #expect(network.time.isFinite && network.time > 0)
         let memory = await counters.read([.memory], refreshInterfaces: false)

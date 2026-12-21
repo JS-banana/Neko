@@ -13,6 +13,8 @@
             guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
             let model = delegate.model
             let now = Date.now
+            model.interval = -1
+            model.quotaInterval = AppModel.defaultQuotaInterval
             model.now = now
             model.snapshot = fixture(now)
             if !Launcher.measuring { model.monitor.preview((0...60).map { systemSample($0) }) }
@@ -74,6 +76,11 @@
                     }
                     await capture(content, window: window, at: directory.appending(path: "\(name)-\(theme).png"))
                 }
+                model.page = .system
+                model.monitor.preview([systemSample(60, pressure: .warning)])
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "pressure-\(theme).png"))
+                model.monitor.preview([systemSample(60)])
                 model.page = .limits
                 model.selectedAccount = "codex"
                 await settle()
@@ -82,6 +89,18 @@
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "ring-\(theme).png"))
                 model.accounts.display["codex"].style = .bars
+                let saved = model.snapshot.quotas
+                let options = model.accounts.display["agy"]
+                model.accounts.display.connect("agy")
+                model.snapshot.quotas.removeAll { $0.id == "agy" }
+                model.selectedAccount = "agy"
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "agy-before-\(theme).png"))
+                model.accounts.display["agy"].queryApproved = true
+                model.snapshot.quotas = saved
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "agy-after-\(theme).png"))
+                model.accounts.display["agy"] = options
                 model.selectedAccount = nil
                 await settle()
                 model.connecting = true
@@ -145,12 +164,91 @@
                             view, window: view.window, at: directory.appending(path: "menu-\(code)-\(theme).png"))
                     }
                     model.snapshot.quotas[0].plan = "prolite"
+                    for (level, name) in [(MemoryPressure.warning, "warning"), (.critical, "critical")] {
+                        model.monitor.preview([systemSample(60, pressure: level)])
+                        await settle()
+                        await capture(
+                            view, window: view.window, at: directory.appending(path: "menu-\(name)-\(theme).png"))
+                    }
+                    model.monitor.preview([systemSample(60)])
+                    let original = model.snapshot.quotas[1].windows
+                    model.snapshot.quotas[1].windows[0] = Quota.Window(
+                        name: "5 小时", used: 100, reset: original[0].reset)!
+                    await settle()
+                    await capture(view, window: view.window, at: directory.appending(path: "menu-zero-\(theme).png"))
+                    model.snapshot.quotas[1].windows = original
                 }
                 delegate.popover.close()
                 await settle()
                 if let button = delegate.item?.button {
                     await capture(button, window: button.window, at: directory.appending(path: "status-\(theme).png"))
                 }
+                let full = model.snapshot
+                let preferences = model.preferences
+                model.preferences.enabled = false
+                model.snapshot = Snapshot()
+                model.isScanning = true
+                await settle()
+                guard model.menuText.isEmpty, model.waitingForMenuData,
+                    delegate.item?.length == StatusLayout.cat + StatusLayout.padding
+                else { exit(68) }
+                model.isScanning = false
+                model.snapshot.scannedAt = now
+                delegate.togglePopover()
+                await settle()
+                guard let panel = delegate.popover.contentViewController?.view, delegate.popover.isShown,
+                    panel.frame.height <= 54, !model.waitingForMenuData
+                else { print("Expected an empty popover with only the header"); exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-empty-\(theme).png"))
+                model.snapshot.quotas = full.quotas
+                await settle()
+                guard !model.menuText.isEmpty, panel.frame.height > 54 else { exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-quota-\(theme).png"))
+                model.snapshot.quotas = []
+                model.preferences.menuMode = .cost
+                model.snapshot.days = [
+                    DailyUsage(
+                        day: now, agent: .pi, model: "no-price",
+                        usage: Usage(tokens: Tokens(input: 1200, output: 500), requests: 1, unpriced: 1))
+                ]
+                await settle()
+                guard model.menuText.isEmpty else { exit(68) }
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-tokens-\(theme).png"))
+                model.preferences.menuMode = .tokens
+                guard model.menuText == Format.tokens(1700) else { exit(68) }
+                model.snapshot.days = []
+                await settle()
+                guard model.menuText.isEmpty, panel.frame.height <= 54 else { exit(68) }
+                model.preferences = preferences
+                model.preferences.panel = [.network]
+                model.monitor.preview([systemSample(60)])
+                await settle()
+                guard panel.frame.height > 54, let item = delegate.item, let button = item.button,
+                    item.length == StatusLayout(preferences, hasHeadline: false).width + StatusLayout.padding
+                else { print("Network reading did not recover"); exit(68) }
+                await capture(
+                    button, window: button.window, at: directory.appending(path: "status-network-\(theme).png"))
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-network-\(theme).png"))
+                let width = item.length
+                let height = panel.frame.height
+                for (name, point) in [
+                    ("switching", SystemSample(time: 60, networkName: "Ethernet")),
+                    ("offline", SystemSample(time: 60, offline: true)),
+                    ("recovered", systemSample(60)),
+                ] {
+                    model.monitor.preview([point])
+                    await settle()
+                    print("Network \(name): width=\(item.length), panel=\(panel.frame.height)")
+                    guard item.length == width, panel.frame.height == height else { exit(68) }
+                    await capture(
+                        button, window: button.window, at: directory.appending(path: "status-\(name)-\(theme).png"))
+                    await capture(
+                        panel, window: panel.window, at: directory.appending(path: "menu-\(name)-\(theme).png"))
+                }
+                delegate.popover.close()
+                model.preferences = preferences
+                model.snapshot = full
+                await settle()
             }
             model.page = .overview
             let original = model.snapshot
@@ -258,7 +356,7 @@
             do { try data.write(to: url) } catch { exit(66) }
         }
 
-        static func systemSample(_ index: Int) -> SystemSample {
+        static func systemSample(_ index: Int, pressure: MemoryPressure = .normal) -> SystemSample {
             let t = Double(index)
             let cpu = 18 + 6 * sin(t * 0.65) + 5 * cos(2.0 * t) + 17 * pow(max(0, sin(t * 1.21)), 4)
             let memory = 21.2 + 0.45 * sin(0.28 * t) + 0.24 * cos(0.65 * t) + sin(t * 0.13)
@@ -266,7 +364,7 @@
             let up = 125_000 + 620_000 * pow(max(0, cos(0.31 * t)), 4)
             return SystemSample(
                 time: t, cpu: index == 60 ? 18 : cpu,
-                memory: UInt64((index == 60 ? 21.2 : memory) * 1_073_741_824), pressure: .normal,
+                memory: UInt64((index == 60 ? 21.2 : memory) * 1_073_741_824), pressure: pressure,
                 upload: index == 60 ? 126000 : up, download: index == 60 ? 3200000 : down, networkName: "Wi-Fi")
         }
 

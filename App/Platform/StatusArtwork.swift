@@ -27,40 +27,64 @@ extension Format {
     }
 }
 
+extension NetworkGap {
+    var symbol: String { self == .offline ? "network.slash" : "arrow.triangle.2.circlepath" }
+}
+
 // The button owns one template image. macOS supplies the foreground for
 // every menu bar appearance, including the pressed and high-contrast states.
 struct StatusArtwork: Equatable {
     let layout: StatusLayout
     let headline: String
-    let lines: [String]
-    let blink: CGFloat
+    enum Line: Equatable {
+        case values(String, String)
+        case gap(NetworkGap)
 
-    init(layout: StatusLayout, headline: String, sample: SystemSample?, blink: CGFloat = 0) {
-        self.layout = layout
+        var description: String {
+            switch self {
+            case .values(let first, let second): first + " " + second
+            case .gap(let state): state.rawValue
+            }
+        }
+    }
+    let lines: [Line]
+    let blink: CGFloat
+    let gaze: CGFloat
+    let loading: Bool
+
+    init(
+        layout: StatusLayout, headline: String, sample: SystemSample?, hasShownNetwork: Bool, blink: CGFloat = 0,
+        gaze: CGFloat = 0, loading: Bool = false
+    ) {
+        let readings = layout.metrics.compactMap { MenuReading($0, sample: sample, hasShownNetwork: hasShownNetwork) }
+        var visible = layout
+        visible.metrics = readings.map(\.id)
+        self.layout = visible
         self.headline = layout.mode == .off ? "" : headline
         self.blink = blink
-        lines = layout.metrics.map { metric in
-            switch metric {
-            case .cpu:
-                guard let cpu = sample?.cpu else { return "CPU\n采样中" }
-                return "CPU\n" + Format.percent(cpu / 100)
-            case .memory:
-                guard let used = sample?.memory else { return "内存\n采样中" }
-                return "内存\n" + Format.gigabytes(used) + " GB"
-            case .network:
-                guard let up = sample?.upload, let down = sample?.download else {
-                    return sample?.offline == true ? "网络\n未连接" : "网络\n采样中"
-                }
-                return "↑ " + Format.speed(up, short: layout.shortUnits) + "\n↓ "
-                    + Format.speed(down, short: layout.shortUnits)
+        self.gaze = gaze
+        self.loading = loading
+        lines = readings.map { reading in
+            switch reading {
+            case .cpu(let cpu):
+                return .values("CPU", Format.percent(cpu / 100))
+            case .memory(let used, _):
+                return .values("内存", Format.gigabytes(used) + " GB")
+            case .network(let up, let down):
+                return .values(
+                    "↑ " + Format.speed(up, short: layout.shortUnits),
+                    "↓ " + Format.speed(down, short: layout.shortUnits))
+            case .networkGap(let state):
+                return .gap(state)
             }
         }
     }
 
     var description: String {
-        (["Neko", headline] + lines).filter { !$0.isEmpty }.joined(separator: "，")
-            .replacingOccurrences(of: "↑", with: "上传").replacingOccurrences(of: "↓", with: "下载")
-            .replacingOccurrences(of: "\n", with: " ")
+        (["Neko", loading ? "正在加载" : "", headline] + lines.map(\.description)).filter { !$0.isEmpty }.joined(
+            separator: "，"
+        )
+        .replacingOccurrences(of: "↑", with: "上传").replacingOccurrences(of: "↓", with: "下载")
     }
 
     private static let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
@@ -103,7 +127,7 @@ struct StatusArtwork: Equatable {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         defer { NSGraphicsContext.restoreGraphicsState() }
-        Self.drawCat(in: context, blink: blink)
+        Self.drawCat(in: context, blink: blink, gaze: gaze)
         var x = StatusLayout.cat
         func string(_ text: String, _ face: NSFont, center: CGFloat, box: CGFloat) {
             let attributes: [NSAttributedString.Key: Any] = [.font: face, .foregroundColor: NSColor.black]
@@ -122,10 +146,17 @@ struct StatusArtwork: Equatable {
         }
         for (index, metric) in layout.metrics.enumerated() {
             x += StatusLayout.gap
-            let values = lines[index].components(separatedBy: "\n")
             let box = layout.width(for: metric)
-            string(values[0], Self.compactFont, center: 5.5, box: box)
-            string(values[1], Self.compactFont, center: 16.5, box: box)
+            switch lines[index] {
+            case .values(let first, let second):
+                string(first, Self.compactFont, center: 5.5, box: box)
+                string(second, Self.compactFont, center: 16.5, box: box)
+            case .gap(let state):
+                let icon = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.rawValue)
+                icon?.draw(
+                    in: NSRect(x: x + (box - 16) / 2, y: 3, width: 16, height: 16),
+                    from: .zero, operation: .sourceOver, fraction: 0.8, respectFlipped: true, hints: nil)
+            }
             x += box
         }
         context.flush()
@@ -134,8 +165,8 @@ struct StatusArtwork: Equatable {
     }
 
     // Coordinates from the approved 40 × 32 menu.svg. The left ear is lower
-    // and both pupils look up and to the left. Only a click changes this pose.
-    private nonisolated static func drawCat(in context: CGContext, blink: CGFloat) {
+    // and both pupils look up and to the left at rest.
+    private nonisolated static func drawCat(in context: CGContext, blink: CGFloat, gaze: CGFloat) {
         context.saveGState()
         defer { context.restoreGState() }
         context.translateBy(x: 0, y: 3 + 1.3 * blink)
@@ -159,7 +190,8 @@ struct StatusArtwork: Equatable {
         for (x, y) in [(15.0, 22.0), (28.5, 18.0)] {
             context.addEllipse(in: CGRect(x: x - 5, y: y - 5 * scale, width: 10, height: 10 * scale))
             if blink < 0.85 {
-                context.addEllipse(in: CGRect(x: x - 4.1, y: y - 3.95 * scale, width: 4.7, height: 4.7 * scale))
+                context.addEllipse(
+                    in: CGRect(x: x - 4.1 + 3.5 * gaze, y: y - 3.95 * scale, width: 4.7, height: 4.7 * scale))
             }
         }
         context.fillPath(using: .evenOdd)
@@ -170,11 +202,13 @@ struct MenuPreview: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let layout = StatusLayout(app.preferences)
+        let headline = app.menuText
+        let layout = StatusLayout(app.preferences, hasHeadline: !headline.isEmpty)
         let artwork = StatusArtwork(
-            layout: layout, headline: app.menuText, sample: app.showsReadings ? app.monitor.latest : nil)
+            layout: layout, headline: headline, sample: app.showsReadings ? app.monitor.statusSample : nil,
+            hasShownNetwork: app.monitor.hasShownNetwork)
         Image(nsImage: artwork.image()).renderingMode(.template).resizable().scaledToFit()
-            .frame(maxWidth: layout.width, maxHeight: 22)
+            .frame(maxWidth: artwork.layout.width, maxHeight: 22)
             .frame(maxWidth: .infinity, minHeight: 38)
             .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
             .accessibilityLabel("菜单栏预览，" + artwork.description)

@@ -1,0 +1,142 @@
+import CoreServices
+import Foundation
+import Testing
+
+extension UsageTests {
+    @Test func partialLogUpdatesAndRotationKeepUnrelatedClientsAndMatchAColdBuild() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let row =
+            #"{"type":"token_usage_record","timestamp":"2026-12-18T11:55:32Z","payload":{"response_id":"one","model":"gpt-6.3-astra","usage":{"input_tokens":15,"output_tokens":5}}}"#
+            + "\n"
+        let file = try log(row, in: home, path: ".codex/sessions/test.jsonl")
+        let second = try log(
+            row.replacingOccurrences(of: "one", with: "two"), in: home, path: ".codex/archived_sessions/other.jsonl")
+        let claude =
+            #"{"type":"assistant","timestamp":"2026-12-17T11:55:32Z","message":{"role":"assistant","model":"claude-opus-5-5","id":"m1","usage":{"input_tokens":2,"output_tokens":8}}}"#
+        let other = try log(claude, in: home, path: ".claude/projects/p/session.jsonl")
+        let initial = try await index.refresh()
+        #expect(initial.days.totalUsage.requests == 3)
+        let routes = UsageLocations(home: home, folder: folder)
+        var edits = UsageChanges()
+        routes.record(file.path, flags: UInt32(kFSEventStreamEventFlagItemModified), in: &edits)
+        #expect(edits.files[file] == .codex && edits.rescan.isEmpty && !edits.full)
+        let append = try FileHandle(forWritingTo: file)
+        try append.seekToEnd()
+        try append.write(contentsOf: Data(row.replacingOccurrences(of: "one", with: "three").utf8))
+        try append.close()
+        try FileManager.default.removeItem(at: other)
+        let incremental = try await index.refresh(changes: edits)
+        #expect(incremental.days.totalUsage.requests == 4)
+        #expect(incremental.sources[.claude]?.files == 1)
+        #expect(incremental.sources[.codex]?.files == 2)
+        let removed = try await index.refresh(changes: UsageChanges(rescan: [.claude]))
+        #expect(removed.days.totalUsage.requests == 3)
+        try FileManager.default.moveItem(
+            at: second, to: second.deletingLastPathComponent().appending(path: "renamed.jsonl"))
+        routes.record(second.path, flags: UInt32(kFSEventStreamEventFlagItemRenamed), in: &edits)
+        #expect(edits.rescan == [.codex])
+        let rotated = try await index.refresh(changes: edits)
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "rebuilt")).refresh()
+        #expect(rotated.days == cold.days)
+        #expect(rotated.sources == cold.sources)
+        #expect(rotated.quotas == cold.quotas)
+        try Data().write(to: file)
+        #expect(try await index.refresh(changes: UsageChanges(files: [file: .codex])).days.totalUsage.requests == 1)
+    }
+
+    @Test func newFileSnapshotWALAndDropRecoveryAreScoped() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        _ = try await index.refresh()
+        let routes = UsageLocations(home: home, folder: folder)
+        var edits = UsageChanges()
+        routes.record(folder.appending(path: "usage-v4.sqlite-wal").path, flags: 0, in: &edits)
+        routes.record(home.appending(path: ".local/share/opencode/opencode.db-shm").path, flags: 0, in: &edits)
+        #expect(edits.isEmpty)
+        let file = try log(
+            #"{"type":"token_usage_record","timestamp":"2026-12-18T12:02:10Z","payload":{"response_id":"new","model":"gpt-5.4","usage":{"input_tokens":4,"output_tokens":2}}}"#
+                + "\n", in: home, path: ".codex/sessions/new.jsonl")
+        routes.record(file.path, flags: UInt32(kFSEventStreamEventFlagItemCreated), in: &edits)
+        let fresh = try await index.refresh(changes: edits)
+        #expect(fresh.days.totalUsage.tokens.total == 6)
+        try SnapshotReader.capture(
+            Data(#"{"rate_limits":{"five_hour":{"used_percentage":40}}}"#.utf8), client: "claude", folder: folder)
+        var quota = UsageChanges()
+        routes.record(folder.appending(path: "claude-limits.json").path, flags: 0, in: &quota)
+        #expect(quota.snapshots)
+        let observed = try await index.refresh(changes: quota)
+        #expect(observed.days == fresh.days && observed.quotas.first?.windows.first?.remaining == 60)
+        routes.record(home.appending(path: ".local/share/opencode/opencode.db-wal").path, flags: 0, in: &quota)
+        edits.merge(quota)
+        #expect(edits.rescan == [.opencode] && edits.snapshots && edits.files.count == 1)
+        routes.record(home.path, flags: UInt32(kFSEventStreamEventFlagMustScanSubDirs), in: &edits)
+        #expect(edits.full)
+        try FileManager.default.removeItem(at: file)
+        #expect(try await index.refresh(changes: edits).days.isEmpty)
+    }
+
+    @Test func ongoingWritesAreReportedBeforeTheFileIsClosed() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        for i in 0..<6 {
+            try log("", in: home, path: ".codex/sessions/\(i).jsonl")
+        }
+        let index = UsageIndex(home: home, folder: folder)
+        _ = try await index.refresh()
+        let active = await index.recentLogs
+        #expect(active.count == 4)
+        let first = try #require(active.first)
+        let received = Events()
+        let routes = UsageLocations(home: home, folder: folder)
+        let stream = try #require(
+            UsageWatcher(locations: routes) { changes in
+                Task { await received.record(changes) }
+            })
+        stream.follow(active)
+        defer { withExtendedLifetime(stream) {} }
+        let sink = try FileHandle(forWritingTo: first.url)
+        defer { try? sink.close() }
+        try sink.write(contentsOf: Data("{}\n".utf8))
+        let end = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < end {
+            if await received.has(first.url) { break }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        #expect(await received.has(first.url))
+        stream.follow([])
+    }
+
+    @Test func eventStreamDeliversAnActualAppend() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = try log("", in: home, path: ".codex/sessions/active.jsonl")
+        let routes = UsageLocations(home: home, folder: home.appending(path: "index"))
+        let received = Events()
+        let stream = try #require(
+            UsageWatcher(locations: routes) { edits in
+                Task { await received.record(edits) }
+            })
+        defer { withExtendedLifetime(stream) {} }
+        let sink = try FileHandle(forWritingTo: file)
+        try sink.write(contentsOf: Data("{}\n".utf8))
+        try sink.close()
+        let end = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < end {
+            if await received.has(file) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(await received.has(file))
+    }
+}
+
+private actor Events {
+    private var collected = UsageChanges()
+    func record(_ edits: UsageChanges) { collected.merge(edits) }
+    func has(_ file: URL) -> Bool { collected.files[file] == .codex }
+}

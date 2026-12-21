@@ -152,10 +152,12 @@ nonisolated struct APIAccount: Identifiable, Codable, Equatable, Sendable {
 }
 
 nonisolated enum QuotaError: Error, LocalizedError {
-    case configuration, keychain, unauthorized, throttled, network, schema, cliMissing, cliFailed
+    case configuration, keychain, unauthorized, network, schema, cliMissing, cliFailed, duplicate
+    case throttled(until: Date)
 
     var errorDescription: String? {
         switch self {
+        case .duplicate: "此密钥已连接到相同服务，请查看已有账户。"
         case .configuration: "请检查 HTTPS 地址和 API Key，地址不能带账号、查询参数或片段。"
         case .keychain: "无法访问钥匙串。请解锁后重试，或重新添加密钥。"
         case .unauthorized: "密钥无效或没有查询权限，请核对密钥和套餐。"

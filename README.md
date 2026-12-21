@@ -29,6 +29,7 @@
 
 Neko automatically reads local logs from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy, and imports CSV or JSON exports from Cursor under **Settings → Local Usage** (设置 → 本机用量).
 
+- **Smart refresh.** Neko batches local file changes over three seconds and reconciles all sources every 30 minutes. Choose a fixed interval or manual refresh under Local Usage.
 - **Breakdowns & trends.** Filter by date range, tool, or model to see what drove a spike, review 30-day trends and a 365-day activity heatmap, and export filtered results to CSV.
 - **API-equivalent cost estimates.** Honors logged costs when available and estimates the rest using public API rates so you can compare spend across tools. Actual subscription bills may differ.
 - **Token & cache insights.** Splits input, output, cache reads/writes, and reasoning tokens so cache hit rates are clear at a glance.
@@ -37,16 +38,16 @@ Neko automatically reads local logs from Claude Code, Codex, Antigravity CLI, Pi
 
 ![Neko Quotas view showing Codex, Claude Code, and Antigravity subscription limits, a DeepSeek API balance, and the menu bar preview](docs/images/readme/limits.png)
 
-Pin a weekly quota and live network speeds beside the black cat in your menu bar. Click the cat anytime for a compact popover with today’s usage, active quotas, and system vitals.
+Pin your weekly quota and network speeds beside the black cat. Click the cat for today’s usage, active quotas, and system vitals. Missing quotas and usage stay hidden. The cat glances sideways while loading unless Reduce Motion is on. Hover over today’s usage for the token and cost labels.
 
-- **Subscription quotas.** Reads local Codex limits, plus status-line quota updates from Claude Code, Claude HUD, and Antigravity CLI — with optional on-demand checks through the official Codex or Antigravity CLI.
-- **API balances & plans.** Queries prepaid balances and plan limits for DeepSeek, GLM, and compatible HTTPS endpoints on request.
-- **Live system vitals.** Shows upload and download speeds in the menu bar and 60-second CPU, memory, and network trends in **System** (系统状态).
+- **Subscription quotas.** Open **额度 → ＋** in the main window to find local clients. Codex and Antigravity can use local snapshots or query the account signed in to the official CLI. Claude Code and Claude HUD use local snapshots.
+- **API balances & plans.** Check balances and plan limits for DeepSeek, GLM, and compatible HTTPS endpoints. For DeepSeek and GLM, enter a key or select a supported environment variable visible to Neko. Finder may not inherit shell variables.
+- **Live system vitals.** Network speeds keep their place through brief interruptions and network changes. Open **System** (系统状态) for 60-second trends. The memory graph shows usage by height and current pressure by color. Teal means normal, amber means warning, and coral means critical.
 
 ## Local-first & private
 
 - **Everything stays on your Mac.** No account, no telemetry, and no cloud sync. The local index excludes conversation text, and system vitals stay in memory only.
-- **Offline by default.** Refreshing usage never touches the network. Official CLIs or API endpoints are contacted only when you explicitly request a check.
+- **Quota access.** Local usage refresh works offline. Approving a connection allows an immediate check and automatic refresh every 3 minutes by default. Choose 1, 3, 5, 10, or 15 minutes or manual refresh in **设置 → 联网额度刷新**. Upgrades keep your selection. Existing connections and one-time checks do not grant background access. Neko does not read other clients’ credential stores.
 - **Keychain keys & signed updates.** API keys live in macOS Keychain and are sent only to the HTTPS endpoint you configure. Signed update checks against GitHub are on by default with automatic install off (**Settings → Software Update**, 设置 → 软件更新).
 
 ## Install

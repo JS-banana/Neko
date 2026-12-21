@@ -27,8 +27,13 @@
                 try await recordView(view, to: url, perform: perform)
                 return
             }
-            let content = try await SCShareableContent.currentProcess
-            guard let source = content.windows.first(where: { Int($0.windowID) == window.windowNumber }) else {
+            let shareable = try await SCShareableContent.currentProcess
+            guard let source = shareable.windows.first(where: { Int($0.windowID) == window.windowNumber }) else {
+                // A visible status item can belong to a system-hosted window.
+                if #available(macOS 26.0, *), let button = content as? NSStatusBarButton {
+                    try await recordView(button, to: url, perform: perform)
+                    return
+                }
                 throw CocoaError(.fileReadNoSuchFile)
             }
             let config = SCStreamConfiguration()
@@ -164,6 +169,24 @@
                 try await Task.sleep(for: .milliseconds(ms))
                 print("\(start.duration(to: .now)) \(event)")
             }
+            let full = model.snapshot
+            let preferences = model.preferences
+            model.preferences.enabled = false
+            model.snapshot = Snapshot()
+            try await pause(400, "empty")
+            guard let button = delegate.item?.button, let status = button.window else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+            try await PreviewRecorder().record(
+                window: status, content: button, to: directory.appending(path: "loading-\(mode).mp4")
+            ) {
+                model.isScanning = true
+                try await pause(2000, "loading")
+                model.isScanning = false
+                try await pause(450, "idle")
+            }
+            model.preferences = preferences
+            model.snapshot = full
             model.page = .limits
             model.selectedAccount = "codex"
             let source = model.snapshot.quotas[0]
@@ -225,15 +248,14 @@
                 model.selectedAccount = nil
                 try await pause(450, "system")
                 model.page = .system
-                for index in 61...63 {
-                    try await pause(1000, "sample")
-                    model.monitor.preview([systemSample(index)])
+                for (index, pressure) in [(61, MemoryPressure.warning), (62, .critical), (63, .normal)] {
+                    try await pause(index == 63 ? 3000 : 1000, "memory \(pressure)")
+                    model.monitor.preview([systemSample(index, pressure: pressure)])
                 }
                 try await pause(700, "settings")
                 model.page = .settings
                 try await pause(600, "done")
             }
-            guard let button = delegate.item?.button else { throw CocoaError(.fileReadNoSuchFile) }
             button.performClick(nil)
             try await pause(370, "popover")
             guard delegate.popover.isShown, let panel = delegate.popover.contentViewController?.view.window else {
@@ -249,8 +271,12 @@
                     sample.windows = source.windows
                     return sample
                 }
-                model.monitor.preview([systemSample(64)])
-                try await pause(850, "close")
+                model.monitor.preview([systemSample(64, pressure: .warning)])
+                try await pause(850, "critical")
+                model.monitor.preview([systemSample(65, pressure: .critical)])
+                try await pause(3100, "recovered")
+                model.monitor.preview([systemSample(66)])
+                try await pause(550, "close")
             }
             await model.accounts.read("codex") {
                 try await pause(85, "close during refresh")
@@ -277,7 +303,13 @@
                     }
                     button.performClick(nil)
                     try await pause(360, "settled")
+                    // AppKit can still be completing the close animation after willClose.
+                    let deadline = ContinuousClock.now + .seconds(1)
+                    while delegate.popover.isShown && !model.popoverVisible && ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(40))
+                    }
                     guard !delegate.popover.isShown, !model.popoverVisible else {
+                        print("Popover after close: shown=\(delegate.popover.isShown), visible=\(model.popoverVisible)")
                         throw CocoaError(.coderInvalidValue)
                     }
                 }

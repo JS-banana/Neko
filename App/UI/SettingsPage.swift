@@ -66,6 +66,21 @@ struct SettingsPage: View {
                         app.showSystemSettings = true
                     }
                     Divider()
+                    HStack {
+                        Text("联网额度刷新")
+                        Spacer()
+                        Picker("联网额度刷新", selection: $app.quotaInterval) {
+                            ForEach([1, 3, 5, 10, 15], id: \.self) { minutes in
+                                let suffix = minutes == AppModel.defaultQuotaInterval ? "（默认）" : ""
+                                Text("每 \(minutes) 分钟\(suffix)").tag(minutes)
+                            }
+                            if app.quotaInterval == 30 || app.quotaInterval == 60 {
+                                Text("每 \(app.quotaInterval) 分钟（原设置）").tag(app.quotaInterval)
+                            }
+                            Text("手动").tag(0)
+                        }.labelsHidden().fixedSize()
+                    }.frame(minHeight: 46).help("仅查询已在额度页确认联网的账户。")
+                    Divider()
                     destination("额度显示", detail: "账户与周期") {
                         app.selectedAccount = nil
                         app.page = .limits
@@ -97,8 +112,8 @@ struct SettingsPage: View {
                         SwitchRow("自动下载并安装更新", isOn: $updates.install)
                             .disabled(!updates.automatic).frame(minHeight: 44)
                         if let error = updates.error {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(Color(.inkLow)).padding(.bottom, Layout.medium)
+                            Label(error, systemImage: "arrow.down.circle")
+                                .foregroundStyle(Color(.muted)).padding(.bottom, Layout.medium)
                         }
                         Text("通过 GitHub 获取签名清单，不上传用量。开启自动安装后，退出 Neko 时安装已验证的更新。")
                             .font(Layout.detail).foregroundStyle(Color(.muted)).padding(.bottom, Layout.regular)
@@ -258,10 +273,15 @@ private struct UsageSources: View {
             Form {
                 Section {
                     Picker("本地刷新", selection: $app.interval) {
+                        Text("智能刷新").tag(-1)
                         Text("每分钟").tag(1)
                         Text("每 5 分钟").tag(5)
                         Text("每 15 分钟").tag(15)
                         Text("手动").tag(0)
+                    }
+                    if app.interval == -1 {
+                        Text(app.watchingFailed ? "暂时无法监听文件，已改为每 5 分钟核对一次。" : "日志变化后合并刷新，每 30 分钟完整核对一次。")
+                            .font(Layout.detail).foregroundStyle(Color(.muted))
                     }
                     ScanStatus()
                 }

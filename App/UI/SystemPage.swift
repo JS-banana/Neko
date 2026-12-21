@@ -1,5 +1,15 @@
 import SwiftUI
 
+extension MemoryPressure {
+    var tint: ColorResource {
+        switch self {
+        case .normal: .inkTeal
+        case .warning: .inkAmber
+        case .critical: .inkCritical
+        }
+    }
+}
+
 extension SystemMetric {
     var title: String {
         switch self {
@@ -80,12 +90,10 @@ struct SystemPage: View {
                 title(.memory)
                 Spacer(minLength: 0)
                 if let pressure = app.monitor.latest?.pressure {
-                    Label(
-                        Format.pressure(pressure),
-                        systemImage: pressure == .normal ? "circle.fill" : "exclamationmark.circle.fill"
-                    )
-                    .font(Layout.label)
-                    .foregroundStyle(pressure == .normal ? Color(.inkTeal) : Color(.inkLow))
+                    HStack(spacing: Layout.tiny) {
+                        Circle().fill(Color(pressure.tint)).frame(width: 7, height: 7)
+                        Text(Format.pressure(pressure)).font(Layout.label).foregroundStyle(Color(.muted))
+                    }
                 }
             }
             HStack(alignment: .lastTextBaseline) {
@@ -105,7 +113,7 @@ struct SystemPage: View {
     }
 
     private func network(_ plotHeight: CGFloat) -> some View {
-        let sample = app.monitor.latest
+        let sample = app.monitor.statusSample
         return Surface(inset: Layout.section) {
             VStack(alignment: .leading, spacing: Layout.large) {
                 HStack {
@@ -197,6 +205,7 @@ struct SystemGraph: View {
         case .network: scale = max(1, samples.map { max($0.download ?? 0, $0.upload ?? 0) }.max() ?? 0) * 1.05
         }
         let span: Double = compact ? 24 : 60
+        let pressure = metric == .memory ? samples.last?.pressure : nil
         return TimelinePlot(
             samples: samples, metric: metric, compact: compact, memoryLimit: budget,
             scale: scale, end: end, span: span, reduced: reduceMotion
@@ -215,6 +224,21 @@ struct SystemGraph: View {
             }
         }
         .clipped()
+        .padding(.trailing, metric == .memory ? 5 : 0)
+        .overlay {
+            if let pressure, pressure != .normal, let fraction = samples.last?.memoryFraction(of: budget) {
+                GeometryReader { proxy in
+                    let y = 1.5 + (proxy.size.height - 3) * (1 - min(1, fraction))
+                    ZStack {
+                        if pressure == .critical && !reduceMotion { PressureHalo() }
+                        Circle().fill(Color(pressure.tint)).frame(width: 5, height: 5)
+                    }
+                    .position(x: proxy.size.width - 5, y: y)
+                    .animation(reduceMotion ? nil : Layout.ease, value: y)
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(metric.title + (compact ? "，最近 24 秒" : "，最近 60 秒"))
         .accessibilityValue(summary(samples.filter { end - $0.time <= span }))
@@ -225,13 +249,30 @@ struct SystemGraph: View {
         case .cpu:
             if let peak = samples.compactMap(\.cpu).max() { return "峰值 " + Format.percent(peak / 100) }
         case .memory:
-            if let peak = samples.compactMap(\.memory).max() { return "最高已用 " + Format.gigabytes(peak) + " GB" }
+            if let peak = samples.compactMap(\.memory).max() {
+                return "最高已用 " + Format.gigabytes(peak) + " GB"
+                    + (samples.last?.pressure.map { "，" + Format.pressure($0) } ?? "")
+            }
         case .network:
             if let down = samples.compactMap(\.download).max(), let up = samples.compactMap(\.upload).max() {
                 return "下载峰值 " + Format.speed(down) + "，上传峰值 " + Format.speed(up)
             }
         }
         return "等待采样"
+    }
+}
+
+// The solid endpoint stays readable while only the surrounding halo fades.
+private struct PressureHalo: View {
+    @State private var bright = false
+
+    var body: some View {
+        Circle().fill(Color(.inkCritical))
+            .frame(width: 11, height: 11)
+            .opacity(bright ? 0.32 : 0.06)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { bright = true }
+            }
     }
 }
 
@@ -256,6 +297,14 @@ private struct TimelinePlot: NSViewRepresentable {
 
     func updateNSView(_ view: PlotView, context: Context) {
         let elapsed = end - (view.plot?.end ?? end)
+        if metric == .memory, !reduced, let previous = view.plot,
+            previous.samples.last?.pressure != samples.last?.pressure
+        {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = Layout.fadeDuration
+            view.layer?.add(transition, forKey: "pressure")
+        }
         view.plot = self
         view.needsDisplay = true
         if reduced || elapsed <= 0 || elapsed > 2.5 {
@@ -340,7 +389,9 @@ private struct TimelinePlot: NSViewRepresentable {
             }
             switch plot.metric {
             case .cpu: drawSeries(NSColor(Color.accentColor)) { $0.cpu }
-            case .memory: drawSeries(NSColor(resource: .inkTeal)) { $0.memoryFraction(of: plot.memoryLimit) }
+            case .memory:
+                let tint = plot.samples.last?.pressure?.tint ?? .inkSlate
+                drawSeries(NSColor(resource: tint)) { $0.memoryFraction(of: plot.memoryLimit) }
             case .network:
                 drawSeries(NSColor(Color.accentColor)) { $0.download }
                 drawSeries(NSColor(resource: .inkTeal)) { $0.upload }

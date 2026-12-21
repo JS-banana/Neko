@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension Format {
-    static func reset(_ date: Date?, now: Date) -> String {
+    static func reset(_ date: Date?, now: Date, compact: Bool = false) -> String {
         guard let date else { return "未提供重置时间" }
         guard let minutes = Int(exactly: ceil(date.timeIntervalSince(now) / 60)) else { return "重置时间无效" }
-        if minutes <= 60 { return "\(max(1, minutes)) 分钟后重置" }
+        if minutes <= 60 { return "\(max(1, minutes)) 分钟后" + (compact ? "" : "重置") }
         let calendar = Calendar.current
         let days =
             calendar.dateComponents(
@@ -18,7 +18,7 @@ extension Format {
         case 2...6: day = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][calendar.component(.weekday, from: date) - 1]
         default: day = shortDate(date)
         }
-        return "\(day) \(clock(date)) 重置"
+        return "\(day) \(clock(date))" + (compact ? "" : " 重置")
     }
 
     static func observed(_ date: Date, now: Date) -> String {
@@ -130,7 +130,15 @@ struct AccountSummary: View {
                     QuotaTitle(row: row, prominent: pinned && !compact).layoutPriority(1)
                     Spacer(minLength: 0)
                     if progress { ProgressView().controlSize(.small) }
+                    if compact, let error {
+                        Image(systemName: "network.slash")
+                            .foregroundStyle(Color(.muted)).help(error).accessibilityLabel(error)
+                    }
                     if let quota = row.quota, !row.paused, !pinned || quota.isStale(at: now) {
+                        if compact && quota.isStale(at: now) {
+                            Image(systemName: "clock").foregroundStyle(Color(.muted))
+                                .accessibilityLabel("上次观测")
+                        }
                         Text(Format.age(quota.observed, now: now)).font(Layout.detail)
                             .foregroundStyle(Color(.muted)).lineLimit(1)
                     }
@@ -186,18 +194,26 @@ struct AccountSummary: View {
                 if let label = quota.balanceLabel { LabeledContent("余额", value: label) }
                 if windows.isEmpty && allowances.isEmpty && quota.balances.isEmpty && quota.balanceLabel == nil {
                     note("额度已过期，等待更新", symbol: "clock")
-                } else if quota.isStale(at: now) || row.conflict {
+                } else if !compact && (quota.isStale(at: now) || row.conflict) {
                     note("上次观测于 " + Format.observed(quota.observed, now: now), symbol: "clock")
                 }
                 if row.conflict { note("当前账号待核对，请刷新额度。", symbol: "person.crop.circle.badge.questionmark") }
+            } else if busy {
+                note("正在查询额度…", symbol: "arrow.clockwise")
             } else if row.local == .claude {
                 note("等待 Claude Code 回复后提供额度", symbol: "clock")
             } else if error == nil {
-                note(row.api != nil ? "尚未查询" : "等待本机快照", symbol: "clock")
+                if row.canRefresh {
+                    note("等待刷新", symbol: "clock")
+                } else if row.options.queryApproved == false {
+                    note("仅本机快照 · 暂无额度", symbol: "clock")
+                } else {
+                    note(row.canQuery ? "连接后查询额度" : "等待本机快照", symbol: "clock")
+                }
             }
-            if let error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(Layout.detail).foregroundStyle(Color(.inkLow))
+            if !compact, let error {
+                Label(error, systemImage: "network.slash")
+                    .font(Layout.detail).foregroundStyle(Color(.muted))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -232,6 +248,7 @@ private struct WindowReading: View {
     let paired: Bool
     @Environment(\.nekoReduceMotion) private var reduceMotion
     private var low: Bool { window.remaining < 15 }
+    private var exhausted: Bool { window.remaining == 0 }
     private var ratio: Double { window.remaining / 100 }
     private var percent: String { Format.percent(ratio) }
     private var reset: String { Format.reset(window.reset, now: now) }
@@ -271,15 +288,11 @@ private struct WindowReading: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(window.name)
-        .accessibilityValue("剩余 \(percent)，\(reset)" + (low ? "，额度偏低" : ""))
+        .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : low ? "，额度偏低" : ""))
     }
 
     private var number: some View {
         HStack(alignment: .lastTextBaseline, spacing: 2) {
-            if low {
-                Image(systemName: "exclamationmark.circle.fill").font(Layout.detail)
-                    .accessibilityHidden(true)
-            }
             if prominent {
                 Text(percent.hasSuffix("%") ? String(percent.dropLast()) : percent)
                     .font(compact ? Layout.menuHero : Layout.reading)
@@ -288,20 +301,22 @@ private struct WindowReading: View {
                 Text(percent).font(Layout.value).frame(minWidth: 40, alignment: .trailing)
             }
         }
-        .foregroundStyle(low ? Color(.inkLow) : Color.primary)
+        .foregroundStyle(exhausted ? Color(.inkCritical) : low && style == .number ? Color(.inkLow) : Color.primary)
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
         .contentTransition(.identity)
         .reveal(on: window.remaining, reduced: reduceMotion)
         .layoutPriority(1)
     }
 
-    private var resetTime: some View {
-        HStack(spacing: Layout.tiny) {
-            Image(systemName: "clock.arrow.circlepath").imageScale(.small)
-            Text(reset)
+    @ViewBuilder private var resetTime: some View {
+        if !compact || window.reset != nil {
+            HStack(spacing: Layout.tiny) {
+                Image(systemName: "clock.arrow.circlepath").imageScale(.small)
+                Text(Format.reset(window.reset, now: now, compact: compact))
+            }
+            .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
+            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
-        .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
-        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
 
     private var ring: some View {
@@ -335,7 +350,7 @@ private struct QuotaRing: View, Animatable {
         ZStack {
             Circle().stroke(.primary.opacity(0.09), lineWidth: stroke)
             Circle().trim(from: 0, to: ratio).stroke(
-                low ? Color(.inkLow) : Color.accentColor,
+                low ? Color(.inkAmber) : Color.accentColor,
                 style: StrokeStyle(lineWidth: stroke, lineCap: .round)
             )
             .rotationEffect(.degrees(-90))
@@ -369,7 +384,7 @@ struct QuotaTrack: View, Animatable {
             context.fill(
                 path,
                 with: low
-                    ? .color(Color(.inkLow))
+                    ? .color(Color(.inkAmber))
                     : .linearGradient(
                         Gradient(colors: [Color(.quotaStart), .accentColor]), startPoint: .zero, endPoint: end))
         }.accessibilityHidden(true)

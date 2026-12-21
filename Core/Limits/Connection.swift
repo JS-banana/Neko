@@ -22,6 +22,7 @@ nonisolated enum LocalService: String, CaseIterable, Sendable, Identifiable {
         case .agy: "Antigravity"
         }
     }
+    var canQuery: Bool { self == .codex || self == .agy }
     var agent: Agent {
         switch self {
         case .codex: .codex
@@ -35,6 +36,8 @@ nonisolated struct AccountOptions: Codable, Equatable, Sendable {
     var alias: String?
     var owner: String?
     var identityInvalidatedAt: Date?
+    // Missing on 0.3.x: accepting local snapshots never grants network access.
+    var queryApproved: Bool?
     var connected = false
     var removed = false
     var paused = false
@@ -73,6 +76,8 @@ nonisolated struct Connection: Identifiable, Sendable {
     var agent: Agent? { local?.agent ?? (api?.provider == .deepSeek ? .dsh : nil) }
     var title: String { alias ?? service }
     var paused: Bool { options.paused }
+    var canQuery: Bool { local?.canQuery == true || (api != nil && api?.needsLegacyKey != true) }
+    var canRefresh: Bool { canQuery && !paused && !options.removed && options.queryApproved == true }
     var needsVerification: Bool {
         conflict || (options.owner != nil && options.owner != quota?.accountFingerprint)
     }
@@ -89,7 +94,7 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
 
     func visibleInPopover(at now: Date) -> Bool {
-        guard options.visible, !paused, let quota else { return false }
+        guard options.visible, !paused, !conflict, api?.needsLegacyKey != true, let quota else { return false }
         return !windows(at: now, inPopover: true).isEmpty || !quota.activeAllowances(at: now).isEmpty
             || !quota.balances.isEmpty || quota.balanceLabel != nil
     }

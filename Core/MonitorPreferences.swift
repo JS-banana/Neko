@@ -10,7 +10,7 @@ nonisolated enum MenuMode: String, Codable, CaseIterable, Identifiable {
 
     var width: CGFloat {
         switch self {
-        case .week: 60
+        case .week: 50
         case .tokens: 78
         case .cost: 96
         case .limits: 96
@@ -58,7 +58,8 @@ nonisolated struct MonitorPreferences: Codable, Equatable, Sendable {
         var metrics: Set<SystemMetric> = iconOnly ? [] : Set(visibleBar)
         if popover { metrics.formUnion(panel) }
         guard !metrics.isEmpty else { return nil }
-        return SampleDemand(metrics: metrics, seconds: popover && !panel.isEmpty ? 1 : 2)
+        let seconds = popover && !panel.isEmpty ? 1 : (metrics.contains(.network) ? 2 : 3)
+        return SampleDemand(metrics: metrics, seconds: seconds)
     }
 }
 
@@ -74,18 +75,58 @@ nonisolated struct SampleDemand: Equatable, Sendable {
     let seconds: Int
 }
 
-// All widths are independent of the readings. Drop the last optional
-// metric first, then the primary label. The 20 pt cat always remains.
+nonisolated enum NetworkGap: String, Sendable {
+    case offline = "未连接网络"
+    case recovering = "正在恢复网速读数"
+}
+
+// After the first speed reading, changing networks must not move nearby controls.
+nonisolated enum MenuReading: Identifiable, Sendable {
+    case cpu(Double)
+    case memory(UInt64, MemoryPressure?)
+    case network(Double, Double)
+    case networkGap(NetworkGap)
+
+    var id: SystemMetric {
+        switch self {
+        case .cpu: .cpu
+        case .memory: .memory
+        case .network, .networkGap: .network
+        }
+    }
+
+    init?(_ metric: SystemMetric, sample: SystemSample?, hasShownNetwork: Bool = false) {
+        guard let sample else { return nil }
+        switch metric {
+        case .cpu:
+            guard let cpu = sample.cpu else { return nil }
+            self = .cpu(cpu)
+        case .memory:
+            guard let used = sample.memory else { return nil }
+            self = .memory(used, sample.pressure)
+        case .network:
+            if !sample.offline, let up = sample.upload, let down = sample.download {
+                self = .network(up, down)
+            } else if hasShownNetwork {
+                self = .networkGap(sample.offline ? .offline : .recovering)
+            } else {
+                return nil
+            }
+        }
+    }
+}
+
+// Reserve a stable width per available reading, independent of its value.
 nonisolated struct StatusLayout: Equatable, Sendable {
     var mode: MenuMode
     var metrics: [SystemMetric]
     var shortUnits: Bool
     static let cat: CGFloat = 20
-    static let padding: CGFloat = 12
-    static let gap: CGFloat = 7
+    static let padding: CGFloat = 8
+    static let gap: CGFloat = 5
 
-    init(_ settings: MonitorPreferences, available: CGFloat = .infinity) {
-        mode = settings.iconOnly ? .off : settings.menuMode
+    init(_ settings: MonitorPreferences, available: CGFloat = .infinity, hasHeadline: Bool = true) {
+        mode = settings.iconOnly || !hasHeadline ? .off : settings.menuMode
         metrics = settings.enabled && !settings.iconOnly ? settings.bar : []
         shortUnits = settings.compact
         if width + Self.padding > available { shortUnits = true }
@@ -102,7 +143,7 @@ nonisolated struct StatusLayout: Equatable, Sendable {
         switch metric {
         case .cpu: 36
         case .memory: 58
-        case .network: shortUnits ? 53 : 70
+        case .network: shortUnits ? 51 : 62
         }
     }
 }

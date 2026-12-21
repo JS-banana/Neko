@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import SwiftUI
 
 @main
@@ -96,7 +97,7 @@ struct NekoApp: App {
                 Button("设置…") { delegate.show(.settings) }.keyboardShortcut(",")
             }
             CommandGroup(after: .toolbar) {
-                Button(delegate.model.page == .limits ? "重读本机额度" : "刷新本地用量") { delegate.model.refresh() }
+                Button(delegate.model.page == .limits ? "刷新额度" : "刷新本地用量") { delegate.model.refreshPage() }
                     .keyboardShortcut("r")
                     .disabled(delegate.model.isScanning)
                 Button("菜单栏概览") { delegate.togglePopover() }.keyboardShortcut("m", modifiers: [.command, .shift])
@@ -141,13 +142,13 @@ final class AppModel {
     var menuText: String {
         switch preferences.menuMode {
         case .week:
-            guard let weekly = codexWeek else { return "周待更新" }
+            guard let weekly = codexWeek else { return "" }
             return "周 " + Format.percent(weekly.remaining / 100)
         case .off: return ""
         case .tokens, .cost:
-            guard snapshot.scannedAt != nil else { return scanError == nil ? "读取中" : "读取失败" }
+            guard snapshot.scannedAt != nil else { return "" }
             let usage = today
-            if usage.requests == 0 && (scanError != nil || snapshot.incomplete) { return "待核对" }
+            guard usage.requests > 0, preferences.menuMode != .cost || usage.hasPrice else { return "" }
             return preferences.menuMode == .tokens ? Format.tokens(usage.tokens.total) : Format.cost(usage)
         case .limits:
             let lowest = connections.compactMap { row -> (Agent?, Double)? in
@@ -156,7 +157,7 @@ final class AppModel {
                 else { return nil }
                 return (row.agent, value)
             }.min { $0.1 < $1.1 }
-            guard let lowest else { return "待更新" }
+            guard let lowest else { return "" }
             let prefix =
                 switch lowest.0 {
                 case .claude: "Claude "
@@ -167,15 +168,39 @@ final class AppModel {
             return prefix + Format.percent(lowest.1 / 100)
         }
     }
-    var interval =
-        UserDefaults.standard.object(forKey: "intervalMinutes") == nil
-        ? 1 : UserDefaults.standard.integer(forKey: "intervalMinutes")
-    {
-        didSet {
-            UserDefaults.standard.set(interval, forKey: "intervalMinutes")
-            schedule()
+    var waitingForMenuData: Bool {
+        if isScanning && snapshot.scannedAt == nil { return true }
+        guard !preferences.iconOnly else { return false }
+        switch preferences.menuMode {
+        case .week: return accounts.loading.contains("codex") && codexWeek == nil
+        case .limits: return !accounts.loading.isEmpty && menuText.isEmpty
+        case .tokens, .cost: return isScanning && menuText.isEmpty
+        case .off: return false
         }
     }
+    var interval = (UserDefaults.standard.object(forKey: "intervalMinutes") as? Int) ?? -1 {
+        didSet {
+            guard !Launcher.preview else { return }
+            UserDefaults.standard.set(interval, forKey: "intervalMinutes")
+            if interval != -1 || suspended { schedule() }
+            if interval != 0 { refresh() }
+        }
+    }
+    var watchingFailed = false
+    static let defaultQuotaInterval = 3
+    var quotaInterval =
+        (UserDefaults.standard.object(forKey: "quotaIntervalMinutes") as? Int) ?? AppModel.defaultQuotaInterval
+    {
+        didSet {
+            guard !Launcher.preview else { return }
+            UserDefaults.standard.set(quotaInterval, forKey: "quotaIntervalMinutes")
+            scheduleQuotas()
+        }
+    }
+    var quotaFrequency: String {
+        quotaInterval == 0 ? "仅手动查询" : "每 \(quotaInterval) 分钟自动查询"
+    }
+
     var page: Page = .overview {
         didSet { if page != oldValue { updateClock() } }
     }
@@ -208,7 +233,14 @@ final class AppModel {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var usageTimeZone = TimeZone.current
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var watcher: UsageWatcher?
+    @ObservationIgnored private var pendingChanges = UsageChanges()
+    @ObservationIgnored private var batch: Task<Void, Never>?
     @ObservationIgnored private var displayTimer: Timer?
+    @ObservationIgnored private var quotaTimer: Timer?
+    @ObservationIgnored private var quotaPath: NWPathMonitor?
+    @ObservationIgnored private var online = false
+    @ObservationIgnored private var suspended = false
     var occluded = false
     var showsReadings: Bool { windowVisible && (!occluded || Launcher.preview) }
     var windowVisible = false {
@@ -227,7 +259,7 @@ final class AppModel {
     // including when periodic scanning is off. Never export a mixture of local midnights.
     func updateClock() {
         now = .now
-        guard !Launcher.preview else { return }
+        guard !Launcher.preview, !suspended else { return }
         let zone = TimeZone.current
         if usageTimeZone != zone {
             selection.changeTimeZone(from: usageTimeZone, to: zone)
@@ -236,6 +268,7 @@ final class AppModel {
             snapshot.scannedAt = nil
             refresh()
         }
+        scheduleQuotas()
         displayTimer?.invalidate()
         guard let midnight = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
         var next = connections.compactMap { $0.quota?.nextChange(after: now) }.min() ?? midnight
@@ -251,10 +284,95 @@ final class AppModel {
     }
 
     func start() {
-        updateClock()
+        if interval > 0 { schedule() }
         refresh()
-        schedule()
+        updateClock()
         updates.startIfEnabled()
+    }
+
+    func refreshPage() {
+        if page == .limits {
+            for row in connections where row.canRefresh { queryNow(row.id) }
+        }
+        refresh()
+    }
+
+    func authorizeAndQuery(_ id: String) {
+        guard !accounts.loadFailed, let row = connections.first(where: { $0.id == id }),
+            row.canQuery, !row.paused
+        else { return }
+        accounts.display[id].queryApproved = true
+        if row.local != nil { accounts.display.connect(id) }
+        queryNow(id)
+    }
+
+    func queryNow(_ id: String) {
+        Task {
+            guard let row = connections.first(where: { $0.id == id }), row.canRefresh else { return }
+            await accounts.query(row)
+            updateClock()
+        }
+    }
+
+    private func scheduleQuotas() {
+        quotaTimer?.invalidate()
+        quotaTimer = nil
+        guard !Launcher.preview, !suspended, quotaInterval > 0, connections.contains(where: \.canRefresh) else {
+            quotaPath?.cancel()
+            quotaPath = nil
+            online = false
+            return
+        }
+        if quotaPath == nil {
+            let monitor = NWPathMonitor()
+            quotaPath = monitor
+            monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+                let reachable = path.status == .satisfied
+                Task { @MainActor in
+                    guard let self, let monitor, self.quotaPath === monitor else { return }
+                    self.online = reachable
+                    self.scheduleQuotas()
+                }
+            }
+            monitor.start(queue: .global(qos: .utility))
+        }
+        guard online,
+            let deadline = connections.compactMap({ accounts.nextQuery($0, minutes: quotaInterval) }).min(),
+            deadline < .distantFuture
+        else { return }
+        let timer = Timer(fire: max(deadline, Date.now), interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.queryDueAccounts() }
+        }
+        timer.tolerance = 2
+        RunLoop.main.add(timer, forMode: .common)
+        quotaTimer = timer
+    }
+
+    private func queryDueAccounts() {
+        guard !suspended, online, quotaInterval > 0 else { return }
+        for row in connections {
+            guard let due = accounts.nextQuery(row, minutes: quotaInterval), due <= Date.now else { continue }
+            Task {
+                guard !suspended, online, let current = connections.first(where: { $0.id == row.id }),
+                    let next = accounts.nextQuery(current, minutes: quotaInterval), next <= Date.now
+                else { return }
+                await accounts.query(current, background: true)
+                updateClock()
+            }
+        }
+    }
+
+    func powerChanged(asleep: Bool) {
+        suspended = asleep
+        guard !Launcher.preview else { return }
+        if interval != -1 || asleep { schedule() }
+        if asleep {
+            displayTimer?.invalidate()
+            scheduleQuotas()
+        } else {
+            if interval != 0 { refresh() }
+            updateClock()
+        }
     }
 
     func importCursor(_ url: URL) async throws -> Int {
@@ -267,8 +385,26 @@ final class AppModel {
 
     private func schedule() {
         timer?.invalidate()
-        guard interval > 0 else { return }
-        let timer = Timer(timeInterval: TimeInterval(interval) * 60, repeats: true) { [weak self] _ in
+        watcher = nil
+        batch?.cancel()
+        batch = nil
+        pendingChanges = UsageChanges()
+        watchingFailed = false
+        guard !suspended, interval == -1 || interval > 0 else { return }
+        if interval == -1 {
+            // Establish the app-specific watch root before the first index is built.
+            try? FileManager.default.createDirectory(
+                at: Launcher.folder, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            let locations = UsageLocations(
+                home: FileManager.default.homeDirectoryForCurrentUser, folder: Launcher.folder)
+            watcher = UsageWatcher(locations: locations) { [weak self] changes in
+                Task { @MainActor in self?.enqueue(changes) }
+            }
+            watchingFailed = watcher == nil
+        }
+        let minutes = interval == -1 ? (watchingFailed ? 5 : 30) : interval
+        let timer = Timer(timeInterval: Double(minutes) * 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
         timer.tolerance = 8
@@ -276,8 +412,29 @@ final class AppModel {
         self.timer = timer
     }
 
-    func refresh() {
-        guard !Launcher.preview, !isScanning else { return }
+    // A fixed window starting at the first write bounds the delay even for a busy client.
+    private func enqueue(_ changes: UsageChanges) {
+        guard !suspended, interval == -1 else { return }
+        pendingChanges.merge(changes)
+        guard batch == nil else { return }
+        batch = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard let self else { return }
+            self.batch = nil
+            if !self.isScanning && !self.pendingChanges.isEmpty { self.refresh(changes: self.pendingChanges) }
+        }
+    }
+
+    func refresh(changes: UsageChanges = UsageChanges(full: true)) {
+        guard !Launcher.preview, !suspended else { return }
+        if isScanning {
+            pendingChanges.merge(changes)
+            return
+        }
+        batch?.cancel()
+        batch = nil
+        pendingChanges = UsageChanges()
+        if changes.full && interval == -1 { schedule() }
         isScanning = true
         scanError = nil
         now = Date()
@@ -287,6 +444,9 @@ final class AppModel {
                 isScanning = false
                 scanProgress = nil
                 refreshTask = nil
+                if !suspended && !pendingChanges.isEmpty && batch == nil {
+                    refresh(changes: pendingChanges)
+                }
             }
             do {
                 if Launcher.migrates && !UserDefaults.standard.bool(forKey: LegacyMigration.filesKey) {
@@ -301,17 +461,24 @@ final class AppModel {
                 }
                 // Reconcile changes made while reading files. Coalesce repeated changes
                 // and finish the new pass before enabling export or confirming an import.
+                var pass: UsageChanges? = changes
                 while true {
                     let zone = usageTimeZone
                     let excluded = accounts.excludedIDs
-                    let next = try await index.refresh(excludingQuotas: excluded) { [self] done, total, preview in
+                    let next = try await index.refresh(excludingQuotas: excluded, changes: pass) {
+                        [self] done, total, preview in
                         guard zone == usageTimeZone else { return }
                         scanProgress = Double(done) / Double(total)
                         if let preview, snapshot.scannedAt == nil { snapshot = preview }
                     }
+                    if watcher != nil {
+                        let logs = await index.recentLogs
+                        watcher?.follow(logs)
+                    }
                     if usageTimeZone != TimeZone.current { updateClock() }
                     guard zone == usageTimeZone, excluded == accounts.excludedIDs else {
                         scanProgress = nil
+                        pass = nil
                         continue
                     }
                     snapshot = next
@@ -334,6 +501,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var artwork: StatusArtwork?
     private var blinking: Task<Void, Never>?
     private var blink: CGFloat = 0
+    private var looking: Task<Void, Never>?
+    private var gaze: CGFloat = 0
+    private var loading = false
     private var systemAsleep = false
     private var screenAsleep = false
     private var asleep: Bool { systemAsleep || screenAsleep }
@@ -426,14 +596,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         default: return
         }
         guard wasAsleep != asleep else { return }
+        model.powerChanged(asleep: asleep)
         if asleep {
             blinking?.cancel()
             blink = 0
+            updateEyes()
             model.monitor.configure(nil)
             if popover.isShown { popover.close() }
             renderStatus()
         } else {
-            model.updateClock()
             layoutStatus()
         }
     }
@@ -447,14 +618,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func observeDisplay() {
         let state = withObservationTracking {
             (
-                model.menuText, model.preferences, model.windowVisible, model.page, model.popoverVisible,
-                model.showSystemSettings, model.selectedAccount
+                headline: model.menuText, preferences: model.preferences, visible: model.windowVisible,
+                model.page, model.popoverVisible, model.showSystemSettings, model.selectedAccount,
+                loading: model.waitingForMenuData
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeDisplay() }
         }
-        headline = state.0
-        let policy: NSApplication.ActivationPolicy = state.1.showInDock || state.2 ? .regular : .accessory
+        headline = state.headline
+        loading = state.loading
+        let policy: NSApplication.ActivationPolicy =
+            state.preferences.showInDock || state.visible ? .regular : .accessory
         if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
         layoutStatus()
     }
@@ -480,13 +654,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         // Keep the full reference layout in replays and performance comparisons,
         // even if other apps occupy most of the menu bar on this Mac.
-        let proposed = StatusLayout(model.preferences, available: Launcher.preview ? .infinity : available)
-        let reduced = proposed != StatusLayout(model.preferences)
+        let proposed = StatusLayout(
+            model.preferences, available: Launcher.preview ? .infinity : available,
+            hasHeadline: !headline.isEmpty)
+        let reduced = proposed != StatusLayout(model.preferences, hasHeadline: !headline.isEmpty)
         if model.compactedBySystem != reduced { model.compactedBySystem = reduced }
-        if proposed != currentLayout {
-            currentLayout = proposed
-            item.length = proposed.width + StatusLayout.padding
-        }
+        currentLayout = proposed
+        updateEyes()
         configureSampling()
         renderStatus()
     }
@@ -506,14 +680,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func renderStatus() {
-        guard let button = item?.button else { return }
+        guard let item, let button = item.button else { return }
         let next = StatusArtwork(
-            layout: currentLayout, headline: headline, sample: model.monitor.statusSample, blink: blink)
+            layout: currentLayout, headline: headline, sample: model.monitor.statusSample,
+            hasShownNetwork: model.monitor.hasShownNetwork, blink: blink,
+            gaze: gaze, loading: loading && !asleep)
         guard artwork != next else { return }
+        // Keep sampling configured metrics even while their first reading is missing.
+        if artwork?.layout.width != next.layout.width {
+            item.length = next.layout.width + StatusLayout.padding
+        }
+        let changed =
+            artwork?.headline != next.headline || artwork?.lines != next.lines || artwork?.loading != next.loading
         artwork = next
         let image = next.image(reusing: button.image)
         if button.image !== image { button.image = image } else { button.needsDisplay = true }
-        if blink == 0 { button.setAccessibilityLabel(next.description) }
+        if changed { button.setAccessibilityLabel(next.description) }
+    }
+
+    private func updateEyes() {
+        guard loading, !asleep, !Layout.previewReducedMotion, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            looking?.cancel()
+            looking = nil
+            gaze = 0
+            return
+        }
+        guard looking == nil else { return }
+        looking = Task { [weak self] in
+            try? await Task.sleep(for: Layout.loadingDelay)
+            while !Task.isCancelled {
+                for value: CGFloat in [0.16, 0.5, 0.84, 1, 0.84, 0.5, 0.16, 0] {
+                    guard let self, !Task.isCancelled else { return }
+                    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                        self.looking = nil
+                        self.gaze = 0
+                        self.renderStatus()
+                        return
+                    }
+                    self.gaze = value
+                    self.renderStatus()
+                    try? await Task.sleep(for: .milliseconds(value == 1 || value == 0 ? 520 : 60))
+                }
+            }
+        }
     }
 
     private func blinkOnce() {
@@ -578,7 +788,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         blinking?.cancel()
+        looking?.cancel()
         pendingLayout?.cancel()
+        model.powerChanged(asleep: true)
         model.monitor.configure(nil)
         model.updates.stop()
     }

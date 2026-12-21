@@ -81,19 +81,28 @@ actor SystemCounters {
     // A minute of history must expire during sleep as well as while awake.
     private let origin = ContinuousClock.now
     private var interfaces: [UInt32: String]?
+    private var retryInterfaces = false
 
     func read(_ metrics: Set<SystemMetric>, refreshInterfaces: Bool) -> CounterSnapshot {
-        if !metrics.contains(.network) || refreshInterfaces { interfaces = nil }
-        var changed = false
-        if metrics.contains(.network), interfaces == nil {
-            interfaces = Self.activeInterfaces()
-            changed = true
-        }
         var snapshot = CounterSnapshot(time: origin.duration(to: .now) / .seconds(1))
-        if let interfaces {
-            snapshot.network = Self.traffic(on: interfaces)
-            snapshot.networkChanged = changed
-            if snapshot.network == nil { self.interfaces = nil }
+        if metrics.contains(.network) {
+            if interfaces == nil || refreshInterfaces || retryInterfaces {
+                // Path updates can describe DNS/VPN changes on the same physical interfaces.
+                if let links = Self.activeInterfaces() {
+                    snapshot.networkChanged = interfaces != links
+                    interfaces = links
+                    retryInterfaces = false
+                } else {
+                    retryInterfaces = true
+                }
+            }
+            if let interfaces, !retryInterfaces {
+                snapshot.network = Self.traffic(on: interfaces)
+                retryInterfaces = snapshot.network == nil
+            }
+        } else {
+            interfaces = nil
+            retryInterfaces = false
         }
 
         guard metrics.contains(.cpu) || metrics.contains(.memory) else { return snapshot }
