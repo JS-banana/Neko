@@ -3,6 +3,7 @@
 DerivedData/
 dist/
 .dispatch/
+.agents/
 xcuserdata/
 *.xcuserstate
 *.xcresult
