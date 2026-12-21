@@ -67,8 +67,8 @@ struct MenuPanel: View {
             .menuStyle(.borderlessButton).fixedSize()
             .accessibilityLabel("Neko 设置与更多").help("设置与更多")
             if app.accounts.loadFailed {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(Color(.inkLow)).accessibilityLabel("无法读取账户配置").help("无法读取账户配置")
+                Image(systemName: "person.crop.circle.badge.questionmark")
+                    .foregroundStyle(Color(.muted)).accessibilityLabel("无法读取账户配置").help("无法读取账户配置")
             }
             if app.updates.updateAvailable {
                 Button("查看新版本", systemImage: "arrow.down.circle.fill") { app.updates.check() }
@@ -122,13 +122,7 @@ struct MenuPanel: View {
                     show(.overview)
                 } label: {
                     VStack(alignment: .leading, spacing: Layout.small) {
-                        HStack(spacing: Layout.tiny) {
-                            Text("今日用量").font(Layout.label).foregroundStyle(Color(.muted))
-                            if app.scanError != nil || app.snapshot.incomplete {
-                                Image(systemName: "exclamationmark.triangle")
-                                    .foregroundStyle(Color(.inkLow)).accessibilityLabel("部分记录未更新")
-                            }
-                        }
+                        Text("今日用量").font(Layout.label).foregroundStyle(Color(.muted))
                         HStack(alignment: .lastTextBaseline, spacing: Layout.small) {
                             Image(systemName: "square.stack.3d.up")
                                 .font(Layout.heading).foregroundStyle(Color(.muted)).accessibilityHidden(true)
@@ -208,7 +202,9 @@ private struct PanelSystem: View {
     let open: () -> Void
 
     var body: some View {
-        let readings = metrics.compactMap { MenuReading($0, sample: monitor.latest) }
+        let readings = metrics.compactMap {
+            MenuReading($0, sample: monitor.statusSample, hasShownNetwork: monitor.hasShownNetwork)
+        }
         if !readings.isEmpty {
             Surface(inset: Layout.medium) {
                 HStack(spacing: Layout.small) {
@@ -218,14 +214,8 @@ private struct PanelSystem: View {
                         Button(action: open) {
                             HStack(spacing: Layout.small) {
                                 VStack(alignment: .leading, spacing: Layout.tiny) {
-                                    HStack(spacing: Layout.tiny) {
-                                        Image(systemName: metric.symbol).accessibilityLabel(metric.title)
-                                        if case .memory(_, let pressure?) = reading, pressure != .normal {
-                                            Image(systemName: "exclamationmark.circle.fill")
-                                                .foregroundStyle(Color(.inkLow)).accessibilityLabel(
-                                                    Format.pressure(pressure))
-                                        }
-                                    }.font(Layout.row).foregroundStyle(Color(.muted))
+                                    Image(systemName: metric.symbol).accessibilityLabel(metric.title)
+                                        .font(Layout.row).foregroundStyle(Color(.muted))
                                     switch reading {
                                     case .cpu(let cpu):
                                         Text(cpu.formatted(.number.precision(.fractionLength(0))) + "%").font(
@@ -242,8 +232,13 @@ private struct PanelSystem: View {
                                     case .network(let up, let down):
                                         Text("↑ " + Format.speed(up)).accessibilityLabel("上传 " + Format.speed(up))
                                         Text("↓ " + Format.speed(down)).accessibilityLabel("下载 " + Format.speed(down))
+                                    case .networkGap(let state):
+                                        Image(systemName: state.symbol)
+                                            .font(Layout.heading).foregroundStyle(Color(.muted))
+                                            .frame(height: 32).accessibilityLabel(state.rawValue)
                                     }
                                 }
+                                .frame(minWidth: metric == .network ? 86 : nil, alignment: .leading)
                                 if readings.count == 1, metric == .network {
                                     SystemGraph(monitor: monitor, metric: .network, compact: true).frame(height: 42)
                                 }
@@ -255,10 +250,18 @@ private struct PanelSystem: View {
                             )
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(PressFeedback()).help("查看\(metric.title)趋势")
+                        .buttonStyle(PressFeedback()).help(help(reading))
                     }
                 }
             }
+        }
+    }
+
+    private func help(_ reading: MenuReading) -> String {
+        switch reading {
+        case .memory(_, let pressure?): "内存" + Format.pressure(pressure) + "，查看趋势"
+        case .networkGap(let state): state.rawValue
+        default: "查看\(reading.id.title)趋势"
         }
     }
 }

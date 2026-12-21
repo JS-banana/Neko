@@ -107,7 +107,7 @@ struct LimitsPage: View {
     @ViewBuilder private func list(_ rows: [Connection], width: CGFloat) -> some View {
         if app.accounts.loadFailed {
             ContentUnavailableView(
-                "无法读取账户配置", systemImage: "exclamationmark.triangle",
+                "无法读取账户配置", systemImage: "person.crop.circle.badge.questionmark",
                 description: Text("已保留原配置，请检查本机备份后重新打开 Neko。"))
         } else if rows.isEmpty {
             if app.isScanning {
@@ -257,8 +257,8 @@ private struct AccountDetail: View {
                         .padding(.bottom, Layout.small)
                     }
                     if let error = app.accounts.errors[row.id] {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(Color(.inkLow)).font(Layout.detail)
+                        Label(error, systemImage: "network.slash")
+                            .foregroundStyle(Color(.muted)).font(Layout.detail)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if row.api?.needsLegacyKey == true {

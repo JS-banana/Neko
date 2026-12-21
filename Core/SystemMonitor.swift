@@ -14,7 +14,8 @@ final class SystemMonitor {
     @ObservationIgnored private var previous: CounterSnapshot?
     @ObservationIgnored private var speeds = StatusSpeeds()
     @ObservationIgnored private var networkDisplay = NetworkDisplay()
-    @ObservationIgnored private(set) var statusSample: SystemSample?
+    private(set) var statusSample: SystemSample?
+    private(set) var hasShownNetwork = false
     @ObservationIgnored var onSample: (() -> Void)?
     private let counters = SystemCounters()
     let totalMemory: UInt64
@@ -31,6 +32,7 @@ final class SystemMonitor {
         speeds = StatusSpeeds()
         if next?.metrics.contains(.network) != true {
             networkDisplay = NetworkDisplay()
+            hasShownNetwork = false
             path?.cancel()
             path = nil
         }
@@ -82,10 +84,19 @@ final class SystemMonitor {
         let reading = demand.metrics.contains(.network) ? networkDisplay.reading(point, snapshot: snapshot) : point
         if demand.seconds == 2 && demand.metrics == [.network] {
             guard let value = speeds.consume(snapshot, point: point) else { return }
-            statusSample = value.download == nil ? reading : value
+            // Keep the actual displayed average through a missed sample.
+            if value.download == nil, reading.download != nil { return }
+            publish(value)
         } else {
-            statusSample = reading
+            publish(reading)
         }
+    }
+
+    private func publish(_ reading: SystemSample) {
+        if !hasShownNetwork, reading.upload != nil, reading.download != nil, !reading.offline {
+            hasShownNetwork = true
+        }
+        statusSample = reading
         onSample?()
     }
 
@@ -100,13 +111,17 @@ final class SystemMonitor {
         func preview(_ points: [SystemSample]) {
             guard demand == nil else { return }
             for point in points { append(point) }
-            statusSample = latest
-            onSample?()
+            if let latest { publish(latest) }
+        }
+
+        func previewCounter(_ snapshot: CounterSnapshot, seconds: Int) {
+            guard demand == nil else { return }
+            consume(snapshot, demand: SampleDemand(metrics: [.network], seconds: seconds))
         }
     #endif
 }
 
-// Only bridge a failed counter read in the menu bar. The graph keeps the real gap.
+// Both menu surfaces bridge brief failures. History always keeps the raw gap.
 nonisolated struct NetworkDisplay {
     private var valid: (CounterSnapshot, SystemSample)?
 

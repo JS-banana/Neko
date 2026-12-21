@@ -320,9 +320,9 @@ struct ScanButton: View {
             ZStack {
                 Image(
                     systemName: problem
-                        ? "exclamationmark.triangle" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
+                        ? "folder.badge.questionmark" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
                 )
-                .foregroundStyle(problem ? Color(.inkLow) : Color.primary).opacity(waiting ? 0 : 1)
+                .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting ? 0 : 1)
                 if waiting { ProgressView().controlSize(.small) }
             }
             .frame(width: toolbar ? 20 : 24, height: 24)

@@ -682,7 +682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func renderStatus() {
         guard let item, let button = item.button else { return }
         let next = StatusArtwork(
-            layout: currentLayout, headline: headline, sample: model.monitor.statusSample, blink: blink,
+            layout: currentLayout, headline: headline, sample: model.monitor.statusSample,
+            hasShownNetwork: model.monitor.hasShownNetwork, blink: blink,
             gaze: gaze, loading: loading && !asleep)
         guard artwork != next else { return }
         // Keep sampling configured metrics even while their first reading is missing.

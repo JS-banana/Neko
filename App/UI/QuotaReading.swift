@@ -131,8 +131,8 @@ struct AccountSummary: View {
                     Spacer(minLength: 0)
                     if progress { ProgressView().controlSize(.small) }
                     if compact, let error {
-                        Image(systemName: "exclamationmark.circle")
-                            .foregroundStyle(Color(.inkLow)).help(error).accessibilityLabel(error)
+                        Image(systemName: "network.slash")
+                            .foregroundStyle(Color(.muted)).help(error).accessibilityLabel(error)
                     }
                     if let quota = row.quota, !row.paused, !pinned || quota.isStale(at: now) {
                         if compact && quota.isStale(at: now) {
@@ -212,8 +212,8 @@ struct AccountSummary: View {
                 }
             }
             if !compact, let error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(Layout.detail).foregroundStyle(Color(.inkLow))
+                Label(error, systemImage: "network.slash")
+                    .font(Layout.detail).foregroundStyle(Color(.muted))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -248,6 +248,7 @@ private struct WindowReading: View {
     let paired: Bool
     @Environment(\.nekoReduceMotion) private var reduceMotion
     private var low: Bool { window.remaining < 15 }
+    private var exhausted: Bool { window.remaining == 0 }
     private var ratio: Double { window.remaining / 100 }
     private var percent: String { Format.percent(ratio) }
     private var reset: String { Format.reset(window.reset, now: now) }
@@ -287,15 +288,11 @@ private struct WindowReading: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(window.name)
-        .accessibilityValue("剩余 \(percent)，\(reset)" + (low ? "，额度偏低" : ""))
+        .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : low ? "，额度偏低" : ""))
     }
 
     private var number: some View {
         HStack(alignment: .lastTextBaseline, spacing: 2) {
-            if low {
-                Image(systemName: "exclamationmark.circle.fill").font(Layout.detail)
-                    .accessibilityHidden(true)
-            }
             if prominent {
                 Text(percent.hasSuffix("%") ? String(percent.dropLast()) : percent)
                     .font(compact ? Layout.menuHero : Layout.reading)
@@ -304,7 +301,7 @@ private struct WindowReading: View {
                 Text(percent).font(Layout.value).frame(minWidth: 40, alignment: .trailing)
             }
         }
-        .foregroundStyle(low ? Color(.inkLow) : Color.primary)
+        .foregroundStyle(exhausted ? Color(.inkCritical) : low && style == .number ? Color(.inkLow) : Color.primary)
         .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
         .contentTransition(.identity)
         .reveal(on: window.remaining, reduced: reduceMotion)
@@ -353,7 +350,7 @@ private struct QuotaRing: View, Animatable {
         ZStack {
             Circle().stroke(.primary.opacity(0.09), lineWidth: stroke)
             Circle().trim(from: 0, to: ratio).stroke(
-                low ? Color(.inkLow) : Color.accentColor,
+                low ? Color(.inkAmber) : Color.accentColor,
                 style: StrokeStyle(lineWidth: stroke, lineCap: .round)
             )
             .rotationEffect(.degrees(-90))
@@ -387,7 +384,7 @@ struct QuotaTrack: View, Animatable {
             context.fill(
                 path,
                 with: low
-                    ? .color(Color(.inkLow))
+                    ? .color(Color(.inkAmber))
                     : .linearGradient(
                         Gradient(colors: [Color(.quotaStart), .accentColor]), startPoint: .zero, endPoint: end))
         }.accessibilityHidden(true)

@@ -113,7 +113,7 @@ struct Dashboard: View {
             .background(Color(.canvas))
             .safeAreaInset(edge: .top) {
                 if let warning = app.migrationWarning {
-                    Label(warning, systemImage: "exclamationmark.triangle").padding(Layout.medium)
+                    Label(warning, systemImage: "info.circle").padding(Layout.medium)
                 }
             }
             .navigationTitle(app.page.title)
@@ -188,7 +188,7 @@ struct Dashboard: View {
                             Button {
                                 app.page = .settings
                             } label: {
-                                Label("部分记录未能更新，查看数据来源", systemImage: "exclamationmark.triangle")
+                                Label("部分记录未能更新，查看数据来源", systemImage: "folder.badge.questionmark")
                             }.buttonStyle(.link)
                         }
                         Overview(report: app.report)
@@ -216,7 +216,7 @@ struct Dashboard: View {
     private var empty: some View {
         if let error = app.scanError {
             ContentUnavailableView {
-                Label("扫描未完成", systemImage: "exclamationmark.triangle")
+                Label("扫描未完成", systemImage: "folder.badge.questionmark")
             } description: {
                 Text(error)
             } actions: {
@@ -226,7 +226,7 @@ struct Dashboard: View {
             ProgressView("正在读取本机用量…", value: app.scanProgress).frame(maxWidth: 280)
         } else if app.snapshot.incomplete {
             ContentUnavailableView {
-                Label("未能完整读取用量", systemImage: "exclamationmark.triangle")
+                Label("未能完整读取用量", systemImage: "folder.badge.questionmark")
             } description: {
                 Text("请在设置中查看读取失败的来源和文件权限。")
             } actions: {
@@ -311,7 +311,7 @@ struct ScanStatus: View {
                 ProgressView(value: fraction).controlSize(.small)
                 Text("正在整理记录  \(Format.percent(fraction))")
             } else if app.scanError != nil {
-                Label("更新失败", systemImage: "exclamationmark.circle")
+                Label("更新失败", systemImage: "arrow.clockwise.circle")
             } else if let date = app.snapshot.scannedAt {
                 Label("扫描于 \(Format.clock(date))", systemImage: "checkmark.circle")
                 if !compact, let latest = app.snapshot.sources.values.compactMap(\.latest).max() {

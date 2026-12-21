@@ -112,8 +112,8 @@ struct SettingsPage: View {
                         SwitchRow("自动下载并安装更新", isOn: $updates.install)
                             .disabled(!updates.automatic).frame(minHeight: 44)
                         if let error = updates.error {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(Color(.inkLow)).padding(.bottom, Layout.medium)
+                            Label(error, systemImage: "arrow.down.circle")
+                                .foregroundStyle(Color(.muted)).padding(.bottom, Layout.medium)
                         }
                         Text("通过 GitHub 获取签名清单，不上传用量。开启自动安装后，退出 Neko 时安装已验证的更新。")
                             .font(Layout.detail).foregroundStyle(Color(.muted)).padding(.bottom, Layout.regular)

@@ -332,7 +332,7 @@ struct APIEditor: View {
                     .font(Layout.detail).foregroundStyle(Color(.muted))
             }
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Color(.inkLow))
+                Label(error, systemImage: "key.horizontal").foregroundStyle(Color(.muted))
             }
             HStack {
                 Spacer()

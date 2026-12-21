@@ -75,21 +75,27 @@ nonisolated struct SampleDemand: Equatable, Sendable {
     let seconds: Int
 }
 
-// Both menu surfaces omit incomplete samples. A measured zero is still a reading.
+nonisolated enum NetworkGap: String, Sendable {
+    case offline = "未连接网络"
+    case recovering = "正在恢复网速读数"
+}
+
+// After the first speed reading, changing networks must not move nearby controls.
 nonisolated enum MenuReading: Identifiable, Sendable {
     case cpu(Double)
     case memory(UInt64, MemoryPressure?)
     case network(Double, Double)
+    case networkGap(NetworkGap)
 
     var id: SystemMetric {
         switch self {
         case .cpu: .cpu
         case .memory: .memory
-        case .network: .network
+        case .network, .networkGap: .network
         }
     }
 
-    init?(_ metric: SystemMetric, sample: SystemSample?) {
+    init?(_ metric: SystemMetric, sample: SystemSample?, hasShownNetwork: Bool = false) {
         guard let sample else { return nil }
         switch metric {
         case .cpu:
@@ -99,8 +105,13 @@ nonisolated enum MenuReading: Identifiable, Sendable {
             guard let used = sample.memory else { return nil }
             self = .memory(used, sample.pressure)
         case .network:
-            guard !sample.offline, let up = sample.upload, let down = sample.download else { return nil }
-            self = .network(up, down)
+            if !sample.offline, let up = sample.upload, let down = sample.download {
+                self = .network(up, down)
+            } else if hasShownNetwork {
+                self = .networkGap(sample.offline ? .offline : .recovering)
+            } else {
+                return nil
+            }
         }
     }
 }

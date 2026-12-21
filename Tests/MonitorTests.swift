@@ -44,6 +44,50 @@ struct MonitorTests {
         #expect(MenuReading(.network, sample: SystemSample(time: 4, upload: 1, download: 2, offline: true)) == nil)
     }
 
+    #if DEBUG
+        @Test(arguments: [1, 2])
+        func speedColumnSurvivesMissingSamplesAndInterfaceChanges(seconds: Int) {
+            let monitor = SystemMonitor()
+            func sample(_ time: Double, _ bytes: UInt64?, interface: UInt32 = 1) -> MenuReading? {
+                var snapshot = CounterSnapshot(time: time)
+                if let bytes {
+                    snapshot.network =
+                        interface == 0 ? [:] : [interface: .init(name: "en\(interface)", sent: bytes, received: bytes)]
+                }
+                monitor.previewCounter(snapshot, seconds: seconds)
+                return MenuReading(.network, sample: monitor.statusSample, hasShownNetwork: monitor.hasShownNetwork)
+            }
+            #expect(sample(0, 100) == nil)
+            #expect(sample(2, 300)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            #expect(sample(4, nil)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            #expect(monitor.history.last?.download == nil)
+            #expect(sample(6, 700)?.id == .network)
+            #expect(monitor.statusSample?.upload == 100)
+            guard case .networkGap(.recovering) = sample(8, nil) else {
+                Issue.record("Old speeds must expire without dropping the column")
+                return
+            }
+            #expect(monitor.statusSample?.download == nil)
+            guard case .networkGap(.offline) = sample(10, 0, interface: 0) else {
+                Issue.record("Offline must have its own visual state")
+                return
+            }
+            #expect(sample(12, 800, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == nil)
+            #expect(sample(14, 800, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == 0)
+            #expect(sample(16, 10, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == nil)
+            #expect(sample(18, 210, interface: 2)?.id == .network)
+            #expect(monitor.statusSample?.download == 100)
+            monitor.configure(SampleDemand(metrics: [.network], seconds: seconds))
+            monitor.configure(nil)
+            #expect(!monitor.hasShownNetwork && monitor.statusSample == nil)
+        }
+    #endif
+
     @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
         var preferences = MonitorPreferences()
         let normal = StatusLayout(preferences)
