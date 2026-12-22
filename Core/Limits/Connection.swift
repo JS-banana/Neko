@@ -42,16 +42,30 @@ nonisolated struct AccountOptions: Codable, Equatable, Sendable {
     var removed = false
     var paused = false
     var visible = true
+    // Older versions could hide a service without pausing its queries.
+    var disabled: Bool { paused || !visible || removed }
     var hiddenPeriods: Set<String> = []
+    // A cold start has no in-memory query results. Remember whether a partial
+    // selection still needs a query without persisting the observed quota.
+    var hasSelectedPeriod: Bool?
     var order: [String] = []
     var style = QuotaStyle.bars
 
+    mutating func showPeriod(_ id: String, visible: Bool, windows: [Quota.Window]) {
+        if visible { hiddenPeriods.remove(id) } else { hiddenPeriods.insert(id) }
+        hasSelectedPeriod = windows.contains { !hiddenPeriods.contains($0.id) }
+    }
+
     func ordered(_ windows: [Quota.Window]) -> [Quota.Window] {
-        func rank(_ window: Quota.Window) -> Int {
-            if let index = order.firstIndex(of: window.id) { return index }
-            if window.minutes == 10_080 || window.name.hasSuffix("每周") { return order.count }
-            if window.minutes == 300 || window.name.hasSuffix("5 小时") { return order.count + 1 }
-            return order.count + 2
+        // Keep each model family's short and weekly windows together. Explicit
+        // ordering wins, including when some windows are temporarily absent.
+        func rank(_ window: Quota.Window) -> (Int, String, Int) {
+            if let index = order.firstIndex(of: window.id) { return (index, "", 0) }
+            let group = window.name.range(of: " · ").map { String(window.name[..<$0.lowerBound]) } ?? ""
+            let priority = group.isEmpty || group == "Gemini" ? 0 : 1
+            let short = window.minutes == 300 || window.name == "5 小时" || window.name.hasSuffix(" · 5 小时")
+            let weekly = window.minutes == 10_080 || window.name.hasSuffix("每周")
+            return (order.count + priority, group, short ? 0 : weekly ? 1 : 2)
         }
         return windows.sorted { rank($0) < rank($1) }
     }
@@ -75,11 +89,37 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
     var agent: Agent? { local?.agent ?? (api?.provider == .deepSeek ? .dsh : nil) }
     var title: String { alias ?? service }
-    var paused: Bool { options.paused }
+    var paused: Bool { options.disabled }
     var canQuery: Bool { local?.canQuery == true || (api != nil && api?.needsLegacyKey != true) }
-    var canRefresh: Bool { canQuery && !paused && !options.removed && options.queryApproved == true }
+    var canRefresh: Bool { canQuery && !paused && options.queryApproved == true }
     var needsVerification: Bool {
         conflict || (options.owner != nil && options.owner != quota?.accountFingerprint)
+    }
+
+    // Use configured periods, not current freshness: a missing or expired
+    // observation is precisely when a requested reading needs a refresh.
+    private var wantsWindows: Bool {
+        if let quota { return quota.windows.contains { !options.hiddenPeriods.contains($0.id) } }
+        return options.hasSelectedPeriod
+            ?? (options.hiddenPeriods.isEmpty || options.order.contains { !options.hiddenPeriods.contains($0) })
+    }
+
+    var wantsPopoverQuota: Bool {
+        guard !paused else { return false }
+        guard let quota else { return wantsWindows }
+        return wantsWindows
+            || !quota.balances.isEmpty || quota.balanceLabel != nil || quota.allowances?.isEmpty == false
+    }
+
+    func feedsMenu(_ mode: MenuMode) -> Bool {
+        guard !paused else { return false }
+        switch mode {
+        case .week: return local == .codex
+        case .limits:
+            guard api?.provider != .deepSeek, api?.provider != .bigModel else { return false }
+            return wantsWindows
+        case .tokens, .cost, .off: return false
+        }
     }
 
     func statusQuota(at now: Date) -> Quota? {
@@ -94,7 +134,7 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
 
     func visibleInPopover(at now: Date) -> Bool {
-        guard options.visible, !paused, !conflict, api?.needsLegacyKey != true, let quota else { return false }
+        guard !paused, !conflict, api?.needsLegacyKey != true, let quota else { return false }
         return !windows(at: now, inPopover: true).isEmpty || !quota.activeAllowances(at: now).isEmpty
             || !quota.balances.isEmpty || quota.balanceLabel != nil
     }
@@ -105,7 +145,9 @@ nonisolated struct Connection: Identifiable, Sendable {
 nonisolated struct Connections: Codable, Equatable, Sendable {
     static let defaultsKey = "connections.v1"
     var options: [String: AccountOptions] = [:]
-    var pinned = LocalService.codex.id
+    // Older readers require this field. It no longer affects ordering or size.
+    private var pinned = ""
+    var quotaStyle: QuotaStyle?
 
     static func saved(in defaults: UserDefaults) throws -> Self {
         guard let value = defaults.object(forKey: defaultsKey) else { return Self() }
@@ -119,7 +161,7 @@ nonisolated struct Connections: Codable, Equatable, Sendable {
     }
 
     var excludedIDs: Set<String> {
-        Set(options.compactMap { key, value in value.removed || value.paused ? key : nil })
+        Set(options.compactMap { key, value in value.disabled ? key : nil })
     }
 
     mutating func remove(_ id: String) {
@@ -127,10 +169,15 @@ nonisolated struct Connections: Codable, Equatable, Sendable {
         if pinned == id { pinned = "" }
     }
 
-    mutating func connect(_ id: String) {
+    mutating func setEnabled(_ enabled: Bool, for id: String) {
         self[id].connected = true
+        self[id].paused = !enabled
+        self[id].visible = enabled
+    }
+
+    mutating func connect(_ id: String) {
         self[id].removed = false
-        self[id].paused = false
+        setEnabled(true, for: id)
     }
 
     func rows(local: [Quota], active: [String: Quota], saved: [APIAccount], now: Date) -> [Connection] {
@@ -141,7 +188,7 @@ nonisolated struct Connections: Codable, Equatable, Sendable {
             guard !settings.removed else { continue }
             let snapshot = local.first { $0.id == id }
             let queried = active[id]
-            guard settings.connected || snapshot != nil || queried != nil else { continue }
+            guard settings.connected || settings.disabled || snapshot != nil || queried != nil else { continue }
             var latest = queried ?? snapshot
             var conflict = false
             if let snapshot, let queried, snapshot.observed > queried.observed {
@@ -161,13 +208,21 @@ nonisolated struct Connections: Codable, Equatable, Sendable {
             }
             var row = Connection(id: id, quota: latest, options: settings, conflict: conflict)
             if row.needsVerification {
+                if latest == nil && !settings.hiddenPeriods.isEmpty && settings.hasSelectedPeriod == nil {
+                    row.options.hasSelectedPeriod = settings.order.contains { !settings.hiddenPeriods.contains($0) }
+                }
                 row.options.alias = nil
                 row.options.hiddenPeriods = []
                 row.options.order = []
             }
             result.append(row)
         }
-        return result + saved.map { Connection(id: $0.id, api: $0, quota: active[$0.id], options: self[$0.id]) }
+        result += saved.map { Connection(id: $0.id, api: $0, quota: active[$0.id], options: self[$0.id]) }
+        for i in result.indices {
+            if let quotaStyle { result[i].options.style = quotaStyle }
+            if result[i].paused { result[i].quota = nil }
+        }
+        return result
     }
 }
 

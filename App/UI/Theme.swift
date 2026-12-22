@@ -46,7 +46,8 @@ enum Layout {
     static let value: Font = .system(size: 14, weight: .semibold).monospacedDigit()
     static let cardInset: CGFloat = 18
     static let track: CGFloat = 6
-    static let menuWidth: CGFloat = 366
+    static let menuWidth: CGFloat = 380
+    static let menuCorner: CGFloat = 13
     static let panelInset: CGFloat = 18
     static let menuHero: Font = .system(size: 27, weight: .semibold, design: .rounded)
     static let menuStat: Font = .system(size: 20, weight: .semibold, design: .rounded)
@@ -77,14 +78,6 @@ extension Agent {
         case .workbuddy: Color(.inkLeaf)
         }
     }
-    static func modelMark(_ raw: String) -> Agent? {
-        guard let name = raw.lowercased().split(separator: "/").last else { return nil }
-        if name.hasPrefix("claude-") { return .claude }
-        if name.hasPrefix("deepseek-") { return .dsh }
-        if name.hasPrefix("kimi-") || ["k3", "k3-256k", "k3.1-pro"].contains(String(name)) { return .kimi }
-        return nil
-    }
-
     var logo: ImageResource {
         switch self {
         case .claude: .claudeCode
@@ -99,6 +92,43 @@ extension Agent {
         case .cursor: .cursor
         case .workbuddy: .workBuddy
         }
+    }
+}
+
+struct ModelMark: View {
+    let model: String
+    var size: CGFloat = 14
+
+    // The same client can use several model families, including routed models.
+    private var logo: ImageResource? {
+        guard var name = model.lowercased().split(separator: "/").last else { return nil }
+        if name.hasPrefix("antigravity-") { name.removeFirst("antigravity-".count) }
+        if name.hasPrefix("gpt-") || name.hasPrefix("codex-")
+            || ["o1", "o3", "o4"].contains(name.split(separator: "-").first ?? "")
+        {
+            return .openAI
+        }
+        if name.hasPrefix("claude-") { return .claude }
+        if name.hasPrefix("gemini-") { return .gemini }
+        if name.hasPrefix("deepseek-") { return .deepSeek }
+        if name.hasPrefix("glm-") { return .zhipu }
+        if name.hasPrefix("kimi-") || name == "k3" || name.hasPrefix("k3-") || name.hasPrefix("k3.1-") { return .kimi }
+        if name.hasPrefix("minimax-") { return .minimax }
+        if name.hasPrefix("hy4") || name.hasPrefix("hunyuan-") { return .hunyuan }
+        if name.hasPrefix("qwen") { return .qwen }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let logo {
+                Image(logo).resizable().renderingMode(.template).scaledToFit()
+            } else {
+                Image(systemName: "cpu").font(.system(size: size - 2))
+            }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(Color(.muted)).accessibilityHidden(true)
     }
 }
 
@@ -298,23 +328,36 @@ struct ScanButton: View {
     @State private var completed = false
     var toolbar = false
 
-    private var title: String { app.page == .limits && toolbar ? "刷新额度" : "刷新本地用量" }
-    private var problem: Bool { app.scanError != nil || app.snapshot.incomplete }
+    private var problem: Bool {
+        toolbar && app.page == .overview && (app.scanError != nil || app.snapshot.incomplete)
+    }
+    private var title: String {
+        if problem { return "查看用量异常来源" }
+        return app.refreshTitle
+    }
     private var help: String {
-        var lines = [title + "  ⌘R"]
+        var lines = [problem ? title : title + "  ⌘R"]
+        if problem {
+            if let error = app.scanError { lines.append(error) }
+            let affected = Agent.allCases.filter { app.snapshot.sources[$0]?.incomplete == true }
+            if !affected.isEmpty { lines.append(affected.map(\.title).joined(separator: "、")) }
+            lines.append("刷新本地用量  ⌘R")
+        }
         if toolbar && app.page == .limits { lines.append("重读本机快照并查询已授权的账户") }
         if let time = app.snapshot.scannedAt { lines.append("上次扫描  " + Format.observed(time, now: app.now)) }
         if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
             lines.append("最近用量  " + Format.observed(latest, now: app.now))
         }
-        if let error = app.scanError { lines.append(error) }
-        if app.snapshot.incomplete { lines.append("部分记录未能读取，可在设置中查看数据来源。") }
         return lines.joined(separator: "\n")
     }
 
     var body: some View {
         Button {
-            if toolbar { app.refreshPage() } else { app.refresh() }
+            if problem {
+                app.showUsageSources = true
+                return
+            }
+            app.refreshPage()
             completed = true
         } label: {
             ZStack {
@@ -322,16 +365,16 @@ struct ScanButton: View {
                     systemName: problem
                         ? "folder.badge.questionmark" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
                 )
-                .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting ? 0 : 1)
-                if waiting { ProgressView().controlSize(.small) }
+                .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting && !problem ? 0 : 1)
+                if waiting && !problem { ProgressView().controlSize(.small) }
             }
             .frame(width: toolbar ? 20 : 24, height: 24)
             .contentShape(Rectangle())
         }
-        .disabled(app.isScanning)
+        .disabled(app.isScanning && !problem)
         .help(help)
         .accessibilityLabel(title)
-        .accessibilityValue(app.isScanning ? "正在扫描" : help)
+        .accessibilityValue(app.isScanning && !problem ? "正在扫描" : help)
         .task(id: app.isScanning) {
             if app.isScanning {
                 try? await Task.sleep(for: Layout.loadingDelay)

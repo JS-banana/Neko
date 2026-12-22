@@ -8,7 +8,10 @@ actor UsageIndex {
     private var cachedDays: [DailyUsage]?
     private var zoneID: String?
     private var checkpoint:
-        (entries: [String: UsageStore.Entry], initial: [Agent: SourceStatus], excluded: Set<String>)?
+        (
+            entries: [String: UsageStore.Entry], initial: [Agent: SourceStatus], excluded: Set<String>,
+            failed: [String: Agent]
+        )?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Neko", category: "Index")
 
     init(home: URL, folder: URL) {
@@ -47,11 +50,13 @@ actor UsageIndex {
         var direct: [SourceFile] = []
         var entries: [String: UsageStore.Entry]
         var initial: [Agent: SourceStatus]
+        var failed: [String: Agent] = [:]
         if let changes, !changes.full, let cached = checkpoint, !store.revisionsChanged,
             zone == zoneID, disabled == cached.excluded, previewDays != nil
         {
             entries = cached.entries
             initial = cached.initial
+            failed = cached.failed
             var clients = changes.rescan
             for (url, agent) in changes.files where !clients.contains(agent) {
                 // Only fast-path files previously accepted by the normal discovery rules.
@@ -99,11 +104,16 @@ actor UsageIndex {
         }
         try store.remove(missing)
         for key in missing { entries.removeValue(forKey: key) }
+        if let scope {
+            failed = failed.filter { key, agent in
+                !scope.contains(agent) || keys.contains(key) || sources[agent]?.accessible != true
+            }
+        }
         let useCodex = !disabled.contains("codex")
         let work = files.compactMap { file -> Work? in
             let old = entries[file.key]
-            if useCodex && old?.cursor.deferredQuota == true {
-                return Work(file: file, cursor: nil, replacing: true)
+            if failed.removeValue(forKey: file.key) != nil || (useCodex && old?.cursor.deferredQuota == true) {
+                return Work(file: file, cursor: nil, replacing: old != nil)
             }
             if let old, old.inode == file.inode, old.modified == file.modified, old.size == file.size,
                 old.cursor.cursorCSVStamp == nil || old.cursor.cursorCSVStamp == file.cursorCSV?.stamp
@@ -133,11 +143,26 @@ actor UsageIndex {
             func enqueue(_ item: Work, into group: inout ThrowingTaskGroup<(Work, ParsedFile?), Error>) {
                 group.addTask(priority: .utility) {
                     try Task.checkCancellation()
-                    let result = autoreleasepool {
-                        try? LogParser.parse(item.file, from: item.cursor ?? FileCursor(), collectCodexQuota: useCodex)
+                    do {
+                        let result = try autoreleasepool {
+                            try LogParser.parse(
+                                item.file, from: item.cursor ?? FileCursor(), collectCodexQuota: useCodex)
+                        }
+                        try Task.checkCancellation()
+                        return (item, result)
+                    } catch let failure as SQLite.Failure where failure.canRetryRead && item.file.agent == .agy {
+                        try await Task.sleep(for: .milliseconds(250))
+                        guard let file = SourceFile(item.file.url, agent: .agy), file.size > 0 else {
+                            return (item, nil)
+                        }
+                        let retry = Work(file: file, cursor: nil, replacing: item.replacing)
+                        let result = autoreleasepool { try? AgyDatabase.read(file) }
+                        try Task.checkCancellation()
+                        return (retry, result)
+                    } catch {
+                        try Task.checkCancellation()
+                        return (item, nil)
                     }
-                    try Task.checkCancellation()
-                    return (item, result)
                 }
             }
             for _ in 0..<3 {
@@ -162,7 +187,7 @@ actor UsageIndex {
                         quota = update
                     }
                 } else {
-                    sources[file.agent]?.failed += 1
+                    failed[file.key] = file.agent
                 }
                 completed += 1
                 if let progress, ContinuousClock.now - lastUpdate > .milliseconds(500) {
@@ -178,6 +203,7 @@ actor UsageIndex {
                 }
             }
         }
+        for agent in failed.values { sources[agent]?.failed += 1 }
         for entry in entries.values {
             sources[entry.agent]?.skippedLines += entry.cursor.skipped
             if let latest = entry.cursor.latest, latest > (sources[entry.agent]?.latest ?? .distantPast) {
@@ -196,9 +222,7 @@ actor UsageIndex {
             days = try store.days()
         }
         cachedDays = days
-        if !sources.values.contains(where: { $0.failed > 0 }) {
-            checkpoint = (entries, initial, disabled)
-        }
+        checkpoint = (entries, initial, disabled, failed)
         zoneID = zone
         if useCodex { quota = entries.values.compactMap(\.cursor.quota).max { $0.observed < $1.observed } }
         let elapsed = String(describing: ContinuousClock.now - start)

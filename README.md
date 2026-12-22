@@ -30,7 +30,8 @@
 Neko reads usage records on your Mac from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, Neko detects [cached exports](docs/SOURCES.md#导入-cursor) or you can import a CSV or JSON file under **Settings → Local Usage** (设置 → 本机用量).
 
 - **Smart refresh.** Neko batches file changes, updates usage incrementally, and checks all sources every 30 minutes. You can also choose a fixed interval or manual refresh.
-- **Breakdowns & trends.** Filter by date range and tool, compare models, and export the filtered results to CSV. Explore 30-day trends and a 365-day activity heatmap.
+- **Scan issues.** If a file can’t be read, Neko keeps its last indexed usage. Click the amber folder in the dashboard toolbar to see which sources need attention and retry. Press ⌘R to refresh directly.
+- **Breakdowns & trends.** The dashboard opens on today’s usage. Each tool lists its models, requests, costs, and tokens. Click Today to return from another date range without clearing the tool filter. Export the current selection to CSV. Explore 30-day trends and a 365-day activity heatmap.
 - **API-equivalent costs.** Neko uses recorded costs where available and estimates the rest at public API rates. Your subscription bill may differ.
 - **Token breakdown.** Compare input, output, cache reads, cache writes, and reasoning tokens, and check your cache hit rate.
 
@@ -44,7 +45,13 @@ Neko reads usage records on your Mac from Claude Code, Codex, Antigravity CLI, P
   <sub>Glances sideways while scanning · Blinks back on click · Respects Reduce Motion</sub>
 </p>
 
-Click the cat to see today’s usage, active quotas, and system activity. Click a reading for details. To connect a service, open **Quotas → ＋** (额度 → ＋) in the main window.
+Click the cat to see system activity, quotas, today’s usage, and a seven-day trend. Click Neko to reopen your last page, or the chart button to open today’s dashboard. Refresh reloads local records and checks the approved quotas needed in the popover.
+
+- **Quotas.** One card groups all services. Five-hour windows appear before weekly limits within each group, unless you’ve set a custom order.
+- **Today and the last seven days.** See today’s token breakdown, costs, and models by tool. Switch between tokens and costs. The chart labels the highest point. Hover for daily values or click a day to see details. Collapse either card independently.
+- **Menu bar settings.** Choose readings, system sampling, and quota style in **Settings → Menu Bar** (设置 → 菜单栏). Network sampling continues every two seconds when space is tight. Speeds reappear when space returns.
+
+Connect a service in **Quotas → ＋** (额度 → ＋). Select and reorder the periods shown in the popover for each service. Turning off **Show Quota** (显示额度) pauses quota collection and both manual and automatic queries. Local usage tracking continues and previous approvals are retained.
 
 - **Subscription quotas.** Read local snapshots from Codex, Claude Code, Claude HUD, and Antigravity CLI. With your approval, Neko can also check the current account through the official Codex or Antigravity CLI.
 - **API balances & plans.** Check DeepSeek and GLM balances, GLM Coding Plan limits, or a compatible HTTPS endpoint. DeepSeek and GLM can use a key you enter or a supported environment variable visible to Neko.
@@ -58,7 +65,7 @@ Click the cat to see today’s usage, active quotas, and system activity. Click 
 ## Local-first & private
 
 - **Local usage history.** Neko requires no account and has no telemetry or cloud sync. The local index excludes conversation text. System readings stay in memory.
-- **Quota checks.** Local usage refresh works offline. Once you approve a connection, Neko checks the quota or balance immediately, then every 3 minutes by default. Choose a different interval or manual refresh in **Settings → Online Quota Refresh** (设置 → 联网额度刷新). A one-time check grants no background access. Neko does not read other clients’ credential stores.
+- **Quota checks.** Local usage refresh works offline. Neko checks a connection when you approve it. Only quotas needed for persistent menu bar readings refresh periodically, every 3 minutes by default. Opening the popover or Quotas page checks the relevant services once and reuses results less than a minute old. Quota queries and system sampling pause during screen lock, user switching, and sleep. Choose a different interval or manual refresh in **Settings → Online Quota Refresh** (设置 → 联网额度刷新). A one-time check grants no background access. Neko does not read other clients’ credential stores.
 - **Keychain keys & signed updates.** API keys live in macOS Keychain and are sent only to your chosen HTTPS endpoint. Signed update checks against GitHub are on by default with automatic install off (**Settings → Software Update**, 设置 → 软件更新).
 
 ## Install

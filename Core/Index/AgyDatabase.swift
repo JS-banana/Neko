@@ -1,11 +1,20 @@
 import Foundation
+import SQLite3
 
 nonisolated enum AgyDatabase {
     // gen_metadata.#1.#4 is ModelUsageStats. Field 1 selects a model, not input.
     // The joined step has the wall-clock time when the generation lacks one.
     static func read(_ file: SourceFile) throws -> ParsedFile {
-        let db = try SQLite(file.url, readOnly: true)
+        do {
+            return try read(file, from: SQLite(file.url, readOnly: true))
+        } catch let error as SQLite.Failure where error.code == SQLITE_CANTOPEN {
+            return try read(file, from: SQLite(checkpointedWAL: file))
+        }
+    }
+
+    private static func read(_ file: SourceFile, from db: SQLite) throws -> ParsedFile {
         try db.execute("BEGIN")
+        let rows = try db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx")
         var byResponse: [Data: Date] = [:]
         var byIndex: [Int: Date] = [:]
         var checkpoints: [(Date, Fields)] = []
@@ -28,7 +37,6 @@ nonisolated enum AgyDatabase {
             created = Fields(meta.blob(0)).child(2).date
         }
 
-        let rows = try db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx")
         var result = ParsedFile(cursor: FileCursor())
         var models: [Data: String] = [:]
         var namesByNumber: [Int: Set<String>] = [:]

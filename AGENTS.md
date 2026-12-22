@@ -6,7 +6,7 @@
 | --- | --- |
 | 用量、计价 | [数据口径](docs/SOURCES.md) · [索引一致性](docs/ARCHITECTURE.md#索引一致性)。改计量语义核对 `LogParser.revision`，调价核对 `RateCard.revision`、历史重算并跑 `make prices` |
 | 账户、额度 | [授权与周期](docs/SOURCES.md#账户及周期)。Codex、agy 主动查询须在额度页确认；单次查询不授权后台刷新 |
-| 界面、采样 | [验证范围](docs/ARCHITECTURE.md#构建与复核)。界面跑 `make previews`、`make motion`，在开发版实测交互与辅助功能；采样跑 `make measure` |
+| 界面、采样 | [验证范围](docs/ARCHITECTURE.md#构建与复核)。界面跑 `make previews`、`make motion`，用开发版的 `NEKO_PREVIEWS=interactive` 合成数据模式实测交互与辅助功能；采样跑 `make measure` |
 | 存储、迁移 | [身份与回退](docs/ARCHITECTURE.md#身份存储与回退)。保留导入、快照和旧数据 |
 | 打包、签名、发布 | [发布与恢复](docs/UPDATES.md)。公开版本看 [Latest](https://github.com/JS-banana/Neko/releases/latest)，不从源码或草稿推断 |
 

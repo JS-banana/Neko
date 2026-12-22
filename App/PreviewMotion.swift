@@ -198,11 +198,11 @@
             try await pause(400, "ready")
             try await PreviewRecorder().record(window: window, to: directory.appending(path: "window-\(mode).mp4")) {
                 try await pause(520, "ring")
-                model.accounts.display["codex"].style = .ring
+                model.accounts.display.quotaStyle = .ring
                 try await pause(650, "number")
-                model.accounts.display["codex"].style = .number
+                model.accounts.display.quotaStyle = .number
                 try await pause(450, "bars")
-                model.accounts.display["codex"].style = .bars
+                model.accounts.display.quotaStyle = .bars
                 try await pause(480, "refresh")
                 await model.accounts.read("codex") {
                     try await pause(390, "success")
@@ -225,6 +225,10 @@
                 model.selectedAccount = nil
                 try await pause(620, "overview")
                 model.page = .overview
+                try await pause(500, "source unavailable")
+                model.snapshot.sources[.agy]?.failed = 2
+                try await pause(620, "source recovered")
+                model.snapshot.sources[.agy]?.failed = 0
                 try await pause(720, "monthly trend")
                 model.selection.trendPeriod = .week
                 try await pause(500, "restore trend")

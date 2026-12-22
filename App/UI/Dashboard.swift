@@ -167,6 +167,7 @@ struct Dashboard: View {
         }
         .onAppear { app.openWindow = openWindow }
         .sheet(isPresented: Bindable(app).showSystemSettings) { MonitorSettings().environment(app) }
+        .sheet(isPresented: Bindable(app).showUsageSources) { UsageSources().environment(app) }
         .alert("导出失败", isPresented: $exportFailed) {
             Button("好", role: .cancel) {}
         } message: {
@@ -184,13 +185,6 @@ struct Dashboard: View {
                         if app.snapshot.scannedAt == nil && app.isScanning {
                             ProgressView("正在整理本机历史，当前显示最近的记录。", value: app.scanProgress)
                         }
-                        if app.scanError != nil || app.snapshot.incomplete {
-                            Button {
-                                app.page = .settings
-                            } label: {
-                                Label("部分记录未能更新，查看数据来源", systemImage: "folder.badge.questionmark")
-                            }.buttonStyle(.link)
-                        }
                         Overview(report: app.report)
                     }
                     .frame(maxWidth: Layout.maxDetail)
@@ -205,8 +199,8 @@ struct Dashboard: View {
                 .onChange(of: app.selection.focus) {
                     reader.scrollTo("summary", anchor: .top)
                 }
-                .onChange(of: app.selection.fromActivity) {
-                    if !app.selection.fromActivity { reader.scrollTo("activity", anchor: .top) }
+                .onChange(of: app.selection.activityReturns) {
+                    reader.scrollTo("activity", anchor: .top)
                 }
             }
         }
@@ -228,17 +222,17 @@ struct Dashboard: View {
             ContentUnavailableView {
                 Label("未能完整读取用量", systemImage: "folder.badge.questionmark")
             } description: {
-                Text("请在设置中查看读取失败的来源和文件权限。")
+                Text("查看受影响的客户端，检查文件权限或重新扫描。")
             } actions: {
-                Button("查看数据来源") { app.page = .settings }
+                Button("查看数据来源") { app.showUsageSources = true }
             }
         } else {
             ContentUnavailableView {
                 Label("尚无用量记录", systemImage: "chart.bar.xaxis")
             } description: {
-                Text("在设置里查看支持的客户端和本机数据目录。")
+                Text("查看支持的客户端和本机数据目录。")
             } actions: {
-                Button("查看数据来源") { app.page = .settings }
+                Button("查看数据来源") { app.showUsageSources = true }
             }
         }
     }
@@ -310,8 +304,10 @@ struct ScanStatus: View {
             if let fraction = app.scanProgress, app.isScanning, app.snapshot.scannedAt == nil {
                 ProgressView(value: fraction).controlSize(.small)
                 Text("正在整理记录  \(Format.percent(fraction))")
-            } else if app.scanError != nil {
-                Label("更新失败", systemImage: "arrow.clockwise.circle")
+            } else if let error = app.scanError {
+                Label(error, systemImage: "folder.badge.questionmark")
+            } else if app.snapshot.incomplete {
+                Label("部分来源未能完整读取", systemImage: "folder.badge.questionmark")
             } else if let date = app.snapshot.scannedAt {
                 Label("扫描于 \(Format.clock(date))", systemImage: "checkmark.circle")
                 if !compact, let latest = app.snapshot.sources.values.compactMap(\.latest).max() {

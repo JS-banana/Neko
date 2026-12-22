@@ -123,7 +123,9 @@ nonisolated struct UsageLocations: Sendable {
                 else { return }
             case .agy:
                 guard
-                    (file.hasPrefix("conversations/") && file.hasSuffix(".db"))
+                    (file.hasPrefix("conversations/")
+                        && (file.hasSuffix(".db")
+                            || (structural && (file.hasSuffix(".db-shm") || file.hasSuffix(".db-journal")))))
                         || (file.hasPrefix("brain/") && file.hasSuffix("/.system_generated/logs/transcript.jsonl"))
                         || (directory && structural)
                 else { return }

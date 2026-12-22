@@ -3,6 +3,117 @@ import Foundation
 import Testing
 
 extension UsageTests {
+    private func checkpointedAgyImage(in home: URL) throws -> Data {
+        let writer = home.appending(path: "writer.db")
+        do {
+            let db = try SQLite(writer)
+            try db.execute(
+                """
+                CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY,data BLOB);
+                CREATE TABLE trajectory_metadata_blob(data BLOB);
+                INSERT INTO trajectory_metadata_blob VALUES (X'12060880A4A7DA06');
+                INSERT INTO gen_metadata VALUES (1,X'0A11220F08FD0A1002180A2003281948065004');
+                PRAGMA wal_checkpoint(TRUNCATE);
+                """)
+        }
+        return try Data(contentsOf: writer)
+    }
+
+    @Test func checkpointedAgyDatabaseWithoutSidecarsIsReadWithoutChangingIt() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = try log("", in: home, path: ".gemini/antigravity-cli/conversations/offline.db")
+        let original = try checkpointedAgyImage(in: home)
+        try original.write(to: url)
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let first = try await index.refresh()
+        #expect(!first.incomplete)
+        #expect(first.days.totalUsage.tokens.total == 40)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path) == ["offline.db"])
+
+        let live = try SQLite(url)
+        try live.execute(
+            "PRAGMA wal_autocheckpoint=0; INSERT INTO gen_metadata SELECT 2,data FROM gen_metadata WHERE idx=1")
+        let active = try #require(SourceFile(url, agent: .agy))
+        #expect(throws: SQLite.Failure.self) { try SQLite(checkpointedWAL: active) }
+        let changed = try await index.refresh(changes: UsageChanges(rescan: [.agy]))
+        #expect(changed.days.totalUsage.tokens.total == 80)
+        #expect(!changed.incomplete)
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == changed.days)
+        withExtendedLifetime(live) {}
+    }
+
+    @Test func agyResumesAfterSidecarRemovalAndRejectsReplacedFiles() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let url = try log("", in: home, path: ".gemini/antigravity-cli/conversations/rotating.db")
+        let data = try checkpointedAgyImage(in: home)
+        try data.write(to: url)
+        let initial = try #require(SourceFile(url, agent: .agy))
+        let fm = FileManager.default
+        let routes = UsageLocations(home: home, folder: home.appending(path: "index"))
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let sidecar = URL(filePath: url.path + suffix)
+            try fm.createSymbolicLink(at: sidecar, withDestinationURL: home.appending(path: "missing"))
+            #expect(throws: SQLite.Failure.self) { try SQLite(checkpointedWAL: initial) }
+            try fm.removeItem(at: sidecar)
+            var changes = UsageChanges()
+            routes.record(sidecar.path, flags: UInt32(kFSEventStreamEventFlagItemModified), in: &changes)
+            if suffix != "-wal" { #expect(changes.isEmpty) }
+            routes.record(sidecar.path, flags: UInt32(kFSEventStreamEventFlagItemRemoved), in: &changes)
+            #expect(changes.rescan == [.agy] && !changes.full)
+        }
+        try data.write(to: url, options: .atomic)
+        #expect(throws: SQLite.Failure.self) { try SQLite(checkpointedWAL: initial) }
+        let shm = URL(filePath: url.path + "-shm")
+        try Data().write(to: shm)
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let pending = try await index.refresh()
+        #expect(pending.sources[.agy]?.failed == 1 && pending.days.isEmpty)
+        try fm.removeItem(at: shm)
+        var removal = UsageChanges()
+        routes.record(shm.path, flags: UInt32(kFSEventStreamEventFlagItemRemoved), in: &removal)
+        let snapshot = try await index.refresh(changes: removal)
+        #expect(!snapshot.incomplete && snapshot.days.totalUsage.tokens.total == 40)
+        #expect(try Data(contentsOf: url) == data)
+    }
+
+    @Test func brokenDatabasePreservesUsageAndDoesNotBroadenUnrelatedScans() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let dbURL = try log("", in: home, path: ".gemini/antigravity-cli/conversations/test.db")
+        let original = try checkpointedAgyImage(in: home)
+        try original.write(to: dbURL)
+        let first = try await index.refresh()
+        #expect(first.days.totalUsage.requests == 1)
+        try Data("broken".utf8).write(to: dbURL, options: .atomic)
+        let problem = try await index.refresh(changes: UsageChanges(rescan: [.agy]))
+        #expect(problem.days == first.days && problem.sources[.agy]?.failed == 1)
+        let row =
+            #"{"type":"token_usage_record","timestamp":"2026-12-18T12:02:10Z","payload":{"response_id":"new","model":"gpt-5.4","usage":{"input_tokens":4,"output_tokens":2}}}"#
+        try log(row, in: home, path: ".codex/sessions/new.jsonl")
+        let unrelated = try await index.refresh(changes: UsageChanges(snapshots: true))
+        #expect(unrelated.days == first.days && unrelated.sources[.agy]?.failed == 1)
+        let codex = try await index.refresh(changes: UsageChanges(rescan: [.codex]))
+        #expect(codex.days.totalUsage.requests == 2 && codex.sources[.agy]?.failed == 1)
+        try original.write(to: dbURL, options: .atomic)
+        let recovered = try await index.refresh(changes: UsageChanges(rescan: [.agy]))
+        #expect(!recovered.incomplete)
+        #expect(recovered.days == codex.days)
+        try Data("broken again".utf8).write(to: dbURL, options: .atomic)
+        #expect(try await index.refresh(changes: UsageChanges(rescan: [.agy])).incomplete)
+        try FileManager.default.removeItem(at: dbURL)
+        let removed = try await index.refresh(changes: UsageChanges(rescan: [.agy]))
+        #expect(!removed.incomplete && removed.days.totalUsage.requests == 1)
+        #expect(try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh().days == removed.days)
+    }
+
     @Test func partialLogUpdatesAndRotationKeepUnrelatedClientsAndMatchAColdBuild() async throws {
         let home = try temporaryHome().resolvingSymlinksInPath()
         defer { try? FileManager.default.removeItem(at: home) }

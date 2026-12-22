@@ -3,6 +3,14 @@ import Observation
 
 @MainActor @Observable
 final class Accounts {
+    @ObservationIgnored private var requests: [String: Task<Void, Never>] = [:]
+    private(set) var suspended = false
+
+    func setSuspended(_ value: Bool) {
+        suspended = value
+        if value { for task in requests.values { task.cancel() } }
+    }
+
     private let defaults: UserDefaults?
     private let client: any APIAccountClient
     private var agyNextCheck = Date.distantPast
@@ -17,6 +25,12 @@ final class Accounts {
         didSet {
             if !loadFailed, display != oldValue, let encoded = try? JSONEncoder().encode(display) {
                 defaults?.set(encoded, forKey: Connections.defaultsKey)
+                for (id, task) in requests
+                where display[id].disabled
+                    || (oldValue[id].queryApproved == true && display[id].queryApproved != true)
+                {
+                    task.cancel()
+                }
             }
         }
     }
@@ -122,10 +136,22 @@ final class Accounts {
         }
     }
 
+    // An opening is a one-shot deadline, never a second polling interval.
+    func deadline(_ row: Connection, minutes: Int, menu: MenuMode, panelOpened: Date?, limitsOpened: Date?) -> Date? {
+        guard let due = nextQuery(row, minutes: minutes) else { return nil }
+        let opened = [limitsOpened, row.wantsPopoverQuota ? panelOpened : nil].compactMap { $0 }.max()
+        if let opened, let onOpen = nextQuery(row, minutes: 1), onOpen <= opened {
+            return onOpen
+        }
+        return row.feedsMenu(menu) ? due : nil
+    }
+
     // The server's observation time and reset date share one deadline with the global cadence.
     func nextQuery(_ row: Connection, minutes: Int) -> Date? {
         let id = row.id
-        guard minutes > 0, !loadFailed, row.canRefresh, !loading.contains(id) else { return nil }
+        guard minutes > 0, !suspended, !loadFailed, row.canRefresh, !display[id].disabled, !loading.contains(id),
+            requests[id] == nil
+        else { return nil }
         if let retry = retries[id] { return retry.date }
         let floor = row.local == .agy ? agyNextCheck : Date.distantPast
         guard let quota = row.quota else { return floor }
@@ -143,36 +169,49 @@ final class Accounts {
 
     func query(_ connection: Connection, mode: Query) async {
         let id = connection.id
-        guard defaults != nil, !loadFailed, !loading.contains(id), !display.excludedIDs.contains(id),
+        guard defaults != nil, !suspended, !Task.isCancelled, requests[id] == nil,
+            !loadFailed, !loading.contains(id), !display[id].disabled,
             connection.canQuery, mode == .once || (connection.canRefresh && display[id].queryApproved == true)
         else { return }
-        if let api = connection.api {
-            guard saved.contains(api) else { return }
-            await read(id) { try await self.client.query(api, background: mode == .scheduled) }
-        } else if connection.local == .codex {
-            await read(connection.id) { try await CodexAccount.query() }
-        } else if connection.local == .agy {
-            guard agyNextCheck <= .now else {
-                errors[connection.id] = "刚刚查询过，请至少间隔一分钟。"
-                return
+        if let api = connection.api, !saved.contains(api) { return }
+        let task = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            if connection.local == .agy {
+                guard self.agyNextCheck <= .now else {
+                    self.errors[id] = "刚刚查询过，请至少间隔一分钟。"
+                    return
+                }
+                self.agyNextCheck = Date.now.addingTimeInterval(60)
             }
-            agyNextCheck = Date.now.addingTimeInterval(60)
-            await read(connection.id) { try await Antigravity.query() }
+            await self.read(id) {
+                if let api = connection.api {
+                    return try await self.client.query(api, background: mode == .scheduled)
+                }
+                if connection.local == .codex { return try await CodexAccount.query() }
+                return try await Antigravity.query()
+            }
+        }
+        requests[id] = task
+        defer { requests[id] = nil }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 
     func read(_ id: String, operation: () async throws -> Quota) async {
-        guard !display.excludedIDs.contains(id), loading.insert(id).inserted else { return }
+        guard !suspended, !Task.isCancelled, !display[id].disabled, loading.insert(id).inserted else { return }
         defer { loading.remove(id) }
-        errors[id] = nil
         do {
             let value = try await operation()
             guard value.id == id, value.hasData else { throw QuotaError.schema }
-            guard !display.excludedIDs.contains(id) else { return }
+            guard !Task.isCancelled, !suspended, !display[id].disabled else { return }
             if let identity = value.accountFingerprint {
                 var settings = display[id]
                 if let old = settings.owner, identity != old {
                     settings.hiddenPeriods = []
+                    settings.hasSelectedPeriod = nil
                     settings.order = []
                     settings.alias = nil
                 }
@@ -180,11 +219,12 @@ final class Accounts {
                 settings.identityInvalidatedAt = nil
                 display[id] = settings
             }
+            errors[id] = nil
             latest[id] = value
             completed[id] = .now
             retries[id] = nil
         } catch {
-            guard !display.excludedIDs.contains(id) else { return }
+            guard !Task.isCancelled, !suspended, !display[id].disabled else { return }
             let count = min(6, (retries[id]?.count ?? 0) + 1)
             let delay = min(1800, 60 * (1 << (count - 1)))
             var retry = Date.now.addingTimeInterval(TimeInterval(delay))

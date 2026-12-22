@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension Metric {
+    func orderedModels(_ models: [String: Usage]) -> [String] {
+        models.keys.sorted {
+            let a = value(models[$0]!), b = value(models[$1]!)
+            return a == b ? $0 < $1 : a > b
+        }
+    }
+}
+
 struct Breakdown: View {
     private struct Row: Identifiable {
         let id: String
@@ -11,9 +20,7 @@ struct Breakdown: View {
     let rows: [DailyUsage]
     let metric: Metric
     var client: Agent?
-    @Environment(\.nekoReduceMotion) private var reduceMotion
     @Environment(AppModel.self) private var app
-    @State private var expanded: Set<String> = []
 
     private var models: Bool { app.selection.byModel || client != nil }
     private var groupedRows: [Row] {
@@ -39,127 +46,100 @@ struct Breakdown: View {
                     if row.id != groups.first?.id { Divider().padding(.leading, 64).padding(.trailing, Layout.large) }
                     let hasShare = total > 0 && (metric == .tokens || row.usage.hasPrice)
                     let share = hasShare ? metric.value(row.usage) / total : 0
-                    let isOpen = expanded.contains(row.id)
-                    VStack(spacing: 0) {
-                        Button {
-                            withAnimation(reduceMotion ? nil : isOpen ? Layout.ease : Layout.expand) {
-                                if isOpen { expanded.remove(row.id) } else { expanded.insert(row.id) }
+                    VStack(alignment: .leading, spacing: Layout.medium) {
+                        HStack(spacing: Layout.medium) {
+                            if models {
+                                ModelMark(model: row.id, size: Layout.symbol)
+                                    .frame(width: Layout.iconTile)
+                            } else {
+                                MarkTile(agent: row.agent)
                             }
-                        } label: {
-                            HStack(spacing: Layout.medium) {
-                                MarkTile(agent: models ? Agent.modelMark(row.id) : row.agent)
-                                VStack(alignment: .leading, spacing: Layout.medium) {
-                                    HStack(spacing: Layout.small) {
-                                        Text(row.id).font(Layout.value).lineLimit(1).truncationMode(.middle)
-                                        if hasShare {
-                                            Text(Format.percent(share)).font(Layout.detail)
-                                                .monospacedDigit().foregroundStyle(Color(.muted))
-                                                .fixedSize()
-                                        }
-                                    }
-                                    if hasShare {
-                                        GeometryReader { geometry in
-                                            Capsule().fill(.primary.opacity(0.09))
-                                                .overlay(alignment: .leading) {
-                                                    Capsule().fill(row.agent?.tint ?? Color.accentColor)
-                                                        .frame(width: geometry.size.width * min(1, max(0, share)))
-                                                }
-                                        }.frame(height: 5).accessibilityHidden(true)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                values(row.usage)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(.muted))
-                                    .rotationEffect(.degrees(isOpen ? 90 : 0))
-                                    .frame(width: Layout.medium)
-                            }
-                            .padding(.horizontal, Layout.large)
-                            .frame(minHeight: 78)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressFeedback(corner: Layout.corner))
-                        .help("\(row.id) · \(Format.requests(row.usage)) · \(row.usage.tokens.total.formatted()) Token")
-                        .accessibilityValue((isOpen ? "已展开" : "已折叠") + "，" + Format.requests(row.usage))
-                        if isOpen {
                             VStack(alignment: .leading, spacing: Layout.medium) {
-                                if !models, let agent = row.agent {
-                                    Button("只看 \(agent.title)", systemImage: "line.3.horizontal.decrease.circle") {
-                                        app.selection.client = agent
-                                    }.buttonStyle(.link).padding(.leading, Layout.inset)
+                                HStack(spacing: Layout.small) {
+                                    Text(row.id).font(Layout.value).lineLimit(1).truncationMode(.middle)
+                                    if hasShare {
+                                        Text(Format.percent(share)).font(Layout.detail)
+                                            .monospacedDigit().foregroundStyle(Color(.muted))
+                                            .fixedSize()
+                                    }
                                 }
-                                if models {
-                                    VStack(alignment: .leading, spacing: Layout.medium) {
-                                        HStack {
-                                            Text("\(row.usage.tokens.total.formatted()) Token").textSelection(.enabled)
-                                            Spacer()
-                                            PricingButton(rows: row.children) {
-                                                Label("费用明细", systemImage: "info.circle").foregroundStyle(
-                                                    Color.accentColor)
+                                if hasShare {
+                                    GeometryReader { geometry in
+                                        Capsule().fill(.primary.opacity(0.09))
+                                            .overlay(alignment: .leading) {
+                                                Capsule().fill(row.agent?.tint ?? Color.accentColor)
+                                                    .frame(width: geometry.size.width * min(1, max(0, share)))
                                             }
-                                        }.foregroundStyle(Color(.muted)).font(Layout.detail)
-                                        if row.agent == nil {
-                                            let clients = Dictionary(grouping: row.children, by: \.agent)
-                                            ForEach(Agent.allCases) { agent in
-                                                if let items = clients[agent] {
-                                                    let usage = items.totalUsage
-                                                    PricingButton(rows: items) {
-                                                        HStack(spacing: Layout.small) {
-                                                            AgentMark(agent: agent, size: Layout.compactSymbol)
-                                                            Text(agent.title)
-                                                            Spacer()
-                                                            values(usage, detail: true)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        TokenComposition(tokens: row.usage.tokens)
-                                    }.padding(.leading, Layout.inset)
-                                } else {
-                                    let models = Dictionary(grouping: row.children, by: \.model)
-                                    let totals = models.mapValues(\.totalUsage)
-                                    ForEach(
-                                        models.keys.sorted(by: {
-                                            let a = metric.value(totals[$0]!), b = metric.value(totals[$1]!)
-                                            return a == b ? $0 < $1 : a > b
-                                        }),
-                                        id: \.self
-                                    ) { name in
-                                        if let usage = totals[name], let children = models[name] {
-                                            PricingButton(rows: children) {
-                                                HStack(spacing: Layout.medium) {
-                                                    Text(name).font(.system(.callout, design: .monospaced))
-                                                        .lineLimit(1).truncationMode(.middle)
-                                                    Spacer(minLength: 0)
-                                                    Text(
-                                                        "\(usage.requests.formatted()) "
-                                                            + (usage.aggregates > 0 ? "条" : "次")
-                                                    ).font(Layout.detail)
+                                    }.frame(height: 5).accessibilityHidden(true)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            values(row.usage)
+                        }
+                        .padding(.trailing, Layout.medium * 2)
+                        .help("\(row.id) · \(Format.requests(row.usage)) · \(row.usage.tokens.total.formatted()) Token")
+                        if models {
+                            VStack(alignment: .leading, spacing: Layout.medium) {
+                                HStack {
+                                    Text("\(row.usage.tokens.total.formatted()) Token").textSelection(.enabled)
+                                    Spacer()
+                                    PricingButton(rows: row.children) {
+                                        Label("费用明细", systemImage: "info.circle").foregroundStyle(
+                                            Color.accentColor)
+                                    }
+                                }.foregroundStyle(Color(.muted)).font(Layout.detail)
+                                if row.agent == nil {
+                                    let clients = Dictionary(grouping: row.children, by: \.agent)
+                                    ForEach(Agent.allCases) { agent in
+                                        if let items = clients[agent] {
+                                            let usage = items.totalUsage
+                                            PricingButton(rows: items) {
+                                                HStack(spacing: Layout.small) {
+                                                    AgentMark(agent: agent, size: Layout.compactSymbol)
+                                                    Text(agent.title)
+                                                    Spacer()
                                                     values(usage, detail: true)
-                                                    Image(systemName: "info.circle").frame(width: Layout.medium)
                                                 }
-                                                .frame(minHeight: 20)
-                                                .padding(.leading, Layout.inset)
-                                                .foregroundStyle(Color(.muted))
                                             }
-                                            .accessibilityLabel(
-                                                "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
-                                            )
                                         }
                                     }
                                 }
+                                TokenComposition(tokens: row.usage.tokens)
+                            }.padding(.leading, Layout.iconTile + Layout.medium)
+                        } else {
+                            let models = Dictionary(grouping: row.children, by: \.model)
+                            let totals = models.mapValues(\.totalUsage)
+                            ForEach(metric.orderedModels(totals), id: \.self) { name in
+                                if let usage = totals[name], let children = models[name] {
+                                    PricingButton(rows: children) {
+                                        HStack(spacing: Layout.medium) {
+                                            ModelMark(model: name)
+                                            Text(name).font(.system(.callout, design: .monospaced))
+                                                .lineLimit(1).truncationMode(.middle).help(name)
+                                            Spacer(minLength: 0)
+                                            Text(
+                                                "\(usage.requests.formatted()) "
+                                                    + (usage.aggregates > 0 ? "条" : "次")
+                                            ).font(Layout.detail)
+                                            values(usage, detail: true)
+                                            Image(systemName: "info.circle").frame(width: Layout.medium)
+                                        }
+                                        .frame(minHeight: 20)
+                                        .padding(.leading, Layout.iconTile + Layout.medium)
+                                        .foregroundStyle(Color(.muted))
+                                    }
+                                    .accessibilityLabel(
+                                        "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
+                                    )
+                                }
                             }
-                            .padding(.horizontal, Layout.large)
-                            .padding(.bottom, Layout.large)
-                            .transition(.opacity)
                         }
                     }
+                    .padding(.horizontal, Layout.large)
+                    .padding(.vertical, Layout.regular)
                 }
             }
         }
-        .onChange(of: models) { expanded.removeAll() }
-        .onChange(of: client) { expanded.removeAll() }
     }
 
     private func values(_ usage: Usage, detail: Bool = false) -> some View {

@@ -134,7 +134,9 @@ actor QuotaClient: APIAccountClient {
 
     func query(_ account: APIAccount, background: Bool) async throws -> Quota {
         if let date = blockedUntil[account.id], date > Date.now { throw QuotaError.throttled(until: date) }
+        try Task.checkCancellation()
         let request = try authorizedRequest(account, background: background)
+        try Task.checkCancellation()
         do {
             let (responseBytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw QuotaError.network }
@@ -150,6 +152,7 @@ actor QuotaClient: APIAccountClient {
             }
             var body = Data()
             for try await byte in responseBytes {
+                if body.count.isMultiple(of: 8192) { try Task.checkCancellation() }
                 guard body.count < 512 * 1024 else { throw QuotaError.schema }
                 body.append(byte)
             }

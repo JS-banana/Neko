@@ -13,6 +13,8 @@ nonisolated struct UsageSelection {
     private var parent: Period?
     private var activityReturn: (period: Period, parent: Period?, focus: Date?)?
 
+    // Leaving a calendar day via Today or another preset stays at the summary.
+    private(set) var activityReturns = 0
     var fromActivity: Bool { activityReturn != nil }
 
     var backTitle: String? {
@@ -33,6 +35,7 @@ nonisolated struct UsageSelection {
     mutating func back() {
         if let previous = activityReturn {
             (period, parent, focus) = previous
+            activityReturns += 1
             activityReturn = nil
         } else if focus != nil {
             focus = nil
@@ -89,6 +92,13 @@ nonisolated struct UsageSelection {
     mutating func showToday(for client: Agent?) {
         self.client = client
         selectPeriod(.today)
+    }
+
+    mutating func showWeekDay(_ day: Date, metric: Metric) {
+        client = nil
+        self.metric = metric
+        selectPeriod(.week)
+        selectDay(day)
     }
 
     func report(in days: [DailyUsage], now: Date) -> Report {

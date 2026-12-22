@@ -51,14 +51,14 @@ struct ConnectionTests {
     @Test func selectionOrderVisibilityAndExpiryAreIndependentOfUtilization() throws {
         var value = try quota(reset: now.addingTimeInterval(60))
         let short = try quota(used: 95, duration: 300).windows[0]
-        value.windows.insert(short, at: 0)
+        value.windows.append(short)
         var row = Connection(id: "codex", quota: value, options: .init())
-        #expect(row.windows(at: now).map(\.name) == ["每周", "5 小时"])
+        #expect(row.windows(at: now).map(\.name) == ["5 小时", "每周"])
         #expect(value.nextChange(after: now) == now.addingTimeInterval(60))
         #expect(value.codexWeek(at: now.addingTimeInterval(60)) == nil)
         #expect(row.windows(at: now.addingTimeInterval(60)).map(\.remaining) == [5])
         row.options.order = value.windows.map(\.id)
-        #expect(row.windows(at: now).map(\.name) == ["5 小时", "每周"])
+        #expect(row.windows(at: now, inPopover: true).map(\.name) == ["每周", "5 小时"])
         row.options.hiddenPeriods = [short.id]
         #expect(row.windows(at: now, inPopover: true).map(\.name) == ["每周"])
         #expect(row.windows(at: now).count == 2)
@@ -69,6 +69,21 @@ struct ConnectionTests {
         let noReset = try #require(CodexLimits(primary: .init(window_minutes: 10080, used_percent: 10)).quota(at: now))
         #expect(noReset.activeWindows(at: now.addingTimeInterval(3600)).isEmpty)
         #expect(try quota(duration: 300).codexWeek(at: now) == nil)
+    }
+
+    @Test func groupedLimitsKeepShortWindowsAboveWeeklyOnBothSurfaces() throws {
+        let buckets = ["3p-weekly", "gemini-weekly", "3p-5h", "gemini-5h"]
+        let local = Dictionary(uniqueKeysWithValues: buckets.map { ($0, ["remaining_fraction": 0.5]) })
+        let quota = try Antigravity.parse(["quota": local], observed: now, source: "test")
+        var row = Connection(id: "agy", quota: quota, options: .init())
+        let expected = ["Gemini · 5 小时", "Gemini · 每周", "Claude / GPT · 5 小时", "Claude / GPT · 每周"]
+        #expect(row.windows(at: now).map(\.name) == expected)
+        #expect(row.windows(at: now, inPopover: true).map(\.name) == expected)
+        let weekly = try #require(quota.windows.first { $0.scope == "3p-weekly" })
+        row.options.order = [weekly.id]
+        #expect(row.windows(at: now).first == weekly)
+        row.options.hiddenPeriods = [weekly.id]
+        #expect(row.windows(at: now, inPopover: true).map(\.name) == Array(expected.prefix(3)))
     }
 
     @Test func menuHidesMissingOrConflictingQuotasButKeepsZeroRemaining() throws {
@@ -128,7 +143,7 @@ struct ConnectionTests {
         #expect(reopened.display.rows(local: [local], active: [:], saved: [], now: now).isEmpty)
         reopened.display.connect("codex")
         #expect(reopened.display.rows(local: [local], active: [:], saved: [], now: now).count == 1)
-        #expect(reopened.display.pinned.isEmpty)
+        #expect(!reopened.display.excludedIDs.contains("codex"))
     }
 
     @Test func readingsAnimateOnlyAcrossComparableSnapshots() throws {
@@ -303,6 +318,9 @@ extension ConnectionTests {
 private actor LockedAccounts: APIAccountClient {
     var locked = true
     private(set) var backgroundQueries: [Bool] = []
+    private var delay = false
+    private(set) var cancellations = 0
+    func delayResponses(_ value: Bool) { delay = value }
     var queries: Int { backgroundQueries.count }
 
     func lock(_ value: Bool) { locked = value }
@@ -328,6 +346,10 @@ private actor LockedAccounts: APIAccountClient {
     func query(_ account: APIAccount, background: Bool) async throws -> Quota {
         backgroundQueries.append(background)
         if locked { throw QuotaError.keychain }
+        if delay {
+            do { try await Task.sleep(for: .seconds(3)) } catch { cancellations += 1 }
+            // Simulate a response already in transit when cancellation arrived.
+        }
         return try account.parse(Data(#"{"currency":"USD","balance":12.34}"#.utf8), observed: .now)
     }
 }
@@ -444,10 +466,56 @@ extension ConnectionTests {
         await store.query(approved, mode: .refresh)
         await store.query(approved, mode: .scheduled)
         #expect(await client.backgroundQueries == [false, false, true])
+        store.display.setEnabled(false, for: wallet.id)
+        for mode in [Accounts.Query.once, .refresh, .scheduled] {
+            await store.query(approved, mode: mode)
+        }
+        #expect(await client.queries == 3)
+        store.display.setEnabled(true, for: wallet.id)
         store.display[wallet.id].queryApproved = false
         await store.query(approved, mode: .refresh)
         await store.query(approved, mode: .scheduled)
         #expect(await client.queries == 3)
+    }
+
+    @Test func pauseDiscardsQuotaResponsesAlreadyInFlight() async throws {
+        let store = Accounts(bundleID: "test", defaults: nil)
+        let reading = try quota()
+        await store.read("codex") {
+            store.display.setEnabled(false, for: "codex")
+            return reading
+        }
+        #expect(store.latest.isEmpty && store.errors.isEmpty && store.loading.isEmpty)
+        #expect(store.excludedIDs == ["codex"])
+        store.display.setEnabled(true, for: "codex")
+        #expect(store.display["codex"].queryApproved == nil)
+    }
+
+    @Test func hiddenLegacyServiceStaysOffUntilExplicitlyEnabled() throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let old = """
+            {"pinned":"codex","options":{"codex":{"connected":false,"removed":false,"paused":false,
+            "visible":false,"queryApproved":true,"hiddenPeriods":["short"],"order":[],"style":"ring"}}}
+            """
+        defaults.set(Data(old.utf8), forKey: Connections.defaultsKey)
+        let store = Accounts(bundleID: suite, defaults: defaults)
+        let local = try quota()
+        let row = try #require(store.display.rows(local: [], active: [:], saved: [], now: now).first)
+        #expect(row.paused && !row.canRefresh && store.excludedIDs == ["codex"])
+        #expect(store.nextQuery(row, minutes: 3) == nil)
+        store.display.setEnabled(true, for: "codex")
+        let resumed = try #require(store.display.rows(local: [local], active: [:], saved: [], now: now).first)
+        #expect(resumed.canRefresh && resumed.options.style == .ring && resumed.options.hiddenPeriods == ["short"])
+        store.display.quotaStyle = .number
+        let saved = try Connections.saved(in: defaults)
+        #expect(saved.rows(local: [local], active: [:], saved: [], now: now).first?.options.style == .number)
+        store.display.setEnabled(false, for: "codex")
+        #expect(try Connections.saved(in: defaults).excludedIDs == ["codex"])
+        #expect(store.nextQuery(resumed, minutes: 3) == nil)
+        let disabled = try #require(store.display.rows(local: [local], active: [:], saved: [], now: now).first)
+        #expect(disabled.statusQuota(at: now) == nil && !disabled.visibleInPopover(at: now))
     }
 
     @Test func existingConnectionsNeedConsentBeforeScheduledQueries() async throws {
@@ -494,6 +562,122 @@ extension ConnectionTests {
         #expect(await client.queries == 1)
         #expect(await store.remove(refreshed))
         #expect(store.display[wallet.id].queryApproved == nil)
+    }
+
+    @Test func periodSelectionSurvivesAColdStartWithoutQuotaData() throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let windows = try [quota().windows[0], quota(duration: 300).windows[0]]
+        let store = Accounts(bundleID: suite, defaults: defaults)
+        store.display["codex"] = AccountOptions(owner: "owner", queryApproved: true, connected: true)
+        func reopened() throws -> Connection {
+            let preferences = try Connections.saved(in: defaults)
+            return try #require(preferences.rows(local: [], active: [:], saved: [], now: now).first)
+        }
+        store.display["codex"].showPeriod(windows[0].id, visible: false, windows: windows)
+        #expect(try reopened().wantsPopoverQuota)
+        store.display["codex"].showPeriod(windows[1].id, visible: false, windows: windows)
+        let hidden = try reopened()
+        #expect(!hidden.wantsPopoverQuota && !hidden.feedsMenu(.limits))
+        #expect(hidden.feedsMenu(.week))
+        #expect(hidden.options.hiddenPeriods.isEmpty && hidden.needsVerification)
+        store.display["codex"].showPeriod(windows[0].id, visible: true, windows: windows)
+        #expect(try reopened().wantsPopoverQuota)
+    }
+
+    @Test func automaticQuotaQueriesFollowOnlyTheConfiguredSurfaces() throws {
+        let store = Accounts(bundleID: "test", defaults: nil)
+        let enabled = AccountOptions(queryApproved: true, connected: true)
+        let observation = try quota()
+        var codex = Connection(id: "codex", quota: observation, options: enabled)
+        var agy = Connection(id: "agy", options: enabled)
+        let wallet = APIAccount(provider: .deepSeek, name: "Demo")
+        let api = Connection(id: wallet.id, api: wallet, options: enabled)
+        func deadline(
+            _ row: Connection, menu: MenuMode = .off, panel: Date? = nil, limits: Date? = nil, minutes: Int = 3
+        ) -> Date? {
+            store.deadline(row, minutes: minutes, menu: menu, panelOpened: panel, limitsOpened: limits)
+        }
+        for mode in [MenuMode.off, .tokens, .cost] {
+            #expect(deadline(codex, menu: mode) == nil)
+            #expect(deadline(agy, menu: mode) == nil)
+            #expect(deadline(api, menu: mode) == nil)
+        }
+        #expect(deadline(codex, menu: .week) == now.addingTimeInterval(180))
+        #expect(deadline(agy, menu: .week) == nil)
+        #expect(deadline(agy, menu: .limits) == .distantPast)
+        #expect(deadline(api, menu: .limits) == nil)
+        #expect(deadline(api, panel: now) == .distantPast)
+        #expect(deadline(codex, panel: now.addingTimeInterval(59)) == nil)
+        let later = now.addingTimeInterval(60)
+        #expect(deadline(codex, panel: later) == later)
+        #expect(deadline(codex, limits: later) == later)
+        #expect(deadline(codex, menu: .week, panel: later, limits: later, minutes: 0) == nil)
+        codex.options.hiddenPeriods = Set(observation.windows.map(\.id))
+        #expect(deadline(codex, panel: later) == nil)
+        #expect(deadline(codex, menu: .limits) == nil)
+        #expect(deadline(codex, limits: later) == later)
+        codex.options.paused = true
+        #expect(deadline(codex, menu: .week, panel: later, limits: later) == nil)
+        agy.options.queryApproved = nil
+        #expect(deadline(agy, menu: .limits, panel: later, limits: later) == nil)
+    }
+
+    @Test func openingUsesCacheAndDoesNotRepeatOrBypassBackoff() async throws {
+        let store = Accounts(bundleID: "test", defaults: nil)
+        let opening = Date.now
+        let old = try quota(observed: opening.addingTimeInterval(-600), reset: opening.addingTimeInterval(-10))
+        let row = Connection(id: "codex", quota: old, options: AccountOptions(queryApproved: true))
+        func due(_ opened: Date) -> Date? {
+            store.deadline(row, minutes: 3, menu: .off, panelOpened: opened, limitsOpened: nil)
+        }
+        #expect(!row.visibleInPopover(at: opening))
+        #expect(due(opening) != nil)
+        await store.read("codex") { old }
+        #expect(due(opening) == nil)
+        #expect(due(opening.addingTimeInterval(55)) == nil)
+        #expect(due(opening.addingTimeInterval(61)) != nil)
+        let retry = opening.addingTimeInterval(900)
+        await store.read("codex") { throw QuotaError.throttled(until: retry) }
+        #expect(due(opening.addingTimeInterval(120)) == nil)
+        #expect(due(retry) == retry)
+        #expect(due(opening) == nil)
+    }
+
+    @Test func suspensionCancelsInFlightAndBlocksAllQueryModes() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        await client.delayResponses(true)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .deepSeek, name: "Demo")
+        try await store.save(wallet, key: "fixture")
+        store.display[wallet.id].queryApproved = true
+        let row = Connection(id: wallet.id, api: wallet, options: store.display[wallet.id])
+        let query = Task { await store.query(row, mode: .scheduled) }
+        let timeout = ContinuousClock.now + .seconds(1)
+        while await client.queries == 0 && ContinuousClock.now < timeout {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await client.queries == 1)
+        await store.query(row, mode: .refresh)
+        store.setSuspended(true)
+        await query.value
+        #expect(await client.cancellations == 1)
+        #expect(store.latest.isEmpty && store.errors.isEmpty && store.loading.isEmpty)
+        #expect(store.nextQuery(row, minutes: 3) == nil)
+        for mode in [Accounts.Query.once, .refresh, .scheduled] { await store.query(row, mode: mode) }
+        #expect(await client.queries == 1)
+        store.setSuspended(false)
+        #expect(store.deadline(row, minutes: 3, menu: .off, panelOpened: nil, limitsOpened: nil) == nil)
+        #expect(store.nextQuery(row, minutes: 3) == .distantPast)
+        await client.delayResponses(false)
+        await store.query(row, mode: .scheduled)
+        #expect(await client.queries == 2)
+        #expect(store.latest[wallet.id] != nil)
     }
 
     @Test func refreshRespectsResetManualModeBackoffAndAccessFailures() async throws {

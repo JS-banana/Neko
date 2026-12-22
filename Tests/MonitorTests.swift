@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -34,7 +35,7 @@ struct MonitorTests {
         #expect(layout.width + StatusLayout.padding == 95)
         let sample = SystemSample(time: 1, memory: 256)
         #expect(MenuReading(.network, sample: sample) == nil)
-        #expect(settings.demand(detail: false, popover: false, visibleBar: layout.metrics, asleep: false)?.seconds == 2)
+        #expect(settings.demand(detail: false, popover: false, asleep: false)?.seconds == 2)
         layout.metrics = layout.metrics.compactMap { MenuReading($0, sample: sample)?.id }
         #expect(layout.width == StatusLayout.cat)
         #expect(SystemMetric.allCases.compactMap { MenuReading($0, sample: sample)?.id } == [.memory])
@@ -103,11 +104,33 @@ struct MonitorTests {
         #expect(StatusLayout(preferences, available: 135).metrics == [.cpu])
     }
 
+    @Test func transientScreenGeometryCannotHideReadingsOrStopSampling() {
+        let settings = MonitorPreferences()
+        let right = CGRect(x: -740, y: 968, width: 740, height: 32)
+        let tight = CGRect(x: -738, y: 970, width: 28, height: 24)
+        let space = StatusLayout.availableWidth(frame: tight, topRight: right)
+        let reduced = StatusLayout(settings, available: space, hasHeadline: false)
+        #expect(reduced.metrics.isEmpty && reduced.mode == .off)
+        #expect(
+            settings.demand(detail: false, popover: false, asleep: false)
+                == SampleDemand(metrics: [.network], seconds: 2))
+        #expect(StatusLayout.availableWidth(frame: tight, topRight: nil).isInfinite)
+        for invalid in [
+            CGRect.zero, CGRect(x: 20, y: 970, width: 80, height: 24),
+            CGRect(x: -738, y: 0, width: 28, height: 24),
+        ] {
+            #expect(StatusLayout.availableWidth(frame: invalid, topRight: right).isInfinite)
+        }
+        let moved = CGRect(x: -500, y: 970, width: 28, height: 24)
+        let restored = StatusLayout(settings, available: StatusLayout.availableWidth(frame: moved, topRight: right))
+        #expect(restored == StatusLayout(settings))
+    }
+
     @Test func demandStopsWhenHiddenDisabledOrAsleep() {
         var settings = MonitorPreferences()
         func demand(_ detail: Bool = false, _ popover: Bool = false, asleep: Bool = false) -> SampleDemand? {
             settings.demand(
-                detail: detail, popover: popover, visibleBar: StatusLayout(settings).metrics, asleep: asleep)
+                detail: detail, popover: popover, asleep: asleep)
         }
         #expect(demand() == SampleDemand(metrics: [.network], seconds: 2))
         #expect(demand(true) == SampleDemand(metrics: [.cpu, .memory, .network], seconds: 1))
