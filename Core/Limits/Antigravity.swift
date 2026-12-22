@@ -89,7 +89,7 @@ nonisolated enum Antigravity {
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? manager.removeItem(at: folder) }
 
-        func run(_ args: [String]) throws -> Data {
+        func run(_ args: [String]) async throws -> Data {
             let channel = Pipe()
             let process = Process()
             process.executableURL = binary
@@ -103,32 +103,41 @@ nonisolated enum Antigravity {
             process.standardInput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             process.standardOutput = channel
+            try Task.checkCancellation()
             try process.run()
-            let timeout = DispatchWorkItem {
-                if process.isRunning { process.terminate() }
+            @Sendable func stop() {
+                guard process.isRunning else { return }
+                process.terminate()
                 DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
                     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
                 }
             }
+            let timeout = DispatchWorkItem(block: stop)
             DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timeout)
             defer {
                 timeout.cancel()
                 try? channel.fileHandleForReading.close()
-                if process.isRunning { process.terminate() }
+                stop()
             }
-            var data = Data()
-            while let chunk = try channel.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
-                guard data.count + chunk.count <= 1024 * 1024 else { throw QuotaError.cliFailed }
-                data.append(chunk)
+            // A blocking pipe read cannot observe cancellation until the child exits.
+            return try await withTaskCancellationHandler {
+                var data = Data()
+                while let chunk = try channel.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
+                    try Task.checkCancellation()
+                    guard data.count + chunk.count <= 1024 * 1024 else { throw QuotaError.cliFailed }
+                    data.append(chunk)
+                }
+                process.waitUntilExit()
+                guard process.terminationStatus == 0 else { throw QuotaError.cliFailed }
+                return data
+            } onCancel: {
+                stop()
             }
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw QuotaError.cliFailed }
-            return data
         }
 
-        let version = try run(["--version"])
+        let version = try await run(["--version"])
         guard supportedVersion(String(decoding: version, as: UTF8.self)) else { throw QuotaError.cliMissing }
-        let data = try run(["usage", "--json"])
+        let data = try await run(["usage", "--json"])
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw QuotaError.cliFailed
         }

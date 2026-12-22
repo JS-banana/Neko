@@ -10,7 +10,6 @@
         static func render(in path: String, delegate: AppDelegate) async {
             let directory = URL(filePath: path, directoryHint: .isDirectory).resolvingSymlinksInPath()
             let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
             let model = delegate.model
             let now = Date.now
             model.interval = -1
@@ -26,8 +25,10 @@
                     source: "api.deepseek.com",
                     balances: [.init(currency: "CNY", total: 128, toppedUp: 108, granted: 20)],
                     observed: now.addingTimeInterval(-600)))
-            model.accounts.display["agy"].visible = false
-            model.accounts.display[wallet.id].visible = false
+            model.accounts.display["codex"].queryApproved = true
+            // Leave the same fixture open for keyboard, mouse and accessibility checks.
+            if path == "interactive" { return }
+            guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
             await settle()
             guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) ?? NSApp.mainWindow,
                 let content = window.contentView?.superview
@@ -58,6 +59,9 @@
                 NSApp.terminate(nil)
                 return
             }
+            // Keep still captures open across focus changes. Motion replays above
+            // exercise the normal transient popover and its dismissal.
+            delegate.popover.behavior = .applicationDefined
             let frame = window.frame
             let minimum = CGSize(width: Layout.minWidth, height: Layout.minHeight)
             for dark in [false, true] {
@@ -85,10 +89,18 @@
                 model.selectedAccount = "codex"
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "detail-\(theme).png"))
-                model.accounts.display["codex"].style = .ring
+                model.accounts.display.quotaStyle = .ring
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "ring-\(theme).png"))
-                model.accounts.display["codex"].style = .bars
+                model.accounts.display.quotaStyle = .bars
+                model.accounts.display.setEnabled(false, for: "codex")
+                await settle()
+                guard model.codexWeek == nil, model.menuText.isEmpty,
+                    model.connections.first(where: { $0.id == "codex" })?.canRefresh == false,
+                    model.todayRows.contains(where: { $0.agent == .codex })
+                else { exit(68) }
+                await capture(content, window: window, at: directory.appending(path: "paused-\(theme).png"))
+                model.accounts.display.setEnabled(true, for: "codex")
                 let saved = model.snapshot.quotas
                 let options = model.accounts.display["agy"]
                 model.accounts.display.connect("agy")
@@ -167,38 +179,39 @@
                 model.snapshot.scannedAt = Date.now
                 delegate.togglePopover()
                 await settle()
-                if let view = delegate.popover.contentViewController?.view, delegate.popover.isShown {
-                    await capture(view, window: view.window, at: directory.appending(path: "menu-\(theme).png"))
-                    print("Popover visible at \(view.frame.size)")
+                guard let view = delegate.popover.contentViewController?.view, delegate.popover.isShown else {
+                    exit(68)
                 }
-                if let view = delegate.popover.contentViewController?.view, delegate.popover.isShown {
-                    for code in ["pro", "promax"] {
-                        model.snapshot.quotas[0].plan = code
-                        await settle()
-                        await capture(
-                            view, window: view.window, at: directory.appending(path: "menu-\(code)-\(theme).png"))
-                    }
-                    model.snapshot.quotas[0].plan = "prolite"
-                    for (level, name) in [(MemoryPressure.warning, "warning"), (.critical, "critical")] {
-                        model.monitor.preview([systemSample(60, pressure: level)])
-                        await settle()
-                        await capture(
-                            view, window: view.window, at: directory.appending(path: "menu-\(name)-\(theme).png"))
-                    }
-                    model.monitor.preview([systemSample(60)])
-                    let original = model.snapshot.quotas[1].windows
-                    model.snapshot.quotas[1].windows[0] = Quota.Window(
-                        name: "5 小时", used: 100, reset: original[0].reset)!
+                for code in ["pro", "promax"] {
+                    model.snapshot.quotas[0].plan = code
                     await settle()
-                    await capture(view, window: view.window, at: directory.appending(path: "menu-zero-\(theme).png"))
-                    model.snapshot.quotas[1].windows = original
+                    await capture(
+                        view, window: view.window, at: directory.appending(path: "menu-\(code)-\(theme).png"))
                 }
+                model.snapshot.quotas[0].plan = "prolite"
+                await settle()
+                await capture(view, window: view.window, at: directory.appending(path: "menu-\(theme).png"))
+                print("Popover visible at \(view.frame.size)")
+                for (level, name) in [(MemoryPressure.warning, "warning"), (.critical, "critical")] {
+                    model.monitor.preview([systemSample(60, pressure: level)])
+                    await settle()
+                    await capture(
+                        view, window: view.window, at: directory.appending(path: "menu-\(name)-\(theme).png"))
+                }
+                model.monitor.preview([systemSample(60)])
+                let original = model.snapshot.quotas[1].windows
+                model.snapshot.quotas[1].windows[0] = Quota.Window(
+                    name: "5 小时", used: 100, reset: original[0].reset)!
+                await settle()
+                await capture(view, window: view.window, at: directory.appending(path: "menu-zero-\(theme).png"))
+                model.snapshot.quotas[1].windows = original
                 delegate.popover.close()
                 await settle()
                 if let button = delegate.item?.button {
                     await capture(button, window: button.window, at: directory.appending(path: "status-\(theme).png"))
                 }
                 let full = model.snapshot
+                model.accounts.display.setEnabled(false, for: wallet.id)
                 let preferences = model.preferences
                 model.preferences.enabled = false
                 model.snapshot = Snapshot()
@@ -212,28 +225,69 @@
                 delegate.togglePopover()
                 await settle()
                 guard let panel = delegate.popover.contentViewController?.view, delegate.popover.isShown,
-                    panel.frame.height <= 54, !model.waitingForMenuData
-                else { print("Expected an empty popover with only the header"); exit(68) }
+                    panel.frame.height > 54, !model.waitingForMenuData
+                else {
+                    print(
+                        "Expected today with zero usage: shown=\(delegate.popover.isShown), height=\(delegate.popover.contentViewController?.view.frame.height ?? 0), loading=\(model.waitingForMenuData)"
+                    )
+                    exit(68)
+                }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-empty-\(theme).png"))
+                let zeroHeight = panel.frame.height
+                model.snapshot.days = full.days.filter { $0.agent == .claude }
+                model.snapshot.quotas = [full.quotas[0]]
+                model.preferences = preferences
+                await settle()
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-compact-\(theme).png"))
+                model.preferences.enabled = false
+                model.snapshot.quotas = []
+                model.snapshot.days = full.days
+                await settle()
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-week-\(theme).png"))
+                model.menuMetric = .cost
+                await settle()
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-cost-\(theme).png"))
+                for offset in [-6, 0] {
+                    let date = Calendar.current.date(byAdding: .day, value: offset, to: model.report.today)!
+                    let peak = DailyUsage(
+                        day: date, agent: .pi, model: "example",
+                        usage: Usage(tokens: Tokens(input: 1000), requests: 1, cost: 1234567.89))
+                    model.snapshot.days = full.days + [peak]
+                    await settle()
+                    let edge = offset == 0 ? "last" : "first"
+                    await capture(
+                        panel, window: panel.window, at: directory.appending(path: "menu-\(edge)-\(theme).png"))
+                }
+                model.menuMetric = .tokens
+                model.snapshot.days = []
                 model.snapshot.quotas = full.quotas
                 await settle()
-                guard !model.menuText.isEmpty, panel.frame.height > 54 else { exit(68) }
+                guard !model.menuText.isEmpty, panel.frame.height > zeroHeight else { exit(68) }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-quota-\(theme).png"))
                 model.snapshot.quotas = []
                 model.preferences.menuMode = .cost
                 model.snapshot.days = [
                     DailyUsage(
-                        day: now, agent: .pi, model: "no-price",
+                        day: Calendar.current.startOfDay(for: now), agent: .pi, model: "no-price",
                         usage: Usage(tokens: Tokens(input: 1200, output: 500), requests: 1, unpriced: 1))
                 ]
                 await settle()
                 guard model.menuText.isEmpty else { exit(68) }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-tokens-\(theme).png"))
+                model.menuMetric = .cost
+                await settle()
+                await capture(panel, window: panel.window, at: directory.appending(path: "menu-unpriced-\(theme).png"))
+                model.menuMetric = .tokens
                 model.preferences.menuMode = .tokens
-                guard model.menuText == Format.tokens(1700) else { exit(68) }
+                guard model.menuText == "今 " + Format.tokens(1700) else { exit(68) }
                 model.snapshot.days = []
                 await settle()
-                guard model.menuText.isEmpty, panel.frame.height <= 54 else { exit(68) }
+                guard model.menuText == "今 0", panel.frame.height == zeroHeight else { exit(68) }
+                model.preferences.menuMode = .cost
+                guard model.menuText == "今 $0.00" else { exit(68) }
+                model.snapshot.sources[.codex] = SourceStatus(accessible: false)
+                guard model.menuText.isEmpty else { exit(68) }
+                model.snapshot.sources = [:]
                 model.preferences = preferences
                 model.preferences.panel = [.network]
                 model.monitor.preview([systemSample(60)])
@@ -263,6 +317,7 @@
                 delegate.popover.close()
                 model.preferences = preferences
                 model.snapshot = full
+                model.accounts.display.setEnabled(true, for: wallet.id)
                 await settle()
             }
             model.page = .overview
@@ -389,7 +444,7 @@
             let today = calendar.startOfDay(for: now)
             let clients: [(Agent, String)] = [
                 (.claude, "claude-opus-5-5"), (.codex, "gpt-6.3-astra"), (.agy, "gemini-4-carbon"),
-                (.pi, "gpt-6.3-astra"),
+                (.codex, "gpt-6.2-sol"), (.agy, "claude-sonnet-5-5-high"), (.pi, "gpt-6.3-astra"),
                 (.dsh, "deepseek-flash"), (.zcode, "glm-5.4"), (.kimi, "k3-256k"),
                 (.opencode, "deepseek-v4.1-flash-free"),
                 (.hermes, "gpt-6.2-sol"), (.cursor, "auto"), (.workbuddy, "minimax-m4"),
@@ -399,9 +454,10 @@
                 let day = calendar.date(byAdding: .day, value: -offset, to: today)!
                 for (i, pair) in clients.enumerated() {
                     let (agent, model) = pair
-                    if offset == 0 && i >= 3 || i >= 4 && (offset < 7 || (i + offset) % 3 != 0) { continue }
+                    if offset == 0 && i >= 5 || i >= 6 && (offset < 7 || (i + offset) % 3 != 0) { continue }
                     let weight =
-                        offset == 0 ? [21, 53, 6][i] : max(1, ((offset * offset * 37 + i * 19) % 79 + 2) / (i + 1))
+                        offset == 0
+                        ? [21, 53, 6, 2, 1][i] : max(1, ((offset * offset * 37 + i * 19) % 79 + 2) / (i + 1))
                     let counts = Tokens(
                         input: weight * 10647, output: weight * 5921, read: weight * 414234,
                         write: i == 0 ? weight * 16014 : 0, reasoning: weight * 2134)
@@ -426,7 +482,9 @@
                     id: "codex", title: "Codex", source: "本机会话", plan: "prolite", codexOrigin: .session,
                     windows: [
                         .init(
-                            name: "每周", used: 32, reset: now.addingTimeInterval(146000), minutes: 10080, scope: "codex")!
+                            name: "每周", used: 32, reset: now.addingTimeInterval(146000), minutes: 10080, scope: "codex")!,
+                        .init(
+                            name: "5 小时", used: 19, reset: now.addingTimeInterval(9000), minutes: 300, scope: "codex")!,
                     ], observed: now),
                 Quota(
                     id: "claude", title: "Claude Code", source: "Claude Code 状态栏",
@@ -437,8 +495,8 @@
                 Quota(
                     id: "agy", title: "Antigravity", source: "agy 状态栏",
                     windows: [
-                        .init(name: "Gemini 周", used: 17, reset: now.addingTimeInterval(86000))!,
-                        .init(name: "Claude 周", used: 39, reset: now.addingTimeInterval(232000))!,
+                        .init(name: "Gemini · 每周", used: 17, reset: now.addingTimeInterval(86000))!,
+                        .init(name: "Claude / GPT · 每周", used: 39, reset: now.addingTimeInterval(232000))!,
                     ], observed: now),
             ]
             result.scannedAt = now

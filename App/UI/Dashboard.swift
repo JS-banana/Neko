@@ -199,8 +199,8 @@ struct Dashboard: View {
                 .onChange(of: app.selection.focus) {
                     reader.scrollTo("summary", anchor: .top)
                 }
-                .onChange(of: app.selection.fromActivity) {
-                    if !app.selection.fromActivity { reader.scrollTo("activity", anchor: .top) }
+                .onChange(of: app.selection.activityReturns) {
+                    reader.scrollTo("activity", anchor: .top)
                 }
             }
         }

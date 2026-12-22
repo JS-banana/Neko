@@ -11,11 +11,24 @@ struct SelectionTests {
         selection.selectPeriod(.yesterday)
         selection.openActivityDay(Calendar.current.startOfDay(for: .now))
         selection.back()
-        #expect(selection.period == .yesterday)
+        #expect(selection.period == .yesterday && selection.activityReturns == 1)
         selection.openActivityDay(Calendar.current.startOfDay(for: .now))
         selection.selectPeriod(.today)
-        #expect(selection.focus == nil && selection.backTitle == nil)
+        #expect(selection.focus == nil && selection.backTitle == nil && selection.activityReturns == 1)
         #expect(selection.trendPeriod == .week && selection.compositionPeriod == .all)
+    }
+
+    @Test func popoverDayOpensAllClientsAndReturnsToSevenDays() throws {
+        let today = Calendar.current.startOfDay(for: .now)
+        let day = try #require(Calendar.current.date(byAdding: .day, value: -6, to: today))
+        var selection = UsageSelection()
+        selection.client = .codex
+        selection.openActivityDay(today)
+        selection.showWeekDay(day, metric: .cost)
+        #expect(selection.client == nil && !selection.fromActivity && selection.metric == .cost)
+        #expect(selection.report(in: [], now: today).selection == day...day)
+        selection.back()
+        #expect(selection.report(in: [], now: today).selection == day...today)
     }
 
     @Test func switchingTimeZonesPreservesCivilDatesAndActivityReturn() throws {

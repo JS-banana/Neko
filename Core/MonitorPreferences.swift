@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 nonisolated enum MenuMode: String, Codable, CaseIterable, Identifiable {
@@ -52,10 +53,10 @@ nonisolated struct MonitorPreferences: Codable, Equatable, Sendable {
         bar = [.network]
     }
 
-    func demand(detail: Bool, popover: Bool, visibleBar: [SystemMetric], asleep: Bool) -> SampleDemand? {
+    func demand(detail: Bool, popover: Bool, asleep: Bool) -> SampleDemand? {
         guard enabled, !asleep else { return nil }
         if detail { return SampleDemand(metrics: Set(SystemMetric.allCases), seconds: 1) }
-        var metrics: Set<SystemMetric> = iconOnly ? [] : Set(visibleBar)
+        var metrics: Set<SystemMetric> = iconOnly ? [] : Set(bar)
         if popover { metrics.formUnion(panel) }
         guard !metrics.isEmpty else { return nil }
         let seconds = popover && !panel.isEmpty ? 1 : (metrics.contains(.network) ? 2 : 3)
@@ -123,6 +124,16 @@ nonisolated struct StatusLayout: Equatable, Sendable {
     static let cat: CGFloat = 20
     static let padding: CGFloat = 8
     static let gap: CGFloat = 5
+
+    // Only the camera housing imposes a known boundary. A stale window on
+    // another display (including one above this screen) is not a width limit.
+    static func availableWidth(frame: CGRect, topRight: CGRect?) -> CGFloat {
+        guard let topRight, frame.width > 0, frame.height > 0,
+            frame.maxY > topRight.minY, frame.minY < topRight.maxY,
+            frame.maxX > topRight.minX, frame.maxX <= topRight.maxX + 1
+        else { return .infinity }
+        return frame.maxX - topRight.minX - 6
+    }
 
     init(_ settings: MonitorPreferences, available: CGFloat = .infinity, hasHeadline: Bool = true) {
         mode = settings.iconOnly || !hasHeadline ? .off : settings.menuMode

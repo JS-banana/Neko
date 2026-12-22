@@ -81,12 +81,6 @@ struct LimitsPage: View {
                     let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     app.accounts.display[row.id].alias = value.isEmpty ? nil : String(value.prefix(64))
                 }
-            case .pause:
-                Button("暂停") {
-                    app.accounts.display[row.id].connected = true
-                    app.accounts.display[row.id].paused = true
-                    app.updateClock()
-                }
             case .edit, .none: EmptyView()
             }
         } message: { row in
@@ -118,28 +112,23 @@ struct LimitsPage: View {
                     description: Text("点右上角的加号连接服务，或按 ⌘N。"))
             }
         } else {
-            let pinned = rows.first { $0.id == app.accounts.display.pinned && !$0.paused && $0.quota != nil }
-            let others = rows.filter { $0.id != pinned?.id }
             let count = width >= 778 ? 2 : 1
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Layout.regular) {
-                        if let pinned {
-                            card(pinned, pinned: true)
-                                .padding(.bottom, Layout.large)
-                        }
-                        VStack(spacing: Layout.regular) {
-                            ForEach(Array(stride(from: 0, to: others.count, by: count)), id: \.self) { index in
-                                HStack(alignment: .top, spacing: Layout.regular) {
-                                    ForEach(others[index..<min(index + count, others.count)]) { row in
-                                        card(row, pinned: false).frame(maxWidth: .infinity)
-                                    }
+                    VStack(spacing: Layout.regular) {
+                        ForEach(Array(stride(from: 0, to: rows.count, by: count)), id: \.self) { index in
+                            HStack(alignment: .top, spacing: Layout.regular) {
+                                ForEach(rows[index..<min(index + count, rows.count)]) { row in
+                                    card(row).frame(maxWidth: .infinity)
+                                }
+                                if count == 2 && index + 1 == rows.count {
+                                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                                 }
                             }
                         }
-                        .transaction(value: count) { $0.animation = nil }
-                        .reveal(on: count, reduced: reduceMotion)
                     }
+                    .transaction(value: count) { $0.animation = nil }
+                    .reveal(on: count, reduced: reduceMotion)
                     .frame(maxWidth: Layout.maxDetail)
                     .padding(.horizontal, Layout.inset).padding(.vertical, Layout.section)
                     .frame(maxWidth: .infinity)
@@ -152,40 +141,32 @@ struct LimitsPage: View {
         }
     }
 
-    private func card(_ row: Connection, pinned: Bool) -> some View {
+    private func card(_ row: Connection) -> some View {
         let selected = row.id == app.selectedAccount
         let accounts = app.accounts
         let summary = AccountSummary(
-            row: row, now: app.now, pinned: pinned,
-            error: selected ? nil : accounts.errors[row.id], busy: accounts.loading.contains(row.id))
+            row: row, now: app.now,
+            error: selected || row.paused ? nil : accounts.errors[row.id], busy: accounts.loading.contains(row.id))
         return Button {
             if selected { close() } else { app.selectedAccount = row.id }
         } label: {
-            if pinned {
-                summary.padding(.vertical, Layout.tiny)
-            } else {
-                Surface(inset: Layout.regular) { summary }
-                    .overlay {
-                        if selected {
-                            RoundedRectangle(cornerRadius: Layout.corner).strokeBorder(.tint.opacity(0.55))
-                        }
+            Surface(inset: Layout.regular) { summary }
+                .overlay {
+                    if selected {
+                        RoundedRectangle(cornerRadius: Layout.corner).strokeBorder(.tint.opacity(0.55))
                     }
-            }
+                }
         }
         .buttonStyle(PressFeedback(corner: Layout.corner))
         .id(row.id)
         .focused($focused, equals: row.id)
         .help(selected ? "收起账户详情" : "查看 \(row.title) 详情")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .contextMenu {
-            Button(pinned ? "取消置顶" : "置顶") { accounts.display.pinned = pinned ? "" : row.id }
-            Button("查看详情") { app.selectedAccount = row.id }
-        }
     }
 }
 
 private enum AccountAction {
-    case edit, rename, query, migrate, pause, remove
+    case edit, rename, query, migrate, remove
 
     func title(for row: Connection?) -> String {
         switch self {
@@ -193,7 +174,6 @@ private enum AccountAction {
         case .rename: "重命名"
         case .query: "查询 \(row?.service ?? "") 额度？"
         case .migrate: "从 TokenScope 复制密钥？"
-        case .pause: "暂停 \(row?.title ?? "")？"
         case .remove: "移除 \(row?.title ?? "")？"
         }
     }
@@ -202,7 +182,6 @@ private enum AccountAction {
         switch self {
         case .edit: return ""
         case .rename: return "仅更改本机显示名称。留空恢复原名。"
-        case .pause: return "停止采集和显示该连接的额度，保留账户、密钥和历史用量。"
         case .remove:
             if row.api != nil { return "删除本机配置和 Neko 的钥匙串密钥。不会撤销服务端密钥、删除旧版密钥或清除用量。" }
             return "停止接入该来源，后续扫描不会重新连接。不会退出客户端或删除用量历史。"
@@ -223,7 +202,7 @@ private struct AccountDetail: View {
     let perform: (AccountAction) -> Void
     @State private var instructions = false
 
-    private var isPinned: Bool { app.accounts.display.pinned == row.id }
+    private var busy: Bool { app.accounts.loading.contains(row.id) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -233,13 +212,13 @@ private struct AccountDetail: View {
                         .buttonStyle(.borderless).labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
                         .help("返回账户列表  Esc")
                 }
-                VStack(alignment: .leading, spacing: Layout.tiny) {
-                    QuotaTitle(row: row, chevron: false)
-                    Text(subtitle).font(Layout.detail).foregroundStyle(Color(.muted))
-                        .lineLimit(2).padding(.leading, 36)
-                }
+                QuotaTitle(row: row, chevron: false)
                 Spacer(minLength: 0)
-                more
+                if row.canRefresh {
+                    Button("刷新额度", systemImage: "arrow.clockwise") { app.queryNow(row.id) }
+                        .labelStyle(.iconOnly).buttonBorderShape(.circle)
+                        .disabled(busy).help("刷新 " + row.title + " 额度")
+                }
                 if wide {
                     Button("收起详情", systemImage: "xmark", action: close)
                         .labelStyle(.iconOnly).buttonBorderShape(.circle).keyboardShortcut(.cancelAction)
@@ -249,14 +228,14 @@ private struct AccountDetail: View {
             .padding(.horizontal, Layout.large).padding(.vertical, Layout.section)
             ScrollView {
                 VStack(alignment: .leading, spacing: Layout.section) {
-                    if !wide && !row.paused, row.quota != nil {
+                    if !wide && !row.paused {
                         AccountSummary(
-                            row: row, now: app.now, showHeader: false, pinned: isPinned,
-                            busy: app.accounts.loading.contains(row.id)
+                            row: row, now: app.now, showHeader: false,
+                            error: app.accounts.errors[row.id], busy: busy
                         )
                         .padding(.bottom, Layout.small)
                     }
-                    if let error = app.accounts.errors[row.id] {
+                    if wide && !row.paused, let error = app.accounts.errors[row.id] {
                         Label(error, systemImage: "network.slash")
                             .foregroundStyle(Color(.muted)).font(Layout.detail)
                             .fixedSize(horizontal: false, vertical: true)
@@ -264,35 +243,15 @@ private struct AccountDetail: View {
                     if row.api?.needsLegacyKey == true {
                         Button("迁移密钥…") { perform(.migrate) }
                     }
-                    if row.paused {
-                        Label("已暂停采集", systemImage: "pause.circle")
-                        Button("恢复") { resume() }
-                    } else {
-                        if row.canQuery {
-                            HStack {
-                                Button {
-                                    if row.canRefresh { app.queryNow(row.id) } else { perform(.query) }
-                                } label: {
-                                    Label(row.canRefresh ? "立即刷新" : "连接并查询…", systemImage: "arrow.clockwise")
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(app.accounts.loading.contains(row.id))
-                                Spacer(minLength: 0)
-                                if row.canRefresh {
-                                    Text(app.quotaFrequency).font(Layout.detail).foregroundStyle(Color(.muted))
-                                }
-                            }
-                        }
-                        if row.needsVerification {
-                            Text("请先刷新额度，核对当前账号后再修改名称和周期偏好。")
-                                .font(Layout.detail).foregroundStyle(Color(.muted))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if row.local == .codex { menuPreferences }
-                        popoverPreferences
-                        if !row.windows(at: app.now).isEmpty { styles }
+                    preferences
+                    if !row.paused, row.needsVerification {
+                        Text("请先刷新额度，核对当前账号后再修改名称和周期偏好。")
+                            .font(Layout.detail).foregroundStyle(Color(.muted))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    information
+                    if let quota = row.quota, !quota.balances.isEmpty {
+                        balances(quota)
+                    }
                 }
                 .frame(maxWidth: wide ? .infinity : 530, alignment: .leading)
                 .padding(.horizontal, Layout.large).padding(.bottom, Layout.section)
@@ -300,6 +259,8 @@ private struct AccountDetail: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .id(row.id)
+            Divider()
+            actions.padding(Layout.large).disabled(busy)
         }
         .background(Color(.inspector))
         .sheet(isPresented: $instructions) {
@@ -316,122 +277,77 @@ private struct AccountDetail: View {
         }
     }
 
-    private var subtitle: String {
-        if let api = row.api { return api.url?.host ?? api.provider.title }
-        if row.conflict { return "上次观测 · 待核对" }
-        if row.quota?.codexOrigin == .appServer { return "本机当前账号" }
-        return row.quota?.source ?? "本机与快照"
-    }
-
-    private var more: some View {
-        Menu {
-            if !row.paused && row.api?.needsLegacyKey != true {
-                if row.canRefresh {
-                    Button("停止联网查询", systemImage: "network.slash") {
-                        app.accounts.display[row.id].queryApproved = false
-                        app.updateClock()
-                    }
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: Layout.regular) {
+            if let api = row.api {
+                Text(api.url?.host ?? api.provider.title)
+                    .font(Layout.detail).foregroundStyle(Color(.muted)).textSelection(.enabled)
+            }
+            if row.options.queryApproved == true {
+                Button("停止联网查询", systemImage: "network.slash") {
+                    app.accounts.display[row.id].queryApproved = false
+                    app.updateClock()
                 }
+            } else if row.canQuery && !row.paused {
+                Button("连接并查询…", systemImage: "network") { perform(.query) }
             }
-            if row.api != nil {
-                Button("编辑接入…", systemImage: "key.horizontal") { perform(.edit) }
-            } else {
-                Button("接入方式…", systemImage: "info.circle") { instructions = true }
-            }
-            Button("重命名…", systemImage: "pencil") { perform(.rename) }
-                .disabled(row.needsVerification)
-            Button(isPinned ? "取消置顶" : "置顶", systemImage: isPinned ? "pin.slash" : "pin") {
-                app.accounts.display.pinned = isPinned ? "" : row.id
-            }
-            Divider()
-            if row.paused {
-                Button("恢复", systemImage: "play") { resume() }
-            } else {
-                Button("暂停…", systemImage: "pause") { perform(.pause) }
-            }
-            Button("移除连接…", systemImage: "trash", role: .destructive) { perform(.remove) }
-        } label: {
-            Label("管理账户", systemImage: "ellipsis.circle")
-                .frame(width: 24, height: 24)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).labelStyle(.iconOnly)
-        .fixedSize().disabled(app.accounts.loading.contains(row.id)).help("管理账户")
-    }
-
-    private func resume() {
-        app.accounts.display[row.id].paused = false
-        app.updateClock()
-        app.refresh()
-    }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Layout.small) {
-            Text(title).font(Layout.label).foregroundStyle(Color(.muted)).accessibilityAddTraits(.isHeader)
-            content()
-        }
-    }
-
-    private var menuPreferences: some View {
-        section("菜单栏") {
-            Surface(inset: Layout.medium) {
-                VStack(spacing: Layout.medium) {
-                    MenuPreview()
-                    SwitchRow(
-                        "固定周剩余",
-                        isOn: Binding(
-                            get: { !app.preferences.iconOnly && app.preferences.menuMode == .week },
-                            set: {
-                                app.preferences.iconOnly = false
-                                app.preferences.menuMode = $0 ? .week : .off
-                            }
-                        )
-                    )
+            HStack(spacing: Layout.regular) {
+                if row.api != nil {
+                    Button("编辑接入…", systemImage: "key.horizontal") { perform(.edit) }
+                } else {
+                    Button("接入方式…", systemImage: "info.circle") { instructions = true }
                 }
+                Button("重命名…", systemImage: "pencil") { perform(.rename) }
+                    .disabled(row.needsVerification)
+                Spacer(minLength: 0)
+                Button("移除连接…", systemImage: "trash", role: .destructive) { perform(.remove) }
+                    .labelStyle(.iconOnly).help("移除连接…")
             }
         }
+        .buttonStyle(.borderless).frame(maxWidth: wide ? .infinity : 530, alignment: .leading)
     }
 
-    private var popoverPreferences: some View {
+    private var preferences: some View {
         let id = row.id
         let windows = row.needsVerification ? [] : row.windows(at: app.now)
         let accounts = app.accounts
-        return section("弹层") {
-            Surface(inset: Layout.medium) {
-                VStack(spacing: Layout.medium) {
-                    SwitchRow(
-                        windows.count == 1 ? windows[0].name + "剩余" : "显示此账户",
-                        isOn: Binding(
-                            get: {
-                                accounts.display[id].visible
-                                    && (windows.count != 1
-                                        || !accounts.display[id].hiddenPeriods.contains(windows[0].id))
-                            },
-                            set: { show in
-                                accounts.display[id].visible = show
-                                if show && windows.count == 1 {
-                                    accounts.display[id].hiddenPeriods.remove(windows[0].id)
-                                }
-                            }
-                        ))
-                    if windows.count > 1 && row.options.visible {
-                        ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                            Divider()
-                            HStack(spacing: Layout.tiny) {
-                                Toggle(
-                                    window.name,
-                                    isOn: Binding(
-                                        get: { !accounts.display[id].hiddenPeriods.contains(window.id) },
-                                        set: { show in
-                                            if show {
-                                                accounts.display[id].hiddenPeriods.remove(window.id)
-                                            } else {
-                                                accounts.display[id].hiddenPeriods.insert(window.id)
-                                            }
-                                        }
-                                    )
+        return Surface(inset: Layout.medium) {
+            VStack(spacing: Layout.medium) {
+                SwitchRow(
+                    "显示额度",
+                    isOn: Binding(
+                        get: { !accounts.display[id].disabled },
+                        set: { enabled in
+                            accounts.display.setEnabled(enabled, for: id)
+                            app.updateClock()
+                            if enabled && row.local != nil { app.refresh() }
+                        }
+                    )
+                )
+                .disabled(row.paused && busy)
+                .help("关闭后停止采集和查询该服务的额度，仍统计本机用量")
+                if row.paused {
+                    Text(row.options.queryApproved == true ? "已停止查询。开启后按原授权恢复刷新。" : "已停止采集额度，仍统计本机用量。")
+                        .font(Layout.detail).foregroundStyle(Color(.muted))
+                } else if !windows.isEmpty {
+                    Divider()
+                    Text("弹层显示的周期").font(Layout.label).foregroundStyle(Color(.muted))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
+                        HStack(spacing: Layout.tiny) {
+                            Toggle(
+                                window.name,
+                                isOn: Binding(
+                                    get: { !accounts.display[id].hiddenPeriods.contains(window.id) },
+                                    set: { show in
+                                        accounts.display[id].showPeriod(window.id, visible: show, windows: windows)
+                                        app.updateClock()
+                                    }
                                 )
-                                .toggleStyle(.checkbox)
-                                Spacer()
+                            )
+                            .toggleStyle(.checkbox)
+                            Spacer()
+                            if windows.count > 1 {
                                 ForEach([-1, 1], id: \.self) { step in
                                     let up = step < 0
                                     Button(up ? "上移" : "下移", systemImage: up ? "chevron.up" : "chevron.down") {
@@ -452,76 +368,28 @@ private struct AccountDetail: View {
         }
     }
 
-    private var styles: some View {
-        let id = row.id
-        return section("额度样式") {
-            Segments(
-                values: QuotaStyle.allCases,
-                selection: Binding(
-                    get: { app.accounts.display[id].style }, set: { app.accounts.display[id].style = $0 }
-                ), height: 36
-            ) { style in
-                Group {
-                    switch style {
-                    case .bars: QuotaTrack(ratio: 0.68).frame(width: 44, height: 9)
-                    case .ring:
-                        Circle().trim(from: 0, to: 0.68)
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90)).frame(width: 14, height: 14)
-                    case .number: Text("68%").font(Layout.value)
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(style.title)
-                .help(style.title)
-            }
-        }
-    }
-
-    private var information: some View {
-        section("账户信息") {
+    private func balances(_ quota: Quota) -> some View {
+        VStack(alignment: .leading, spacing: Layout.small) {
+            Text("余额明细").font(Layout.label).foregroundStyle(Color(.muted)).accessibilityAddTraits(.isHeader)
             Surface(inset: Layout.medium) {
                 VStack(spacing: Layout.medium) {
-                    if let quota = row.quota {
-                        if quota.sharedWeeklyPlan {
-                            InfoRow("额度范围", value: "ChatGPT 与 Codex 共享")
-                            Divider()
+                    ForEach(quota.balances.indices, id: \.self) { index in
+                        let balance = quota.balances[index]
+                        if index > 0 { Divider() }
+                        InfoRow("可用余额", value: Format.money(balance.total, balance.currency))
+                        if let topUp = balance.toppedUp {
+                            InfoRow(
+                                balance.spend == nil ? "充值余额" : "累计充值", value: Format.money(topUp, balance.currency)
+                            )
                         }
-                        if let raw = quota.plan, !raw.isEmpty, quota.planName == nil {
-                            InfoRow("套餐原值", value: raw)
-                            Divider()
+                        if let grant = balance.granted {
+                            InfoRow("赠送", value: Format.money(grant, balance.currency))
                         }
-                        InfoRow("接入方式", value: quota.source)
-                        Divider()
-                        InfoRow("最近观测", value: Format.observed(quota.observed, now: app.now))
-                        ForEach(quota.balances.indices, id: \.self) { index in
-                            let balance = quota.balances[index]
-                            Divider()
-                            InfoRow("可用余额", value: Format.money(balance.total, balance.currency))
-                            if let topUp = balance.toppedUp {
-                                InfoRow(
-                                    balance.spend == nil ? "充值余额" : "累计充值", value: Format.money(topUp, balance.currency)
-                                )
-                            }
-                            if let grant = balance.granted {
-                                InfoRow("赠送", value: Format.money(grant, balance.currency))
-                            }
-                            if let spend = balance.spend {
-                                InfoRow("已用", value: Format.money(spend, balance.currency))
-                            }
-                            if let frozen = balance.frozen {
-                                InfoRow("冻结", value: Format.money(frozen, balance.currency))
-                            }
+                        if let spend = balance.spend {
+                            InfoRow("已用", value: Format.money(spend, balance.currency))
                         }
-                    } else if let api = row.api {
-                        InfoRow("接入方式", value: api.provider.title)
-                        InfoRow("目标域名", value: api.url?.host ?? "地址无效")
-                    } else if let service = row.local {
-                        InfoRow(
-                            "接入方式",
-                            value: service == .agy ? "Antigravity CLI" : service == .codex ? "Codex CLI" : "本机快照")
-                        if !row.paused {
-                            Button("查看接入方式") { instructions = true }.buttonStyle(.link)
+                        if let frozen = balance.frozen {
+                            InfoRow("冻结", value: Format.money(frozen, balance.currency))
                         }
                     }
                 }

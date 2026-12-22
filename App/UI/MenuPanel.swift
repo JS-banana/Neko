@@ -1,71 +1,81 @@
+import Charts
 import SwiftUI
 
 struct MenuPanel: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.nekoReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @State private var hoveringTitle = false
     let maxHeight: CGFloat
     let show: (Page) -> Void
     @State private var contentHeight: CGFloat?
-    @State private var expanded = false
+    @State private var todayExpanded = true
 
     var body: some View {
         let rows = app.connections.filter { $0.visibleInPopover(at: app.now) }
-        let pinned = rows.first { $0.id == app.accounts.display.pinned }
-        let others = rows.filter { $0.id != pinned?.id }
         let metrics = app.preferences.enabled ? app.preferences.panel : []
-        let calendar = Calendar.current
-        let items = app.snapshot.days.filter {
-            calendar.isDate($0.day, inSameDayAs: app.now) && $0.usage.requests > 0
-        }
+        let items = app.todayRows.filter { $0.usage.requests > 0 }
         VStack(spacing: 0) {
             header
-            if !metrics.isEmpty || !rows.isEmpty || !items.isEmpty {
-                ScrollView {
-                    VStack(spacing: Layout.medium) {
-                        if !metrics.isEmpty {
-                            PanelSystem(monitor: app.monitor, metrics: metrics) { show(.system) }
+            ScrollView {
+                VStack(spacing: Layout.medium) {
+                    if !metrics.isEmpty {
+                        PanelSystem(monitor: app.monitor, metrics: metrics) { show(.system) }
+                    }
+                    if !rows.isEmpty {
+                        PanelCard(inset: Layout.tiny) {
+                            VStack(spacing: 0) {
+                                ForEach(rows) { row in
+                                    if row.id != rows.first?.id { Divider().padding(.horizontal, Layout.medium) }
+                                    connection(row)
+                                }
+                            }
                         }
-                        if let pinned { connection(pinned, pinned: true) }
-                        if let first = others.first { connection(first, pinned: false) }
-                        if !items.isEmpty { today(items) }
-                        ForEach(others.dropFirst()) { row in connection(row, pinned: false) }
                     }
-                    .padding(.horizontal, Layout.medium)
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.size.height
-                    } action: {
-                        contentHeight = $0 > 0 ? $0 + Layout.regular : 0
-                    }
-                    .padding(.bottom, Layout.regular)
+                    today(items)
+                    PanelWeek(
+                        report: Report(days: app.snapshot.days, period: .week, agent: nil, focus: nil, now: app.now),
+                        show: show)
                 }
-                .frame(height: min(maxHeight - 52, contentHeight ?? 540))
-                .scrollBounceBehavior(.basedOnSize)
+                .padding(.horizontal, Layout.medium)
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: {
+                    contentHeight = $0 > 0 ? $0 + Layout.regular : 0
+                }
+                .padding(.bottom, Layout.regular)
             }
+            .frame(height: min(maxHeight - 52, contentHeight ?? 540))
+            .scrollIndicators(.never, axes: .vertical)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: Layout.menuWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color(.canvas))
+        .background {
+            // Limit how much a dark wallpaper can dim the light appearance.
+            let solid = opaque || contrast == .increased
+            Color(.canvas).opacity(solid ? 1 : scheme == .light ? 0.90 : 0.66)
+                .overlay(Color.accentColor.opacity(scheme == .light ? 0.045 : 0))
+        }
     }
 
     private var header: some View {
-        @Bindable var app = app
-        return HStack(spacing: Layout.small) {
-            Menu {
-                Button("设置…", systemImage: "gearshape") { show(.settings) }.keyboardShortcut(",")
-                Button("额度") {
-                    app.selectedAccount = nil; show(.limits)
-                }
-                Button("系统状态") { show(.system) }
-                Divider()
-                Picker("用量指标", selection: $app.selection.metric) {
-                    ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Toggle("显示 Token 构成", isOn: $expanded)
+        HStack(spacing: Layout.small) {
+            Button {
+                show(app.page)
             } label: {
-                Text("Neko").font(.system(size: 17, weight: .bold))
+                HStack(spacing: Layout.tiny) {
+                    Text("Neko").font(Layout.row)
+                    Image(systemName: "arrow.up.right.square").font(Layout.label)
+                }
+                .padding(.horizontal, Layout.small).frame(height: 28).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .accessibilityLabel("Neko 设置与更多").help("设置与更多")
+            .buttonStyle(PressFeedback())
+            .foregroundStyle(.primary.opacity(hoveringTitle || contrast == .increased ? 1 : 0.82))
+            .onHover { hoveringTitle = $0 }
+            .padding(.leading, -Layout.small)
+            .accessibilityLabel("打开 Neko").help("打开 Neko · " + app.page.title)
             if app.accounts.loadFailed {
                 Image(systemName: "person.crop.circle.badge.questionmark")
                     .foregroundStyle(Color(.muted)).accessibilityLabel("无法读取账户配置").help("无法读取账户配置")
@@ -92,81 +102,276 @@ struct MenuPanel: View {
         .frame(height: 52)
     }
 
-    private func connection(_ row: Connection, pinned: Bool) -> some View {
+    private func connection(_ row: Connection) -> some View {
         Button {
             app.selectedAccount = row.id
             show(.limits)
         } label: {
-            Surface(inset: Layout.regular) {
-                AccountSummary(
-                    row: row, now: app.now, pinned: pinned, compact: true,
-                    error: app.accounts.errors[row.id], busy: app.accounts.loading.contains(row.id))
-            }
+            AccountSummary(
+                row: row, now: app.now, compact: true,
+                error: app.accounts.errors[row.id], busy: app.accounts.loading.contains(row.id)
+            )
+            .padding(Layout.medium)
         }
-        .buttonStyle(PressFeedback(corner: Layout.corner))
+        .buttonStyle(PressFeedback())
         .help("查看 \(row.title) 额度")
     }
 
     private func today(_ items: [DailyUsage]) -> some View {
-        let groups = Dictionary(grouping: items, by: \.agent).mapValues(\.totalUsage)
+        let clients = Dictionary(grouping: items, by: \.agent)
+        let groups = clients.mapValues(\.totalUsage)
         let usage = items.totalUsage
-        let metric = usage.hasPrice ? app.selection.metric : .tokens
-        let agents = groups.keys.filter { metric == .tokens || groups[$0]?.hasPrice == true }.sorted {
-            let a = metric.value(groups[$0]!), b = metric.value(groups[$1]!)
+        let agents = groups.keys.sorted {
+            let a = groups[$0]!.tokens.total, b = groups[$1]!.tokens.total
             return a == b ? $0.rawValue < $1.rawValue : a > b
         }
-        return Surface(inset: Layout.regular) {
+        return PanelCard {
             VStack(alignment: .leading, spacing: Layout.medium) {
-                Button {
-                    app.selection.showToday(for: nil)
-                    show(.overview)
-                } label: {
-                    VStack(alignment: .leading, spacing: Layout.small) {
-                        Text("今日用量").font(Layout.label).foregroundStyle(Color(.muted))
+                HStack(spacing: Layout.small) {
+                    Button {
+                        app.selection.showToday(for: nil)
+                        show(.overview)
+                    } label: {
+                        HStack(spacing: Layout.small) {
+                            Text("今天").font(Layout.row)
+                            Text(Format.date(app.now)).font(Layout.detail).foregroundStyle(Color(.muted))
+                            Spacer()
+                        }.frame(minHeight: Layout.section).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("查看今天的用量")
+                    PanelDisclosure(title: "今天", expanded: $todayExpanded)
+                }
+                if !items.isEmpty || app.todayReady {
+                    Button {
+                        app.selection.showToday(for: nil)
+                        show(.overview)
+                    } label: {
                         HStack(alignment: .lastTextBaseline, spacing: Layout.small) {
-                            Image(systemName: "square.stack.3d.up")
-                                .font(Layout.heading).foregroundStyle(Color(.muted)).accessibilityHidden(true)
-                            Text(Format.tokens(usage.tokens.total))
-                                .font(metric == .tokens ? Layout.menuHero : Layout.menuStat)
-                                .accessibilityLabel("\(usage.tokens.total.formatted()) Token")
+                            VStack(alignment: .leading, spacing: Layout.tiny) {
+                                Text(Format.tokens(usage.tokens.total)).font(Layout.menuHero)
+                                Text("总 Token").font(Layout.label).foregroundStyle(Color(.muted))
+                            }
                             Spacer(minLength: 0)
-                            if usage.hasPrice {
-                                Text(Format.cost(usage)).font(metric == .cost ? Layout.menuHero : Layout.menuStat)
-                                    .accessibilityLabel("美元折算 \(Format.cost(usage))")
+                            VStack(alignment: .trailing, spacing: Layout.tiny) {
+                                Text(Format.cost(usage)).font(Layout.menuStat)
+                                Text("费用折算").font(Layout.label).foregroundStyle(Color(.muted))
                             }
-                        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
-                    }.contentShape(Rectangle())
+                        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.68).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help("查看今天的用量")
                 }
-                .buttonStyle(.plain)
-                .help(usage.hasPrice ? "查看今日 Token 用量与美元折算" : "查看今日 Token 用量")
-                if expanded {
+                if !app.todayReady {
+                    Text(app.isScanning ? "正在扫描…" : "用量可能不完整，请检查本机来源")
+                        .font(Layout.detail).foregroundStyle(Color(.muted))
+                }
+                if todayExpanded && !items.isEmpty {
                     TokenComposition(tokens: usage.tokens, compact: true)
-                }
-                Divider()
-                VStack(spacing: Layout.tiny) {
-                    ForEach(agents) { agent in
-                        if let total = groups[agent] {
-                            Button {
-                                app.selection.showToday(for: agent)
-                                show(.overview)
-                            } label: {
-                                HStack(spacing: Layout.small) {
-                                    AgentMark(agent: agent, size: Layout.compactSymbol)
-                                    Text(agent.title).fontWeight(.medium)
-                                    Spacer(minLength: Layout.tiny)
-                                    Text(metric == .cost ? Format.cost(total) : Format.tokens(total.tokens.total))
-                                        .font(Layout.value).monospacedDigit().foregroundStyle(Color(.muted))
+                    Divider()
+                    VStack(spacing: Layout.small) {
+                        ForEach(agents) { agent in
+                            if let total = groups[agent], let rows = clients[agent] {
+                                Button {
+                                    app.selection.showToday(for: agent)
+                                    show(.overview)
+                                } label: {
+                                    VStack(spacing: Layout.tiny) {
+                                        HStack(spacing: Layout.small) {
+                                            AgentMark(agent: agent, size: Layout.compactSymbol)
+                                            Text(agent.title).fontWeight(.medium)
+                                            Spacer(minLength: Layout.tiny)
+                                            Text(Format.tokens(total.tokens.total) + " · " + Format.cost(total))
+                                                .foregroundStyle(Color(.muted)).font(Layout.label).monospacedDigit()
+                                        }
+                                        let models = Dictionary(grouping: rows, by: \.model).mapValues(\.totalUsage)
+                                        ForEach(Metric.tokens.orderedModels(models), id: \.self) { name in
+                                            if let usage = models[name] {
+                                                HStack(spacing: Layout.small) {
+                                                    ModelMark(model: name, size: 12)
+                                                    Text(name).font(.system(.caption, design: .monospaced))
+                                                        .truncationMode(.middle).help(name)
+                                                    Spacer(minLength: Layout.tiny)
+                                                    Text(Format.tokens(usage.tokens.total))
+                                                        .font(Layout.detail).monospacedDigit().fixedSize()
+                                                }
+                                                .padding(.leading, Layout.section).foregroundStyle(Color(.muted))
+                                            }
+                                        }
+                                    }
+                                    .padding(.vertical, Layout.tiny).padding(.horizontal, Layout.small)
+                                    .lineLimit(1).minimumScaleFactor(0.85).contentShape(Rectangle())
                                 }
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                                .frame(minHeight: Layout.section).contentShape(Rectangle())
+                                .buttonStyle(PressFeedback()).padding(.horizontal, -Layout.small)
+                                .help("查看 \(agent.title) 今日用量")
                             }
-                            .buttonStyle(PressFeedback())
-                            .help("查看 \(agent.title) 今日用量")
                         }
                     }
                 }
             }
-            .animation(reduceMotion ? nil : Layout.ease, value: expanded)
+        }
+    }
+}
+
+private struct PanelCard<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    var inset: CGFloat = Layout.regular
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Layout.menuCorner)
+        let solid = opaque || contrast == .increased
+        content
+            .padding(inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                shape.fill(Color(.surface).opacity(solid ? 1 : 0.96))
+                    .overlay(shape.fill(.white.opacity(scheme == .dark ? 0.035 : 0)))
+                    .shadow(color: .black.opacity(0.055), radius: Layout.tiny, y: 2)
+            }
+            .overlay {
+                shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.38 : 0.085), lineWidth: 0.8)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct PanelDisclosure: View {
+    let title: String
+    @Binding var expanded: Bool
+    @Environment(\.nekoReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let action = (expanded ? "收起" : "展开") + title
+        Button {
+            withAnimation(reduceMotion ? nil : Layout.ease) { expanded.toggle() }
+        } label: {
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                .font(Layout.label).foregroundStyle(Color(.muted))
+                .frame(width: Layout.section, height: Layout.section).contentShape(Rectangle())
+        }
+        .buttonStyle(PressFeedback()).accessibilityLabel(action).help(action)
+    }
+}
+
+private struct PanelWeek: View {
+    @Environment(AppModel.self) private var app
+    let report: Report
+    let show: (Page) -> Void
+    @State private var expanded = true
+    @State private var hover: Int?
+
+    var body: some View {
+        @Bindable var app = app
+        return PanelCard {
+            VStack(alignment: .leading, spacing: Layout.small) {
+                HStack(spacing: Layout.small) {
+                    Text("最近 7 天").font(Layout.row).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Picker("趋势指标", selection: $app.menuMetric) {
+                        ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
+                    .font(Layout.label).foregroundStyle(Color(.muted))
+                    PanelDisclosure(title: "最近 7 天", expanded: $expanded)
+                }
+                if expanded {
+                    if report.total.requests == 0 {
+                        Text(app.todayReady ? "最近 7 天暂无用量" : app.isScanning ? "正在扫描…" : "请检查本机来源")
+                            .font(Layout.detail).foregroundStyle(Color(.muted))
+                    } else {
+                        plot
+                    }
+                }
+            }
+            .onChange(of: expanded) { hover = nil }
+            .onChange(of: report.today) { hover = nil }
+        }
+    }
+
+    private var plot: some View {
+        let metric = app.menuMetric
+        let days = report.points
+        let usage = days.map(\.usage)
+        // Leave gaps for unknown prices. Neither a partial estimate nor a
+        // missing rate is an exact daily cost.
+        let runs = days.indices.split { metric == .cost && usage[$0].unpriced > 0 }
+        let peak = runs.joined().max { metric.value(usage[$0]) < metric.value(usage[$1]) }
+        let maximum = peak.map { metric.value(usage[$0]) } ?? 0
+        let ink = Color(.inkTeal)
+        let highlighted = hover ?? (maximum > 0 ? peak : nil)
+        let missing = metric == .cost && report.total.unpriced > 0
+        return Chart {
+            ForEach(runs, id: \.startIndex) { run in
+                ForEach(run, id: \.self) { i in
+                    let x = PlottableValue.value("日期", Double(i))
+                    let y = PlottableValue.value(metric.rawValue, metric.value(usage[i]))
+                    let series = PlottableValue.value("区间", run.startIndex)
+                    AreaMark(x: x, y: y, series: series, stacking: .unstacked)
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [ink.opacity(0.22), ink.opacity(0.015)], startPoint: .top, endPoint: .bottom
+                            ))
+                    LineMark(x: x, y: y, series: series)
+                        .interpolationMethod(.monotone).lineStyle(StrokeStyle(lineWidth: 2)).foregroundStyle(ink)
+                    PointMark(x: x, y: y)
+                        .symbolSize(i == highlighted ? 50 : days[i].day == report.today ? 32 : 12)
+                        .foregroundStyle(ink)
+                        .annotation(
+                            position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .plot), y: .disabled)
+                        ) {
+                            if i == highlighted {
+                                let tokens = Format.tokens(usage[i].tokens.total)
+                                let cost = Format.cost(usage[i])
+                                Text(hover == nil ? (metric == .cost ? cost : tokens) : "\(tokens) Token · \(cost)")
+                                    .font(Layout.label).monospacedDigit().lineLimit(1).fixedSize()
+                                    .padding(.horizontal, Layout.tiny)
+                                    .background(Color(.surface).opacity(hover == nil ? 0 : 0.96), in: Capsule())
+                            }
+                        }
+                }
+            }
+        }
+        .chartXScale(domain: -0.5...(Double(days.count) - 0.5))
+        .chartYScale(domain: 0...(maximum > 0 ? maximum : 1))
+        .chartXAxis(.hidden).chartYAxis(.hidden).chartLegend(.hidden)
+        .frame(height: 72)
+        .padding(.top, Layout.section)
+        .overlay(alignment: .top) {
+            if missing, let hover, usage[hover].unpriced > 0 {
+                Text(Format.tokens(usage[hover].tokens.total) + " Token · " + Format.cost(usage[hover]))
+                    .font(Layout.label).monospacedDigit()
+            } else if missing && maximum == 0 && hover == nil {
+                Text("缺价日期未绘制").font(Layout.detail).foregroundStyle(Color(.muted))
+            }
+        }
+        .padding(.bottom, Layout.section)
+        .accessibilityHidden(true)
+        .overlay {
+            HStack(spacing: 0) {
+                ForEach(days.indices, id: \.self) { i in
+                    let day = days[i].day
+                    let today = day == report.today
+                    Button {
+                        app.selection.showWeekDay(day, metric: metric)
+                        show(.overview)
+                    } label: {
+                        Text(today ? "今天" : Format.shortDate(day))
+                            .font(today ? Layout.label : Layout.detail).monospacedDigit()
+                            .foregroundStyle(today || hover == i ? Color.primary : Color(.muted))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { hover = i } else if hover == i { hover = nil }
+                    }
+                    .accessibilityLabel(Format.date(day))
+                    .accessibilityValue("\(usage[i].tokens.total.formatted()) Token，\(Format.cost(usage[i]))")
+                    .accessibilityHint("打开当天的用量明细")
+                }
+            }
         }
     }
 }
@@ -206,7 +411,7 @@ private struct PanelSystem: View {
             MenuReading($0, sample: monitor.statusSample, hasShownNetwork: monitor.hasShownNetwork)
         }
         if !readings.isEmpty {
-            Surface(inset: Layout.medium) {
+            PanelCard(inset: Layout.medium) {
                 HStack(spacing: Layout.small) {
                     ForEach(readings) { reading in
                         let metric = reading.id
@@ -214,8 +419,8 @@ private struct PanelSystem: View {
                         Button(action: open) {
                             HStack(spacing: Layout.small) {
                                 VStack(alignment: .leading, spacing: Layout.tiny) {
-                                    Image(systemName: metric.symbol).accessibilityLabel(metric.title)
-                                        .font(Layout.row).foregroundStyle(Color(.muted))
+                                    Label(metric.title, systemImage: metric.symbol)
+                                        .font(Layout.label).foregroundStyle(Color(.muted))
                                     switch reading {
                                     case .cpu(let cpu):
                                         Text(cpu.formatted(.number.precision(.fractionLength(0))) + "%").font(

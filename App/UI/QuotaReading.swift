@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension Format {
-    static func reset(_ date: Date?, now: Date, compact: Bool = false) -> String {
+    static func reset(_ date: Date?, now: Date) -> String {
         guard let date else { return "未提供重置时间" }
         guard let minutes = Int(exactly: ceil(date.timeIntervalSince(now) / 60)) else { return "重置时间无效" }
-        if minutes <= 60 { return "\(max(1, minutes)) 分钟后" + (compact ? "" : "重置") }
+        if minutes <= 60 { return "\(max(1, minutes)) 分钟后重置" }
         let calendar = Calendar.current
         let days =
             calendar.dateComponents(
@@ -18,7 +18,7 @@ extension Format {
         case 2...6: day = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][calendar.component(.weekday, from: date) - 1]
         default: day = shortDate(date)
         }
-        return "\(day) \(clock(date))" + (compact ? "" : " 重置")
+        return "\(day) \(clock(date)) 重置"
     }
 
     static func observed(_ date: Date, now: Date) -> String {
@@ -69,12 +69,23 @@ struct PlanBadge: View {
 
 struct QuotaTitle: View {
     let row: Connection
-    var prominent = false
     var chevron = true
+    var compact = false
 
     var body: some View {
         HStack(spacing: Layout.small) {
-            MarkTile(agent: row.agent, size: prominent ? 34 : 28, fallback: "key.horizontal")
+            if compact {
+                if let agent = row.agent {
+                    AgentMark(agent: agent)
+                } else if row.api?.provider == .bigModel || row.api?.provider == .glmPlan {
+                    Image(.zhipu).resizable().scaledToFit().frame(width: Layout.symbol, height: Layout.symbol)
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "key.horizontal").frame(width: Layout.symbol).accessibilityHidden(true)
+                }
+            } else {
+                MarkTile(agent: row.agent, size: 28, fallback: "key.horizontal")
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Layout.small) {
                     title
@@ -97,11 +108,11 @@ struct QuotaTitle: View {
     }
 
     private var title: some View {
-        Text(row.service).font(.system(size: prominent ? 17 : 14, weight: .semibold)).lineLimit(1)
+        Text(row.service).font(.system(size: 14, weight: .semibold)).lineLimit(1)
     }
 
     @ViewBuilder private var badge: some View {
-        if let plan = row.quota?.planName {
+        if !row.paused, let plan = row.quota?.planName {
             PlanBadge(name: plan, local: row.local)
         } else if row.api != nil {
             Label("API", systemImage: "key.horizontal").font(.system(size: 11, weight: .semibold))
@@ -117,34 +128,29 @@ struct AccountSummary: View {
     let row: Connection
     let now: Date
     var showHeader = true
-    var pinned = false
     var compact = false
     var error: String?
     var busy = false
     @State private var progress = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: pinned ? (compact ? Layout.medium : Layout.large) : Layout.medium) {
+        VStack(alignment: .leading, spacing: compact ? Layout.small : Layout.medium) {
             if showHeader {
                 HStack(spacing: Layout.small) {
-                    QuotaTitle(row: row, prominent: pinned && !compact).layoutPriority(1)
+                    QuotaTitle(row: row, chevron: !compact, compact: compact).layoutPriority(1)
                     Spacer(minLength: 0)
                     if progress { ProgressView().controlSize(.small) }
                     if compact, let error {
                         Image(systemName: "network.slash")
                             .foregroundStyle(Color(.muted)).help(error).accessibilityLabel(error)
                     }
-                    if let quota = row.quota, !row.paused, !pinned || quota.isStale(at: now) {
+                    if let quota = row.quota, !row.paused {
                         if compact && quota.isStale(at: now) {
                             Image(systemName: "clock").foregroundStyle(Color(.muted))
                                 .accessibilityLabel("上次观测")
                         }
                         Text(Format.age(quota.observed, now: now)).font(Layout.detail)
                             .foregroundStyle(Color(.muted)).lineLimit(1)
-                    }
-                    if pinned {
-                        Image(systemName: "pin.fill").font(.caption)
-                            .foregroundStyle(Color(.muted)).accessibilityLabel("已置顶")
                     }
                 }
             } else if progress {
@@ -157,20 +163,7 @@ struct AccountSummary: View {
             } else if let quota = row.quota {
                 let windows = row.windows(at: now, inPopover: compact)
                 let allowances = quota.activeAllowances(at: now)
-                if pinned, windows.count == 2 && !compact {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: Layout.section) {
-                            ForEach(windows) { window in
-                                reading(window, quota: quota, paired: true).frame(minWidth: 224)
-                            }
-                        }
-                        VStack(spacing: Layout.large) {
-                            ForEach(windows) { window in reading(window, quota: quota) }
-                        }
-                    }
-                } else {
-                    ForEach(windows) { window in reading(window, quota: quota) }
-                }
+                ForEach(windows) { window in reading(window, quota: quota) }
                 ForEach(allowances.indices, id: \.self) { i in
                     let item = allowances[i]
                     LabeledContent(item.name) {
@@ -186,7 +179,7 @@ struct AccountSummary: View {
                         Text("可用余额").font(Layout.label).foregroundStyle(Color(.muted))
                         Spacer()
                         Text(Format.money(balance.total, balance.currency))
-                            .font(pinned ? Layout.menuHero : Layout.menuStat).monospacedDigit()
+                            .font(Layout.menuStat).monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityLabel("\(balance.currency) \(balance.total.formatted())")
                     }
@@ -230,10 +223,9 @@ struct AccountSummary: View {
             .font(Layout.detail).foregroundStyle(Color(.muted))
     }
 
-    private func reading(_ window: Quota.Window, quota: Quota, paired: Bool = false) -> some View {
+    private func reading(_ window: Quota.Window, quota: Quota) -> some View {
         WindowReading(
-            window: window, now: now, style: row.options.style, prominent: pinned,
-            compact: compact, paired: paired
+            window: window, now: now, style: row.options.style, compact: compact
         )
         .id(ReadingIdentity(quota: quota, window: window, now: now))
     }
@@ -243,11 +235,13 @@ private struct WindowReading: View {
     let window: Quota.Window
     let now: Date
     let style: QuotaStyle
-    let prominent: Bool
     let compact: Bool
-    let paired: Bool
     @Environment(\.nekoReduceMotion) private var reduceMotion
-    private var low: Bool { window.remaining < 15 }
+    private var warning: Color? {
+        if window.remaining < 5 { return Color(.inkCritical) }
+        if window.remaining < 15 { return Color(.inkAmber) }
+        return nil
+    }
     private var exhausted: Bool { window.remaining == 0 }
     private var ratio: Double { window.remaining / 100 }
     private var percent: String { Format.percent(ratio) }
@@ -255,18 +249,24 @@ private struct WindowReading: View {
 
     var body: some View {
         Group {
-            if prominent {
-                VStack(alignment: .leading, spacing: compact ? Layout.small : Layout.medium) {
-                    Text(window.name + "剩余").font(Layout.label).foregroundStyle(Color(.muted))
-                    HStack(alignment: .center, spacing: 0) {
-                        ring
-                        number
-                        Spacer(minLength: Layout.tiny)
-                        if !paired { resetTime }
-                    }.animation(reduceMotion ? nil : Layout.expand, value: style)
-                    if paired { resetTime }
-                    track.frame(height: compact ? 10 : 13).opacity(style == .bars ? 1 : 0)
-                        .animation(reduceMotion ? nil : Layout.fade, value: style)
+            if compact {
+                VStack(alignment: .leading, spacing: Layout.tiny) {
+                    HStack(spacing: Layout.small) {
+                        Text(window.name).font(Layout.label).lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minWidth: 40, alignment: .leading)
+                        if style == .bars {
+                            track.frame(minWidth: 68, maxWidth: .infinity).frame(height: 9)
+                        } else {
+                            Spacer(minLength: 0)
+                            ring
+                        }
+                        HStack(spacing: Layout.tiny) {
+                            Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
+                            number
+                        }.fixedSize()
+                    }
+                    if window.reset != nil { resetTime }
                 }
             } else {
                 VStack(alignment: .leading, spacing: Layout.tiny) {
@@ -288,46 +288,39 @@ private struct WindowReading: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(window.name)
-        .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : low ? "，额度偏低" : ""))
+        .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : warning != nil ? "，额度偏低" : ""))
     }
 
     private var number: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 2) {
-            if prominent {
-                Text(percent.hasSuffix("%") ? String(percent.dropLast()) : percent)
-                    .font(compact ? Layout.menuHero : Layout.reading)
-                if percent.hasSuffix("%") { Text("%").font(compact ? Layout.heading : Layout.heroUnit) }
-            } else {
-                Text(percent).font(Layout.value).frame(minWidth: 40, alignment: .trailing)
-            }
-        }
-        .foregroundStyle(exhausted ? Color(.inkCritical) : low && style == .number ? Color(.inkLow) : Color.primary)
-        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
-        .contentTransition(.identity)
-        .reveal(on: window.remaining, reduced: reduceMotion)
-        .layoutPriority(1)
+        Text(percent).font(Layout.value).frame(minWidth: 40, alignment: .trailing)
+            .foregroundStyle(
+                window.remaining < 5
+                    ? Color(.inkCritical)
+                    : warning != nil && (compact || style == .number) ? Color(.inkLow) : Color.primary
+            )
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
+            .contentTransition(.identity)
+            .reveal(on: window.remaining, reduced: reduceMotion)
+            .layoutPriority(1)
     }
 
-    @ViewBuilder private var resetTime: some View {
-        if !compact || window.reset != nil {
-            HStack(spacing: Layout.tiny) {
-                Image(systemName: "clock.arrow.circlepath").imageScale(.small)
-                Text(Format.reset(window.reset, now: now, compact: compact))
-            }
-            .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
-            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+    private var resetTime: some View {
+        HStack(spacing: Layout.tiny) {
+            Image(systemName: "clock.arrow.circlepath").imageScale(.small)
+            Text(reset)
         }
+        .font(Layout.detail).foregroundStyle(Color(.muted)).monospacedDigit()
+        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
     }
 
     private var ring: some View {
-        let size: CGFloat = prominent ? (compact ? 29 : 48) : 18
-        return QuotaRing(progress: style == .ring ? 1 : 0, ratio: ratio, size: size, low: low)
+        QuotaRing(progress: style == .ring ? 1 : 0, ratio: ratio, size: 18, tint: warning ?? .accentColor)
             .animation(reduceMotion ? nil : Layout.expand, value: style)
             .animation(reduceMotion ? nil : Layout.readingChange, value: window.remaining)
     }
 
     private var track: some View {
-        QuotaTrack(ratio: ratio, low: low)
+        QuotaTrack(ratio: ratio, warning: warning)
             .animation(reduceMotion ? nil : Layout.readingChange, value: window.remaining)
     }
 }
@@ -338,7 +331,7 @@ private struct QuotaRing: View, Animatable {
     var progress: CGFloat
     var ratio: Double
     let size: CGFloat
-    let low: Bool
+    let tint: Color
     var animatableData: AnimatablePair<CGFloat, Double> {
         get { .init(progress, ratio) }
         set { (progress, ratio) = (newValue.first, newValue.second) }
@@ -348,9 +341,9 @@ private struct QuotaRing: View, Animatable {
         let stroke = max(2, size / 10)
         let width = (size + Layout.medium) * min(1, progress * 1.4)
         ZStack {
-            Circle().stroke(.primary.opacity(0.09), lineWidth: stroke)
+            Circle().stroke(tint.opacity(0.15), lineWidth: stroke)
             Circle().trim(from: 0, to: ratio).stroke(
-                low ? Color(.inkAmber) : Color.accentColor,
+                tint,
                 style: StrokeStyle(lineWidth: stroke, lineCap: .round)
             )
             .rotationEffect(.degrees(-90))
@@ -363,7 +356,7 @@ private struct QuotaRing: View, Animatable {
 
 struct QuotaTrack: View, Animatable {
     var ratio: Double
-    var low = false
+    var warning: Color?
     var animatableData: Double {
         get { ratio }
         set { ratio = newValue }
@@ -378,13 +371,14 @@ struct QuotaTrack: View, Animatable {
                 let rect = CGRect(x: CGFloat(i) * step, y: 0, width: max(1, step - 2), height: size.height)
                 path.addRoundedRect(in: rect, cornerSize: CGSize(width: 2, height: 2))
             }
-            context.fill(path, with: .color(.primary.opacity(0.09)))
+            let tint = warning ?? Color.accentColor
+            context.fill(path, with: .color(tint.opacity(0.15)))
             let end = CGPoint(x: size.width * ratio, y: 0)
             context.clip(to: Path(CGRect(x: 0, y: 0, width: end.x, height: size.height)))
             context.fill(
                 path,
-                with: low
-                    ? .color(Color(.inkAmber))
+                with: warning != nil
+                    ? .color(tint)
                     : .linearGradient(
                         Gradient(colors: [Color(.quotaStart), .accentColor]), startPoint: .zero, endPoint: end))
         }.accessibilityHidden(true)

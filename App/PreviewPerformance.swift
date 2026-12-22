@@ -48,7 +48,7 @@
                 let detail = name == "detail"
                 let panel = name == "popover"
                 let expected = MonitorPreferences(enabled: name != "off").demand(
-                    detail: detail, popover: panel, visibleBar: [.network], asleep: false)
+                    detail: detail, popover: panel, asleep: false)
                 func matchesState() -> Bool {
                     app.windowVisible == detail && (!detail || app.page == .system)
                         && delegate.popover.isShown == panel && app.popoverVisible == panel
@@ -59,7 +59,7 @@
                 let barWindow = delegate.item?.button?.window
                 let screen = barWindow?.screen ?? NSScreen.main
                 let status =
-                    "\(name) metrics=\(metrics) main=\(app.windowVisible) visible=\(visible) popover=\(delegate.popover.isShown)/\(app.popoverVisible) width=\(delegate.item?.length ?? 0) frame=\(barWindow?.frame ?? .zero) screen=\(screen?.frame ?? .zero) right=\(screen?.auxiliaryTopRightArea ?? .zero)\n"
+                    "\(name) metrics=\(metrics) main=\(app.windowVisible) visible=\(visible) popover=\(delegate.popover.isShown)/\(app.popoverVisible) compacted=\(app.compactedBySystem) width=\(delegate.item?.length ?? 0) frame=\(barWindow?.frame ?? .zero) screen=\(screen?.frame ?? .zero) right=\(screen?.auxiliaryTopRightArea ?? .zero)\n"
                 FileHandle.standardError.write(Data(status.utf8))
                 guard matchesState() else { throw CocoaError(.coderInvalidValue) }
                 let baseline = try Resources()
@@ -105,19 +105,28 @@
                 try await measureState("closed", for: duration)
 
                 // Exercise the delegate locally. Never put the user's Mac to sleep.
+                delegate.powerChanged(Notification(name: AppDelegate.locked))
+                guard app.accounts.suspended, app.monitor.demand == nil else { throw CocoaError(.coderInvalidValue) }
                 delegate.powerChanged(Notification(name: NSWorkspace.screensDidSleepNotification))
                 delegate.powerChanged(Notification(name: NSWorkspace.willSleepNotification))
                 delegate.powerChanged(Notification(name: NSWorkspace.didWakeNotification))
                 guard app.monitor.demand == nil, app.monitor.latest == nil else { throw CocoaError(.coderInvalidValue) }
                 delegate.powerChanged(Notification(name: NSWorkspace.screensDidWakeNotification))
-                guard app.monitor.demand == SampleDemand(metrics: [.network], seconds: 2) else {
+                guard app.accounts.suspended, app.monitor.demand == nil else { throw CocoaError(.coderInvalidValue) }
+                delegate.powerChanged(Notification(name: NSWorkspace.sessionDidResignActiveNotification))
+                delegate.powerChanged(Notification(name: AppDelegate.unlocked))
+                guard app.accounts.suspended, app.monitor.demand == nil else { throw CocoaError(.coderInvalidValue) }
+                delegate.powerChanged(Notification(name: NSWorkspace.sessionDidBecomeActiveNotification))
+                guard !app.accounts.suspended, app.monitor.demand == SampleDemand(metrics: [.network], seconds: 2)
+                else {
                     throw CocoaError(.coderInvalidValue)
                 }
                 try await Task.sleep(for: .milliseconds(500))
                 guard let first = app.monitor.latest, first.upload == nil, first.download == nil else {
                     throw CocoaError(.coderInvalidValue)
                 }
-                FileHandle.standardError.write(Data("Simulated display/system sleep and wake: baseline reset\n".utf8))
+                FileHandle.standardError.write(
+                    Data("Simulated lock, sleep, wake, session switch and unlock: baseline reset\n".utf8))
             }
         }
     }

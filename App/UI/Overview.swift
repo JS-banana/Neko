@@ -21,6 +21,25 @@ struct Overview: View {
             ).total
         VStack(alignment: .leading, spacing: Layout.inset) {
             VStack(alignment: .leading, spacing: Layout.regular) {
+                if report.selection != report.today...report.today {
+                    let today = app.todayRows.filter { app.selection.client == nil || $0.agent == app.selection.client }
+                        .totalUsage
+                    Button {
+                        app.selection.selectPeriod(.today)
+                    } label: {
+                        HStack(spacing: Layout.medium) {
+                            Text("今天").font(Layout.row)
+                            if today.requests > 0 || app.todayReady {
+                                Text(Format.tokens(today.tokens.total) + " Token")
+                                Text(Format.cost(today))
+                            } else {
+                                Text(app.isScanning ? "正在扫描…" : "待检查来源")
+                            }
+                            Image(systemName: "chevron.right").font(.caption)
+                        }.font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
+                    }
+                    .buttonStyle(.plain).help("查看今天的用量，保留客户端筛选")
+                }
                 HStack(spacing: Layout.medium) {
                     dateControls
                     Spacer(minLength: Layout.tiny)
@@ -173,12 +192,14 @@ struct Overview: View {
                     }
                 }
             } label: {
-                Text(app.selection.focus != nil ? "当日" : report.period.title)
-                    .font(.system(size: 13, weight: .semibold))
+                Text(
+                    app.selection.focus != nil ? (dates.lowerBound == report.today ? "今天" : "当日") : report.period.title
+                )
+                .font(.system(size: 13, weight: .semibold))
             }
             .menuStyle(.borderlessButton).fixedSize()
             .help("选择总览、用量明细和导出的日期范围")
-            Text(single ? Format.date(dates.lowerBound, year: app.selection.focus != nil) : Format.range(dates))
+            Text(single ? Format.date(dates.lowerBound, year: true) : Format.range(dates))
                 .font(Layout.label).foregroundStyle(Color(.muted)).lineLimit(1)
         }
         .monospacedDigit()

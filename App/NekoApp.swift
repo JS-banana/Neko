@@ -86,7 +86,7 @@ struct NekoApp: App {
                 }
             }
             CommandGroup(replacing: .newItem) {
-                Button("打开 Neko") { delegate.show(.overview) }
+                Button("打开 Neko") { delegate.show(delegate.model.page) }
                     .keyboardShortcut("0")
                 Button("连接服务…") {
                     delegate.show(.limits)
@@ -97,9 +97,11 @@ struct NekoApp: App {
                 Button("设置…") { delegate.show(.settings) }.keyboardShortcut(",")
             }
             CommandGroup(after: .toolbar) {
-                Button(delegate.model.page == .limits ? "刷新额度" : "刷新本地用量") { delegate.model.refreshPage() }
-                    .keyboardShortcut("r")
-                    .disabled(delegate.model.isScanning)
+                Button(delegate.model.refreshTitle) {
+                    delegate.model.refreshPage()
+                }
+                .keyboardShortcut("r")
+                .disabled(delegate.model.isScanning)
                 Button("菜单栏概览") { delegate.togglePopover() }.keyboardShortcut("m", modifiers: [.command, .shift])
                 Divider()
                 ForEach(Page.main) { page in
@@ -129,6 +131,9 @@ final class AppModel {
     var preferences = Launcher.preview ? MonitorPreferences() : MonitorPreferences.load(.standard) {
         didSet {
             guard !Launcher.preview, preferences != oldValue else { return }
+            if preferences.menuMode != oldValue.menuMode || preferences.iconOnly != oldValue.iconOnly {
+                updateClock()
+            }
             if let data = try? JSONEncoder().encode(preferences) {
                 UserDefaults.standard.set(data, forKey: MonitorPreferences.key)
             }
@@ -137,8 +142,12 @@ final class AppModel {
     var showSystemSettings = false
     var showUsageSources = false
     var compactedBySystem = false
-    var today: Usage {
-        snapshot.days.filter { Calendar.current.isDate($0.day, inSameDayAs: now) }.totalUsage
+    var todayRows: [DailyUsage] {
+        let calendar = Calendar.current
+        return snapshot.days.filter { calendar.isDate($0.day, inSameDayAs: now) }
+    }
+    var todayReady: Bool {
+        snapshot.scannedAt != nil && scanError == nil && !snapshot.incomplete
     }
     var menuText: String {
         switch preferences.menuMode {
@@ -148,13 +157,14 @@ final class AppModel {
         case .off: return ""
         case .tokens, .cost:
             guard snapshot.scannedAt != nil else { return "" }
-            let usage = today
-            guard usage.requests > 0, preferences.menuMode != .cost || usage.hasPrice else { return "" }
-            return preferences.menuMode == .tokens ? Format.tokens(usage.tokens.total) : Format.cost(usage)
+            let usage = todayRows.totalUsage
+            guard usage.requests > 0 || todayReady else { return "" }
+            if preferences.menuMode == .cost && usage.unpriced > 0 && !usage.hasPrice { return "" }
+            return "今 " + (preferences.menuMode == .tokens ? Format.tokens(usage.tokens.total) : Format.cost(usage))
         case .limits:
             let lowest = connections.compactMap { row -> (Agent?, Double)? in
-                guard let quota = row.statusQuota(at: now),
-                    let value = quota.activeWindows(at: now).map(\.remaining).min()
+                guard row.statusQuota(at: now) != nil,
+                    let value = row.windows(at: now, inPopover: true).map(\.remaining).min()
                 else { return nil }
                 return (row.agent, value)
             }.min { $0.1 < $1.1 }
@@ -199,13 +209,14 @@ final class AppModel {
         }
     }
     var quotaFrequency: String {
-        quotaInterval == 0 ? "仅手动查询" : "每 \(quotaInterval) 分钟自动查询"
+        quotaInterval == 0 ? "仅手动查询" : "常驻额度每 \(quotaInterval) 分钟，其他额度按需查询"
     }
 
     var page: Page = .overview {
-        didSet { if page != oldValue { updateClock() } }
+        didSet { if page != oldValue { limitsVisibilityChanged() } }
     }
     var selection = UsageSelection()
+    var menuMetric = Metric.tokens
     var connecting = false
     var selectedAccount: String?
     var report: Report { selection.report(in: snapshot.days, now: now) }
@@ -241,19 +252,35 @@ final class AppModel {
     @ObservationIgnored private var quotaTimer: Timer?
     @ObservationIgnored private var quotaPath: NWPathMonitor?
     @ObservationIgnored private var online = false
-    @ObservationIgnored private var suspended = false
-    var occluded = false
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var panelOpened: Date?
+    @ObservationIgnored private var limitsOpened: Date?
+    private var suspended: Bool { accounts.suspended }
+    var occluded = false {
+        didSet { if occluded != oldValue { updateClock() } }
+    }
     var showsReadings: Bool { windowVisible && (!occluded || Launcher.preview) }
     var windowVisible = false {
-        didSet { if windowVisible != oldValue { updateClock() } }
+        didSet { if windowVisible != oldValue { limitsVisibilityChanged() } }
     }
     var popoverVisible = false {
-        didSet { if popoverVisible != oldValue { updateClock() } }
+        didSet {
+            if popoverVisible != oldValue {
+                panelOpened = popoverVisible && !suspended ? .now : nil
+                updateClock()
+            }
+        }
     }
 
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         index = UsageIndex(home: home, folder: Launcher.folder)
+    }
+
+    private func limitsVisibilityChanged() {
+        // Uncovering a window after unlock isn't an explicit visit.
+        limitsOpened = windowVisible && page == .limits && !suspended ? .now : nil
+        updateClock()
     }
 
     // Display deadlines only update time. A changed time zone requires local regrouping,
@@ -272,11 +299,13 @@ final class AppModel {
         scheduleQuotas()
         displayTimer?.invalidate()
         guard let midnight = Calendar.current.dateInterval(of: .day, for: now)?.end else { return }
-        var next = connections.compactMap { $0.quota?.nextChange(after: now) }.min() ?? midnight
-        next = min(next, midnight)
-        if (windowVisible && page == .limits) || popoverVisible {
-            next = min(next, Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 60 + 1) * 60))
+        let visible = (showsReadings && page == .limits) || popoverVisible
+        let mode: MenuMode = preferences.iconOnly ? .off : preferences.menuMode
+        var next = midnight
+        for row in connections where visible || row.feedsMenu(mode) {
+            if let change = row.quota?.nextChange(after: now) { next = min(next, change) }
         }
+        if visible { next = min(next, Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 60 + 1) * 60)) }
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateClock() }
         }
@@ -285,15 +314,24 @@ final class AppModel {
     }
 
     func start() {
+        started = true
         if interval > 0 { schedule() }
         refresh()
         updateClock()
         updates.startIfEnabled()
     }
 
+    var refreshTitle: String {
+        if popoverVisible { return "刷新本地用量和弹层额度" }
+        return page == .limits ? "刷新额度" : "刷新本地用量"
+    }
+
     func refreshPage() {
-        if page == .limits {
-            for row in connections where row.canRefresh { queryNow(row.id) }
+        guard !suspended else { return }
+        if popoverVisible || page == .limits {
+            for row in connections where row.canRefresh && (!popoverVisible || row.wantsPopoverQuota) {
+                queryNow(row.id)
+            }
         }
         refresh()
     }
@@ -315,10 +353,18 @@ final class AppModel {
         }
     }
 
+    private func quotaDeadline(_ row: Connection) -> Date? {
+        accounts.deadline(
+            row, minutes: quotaInterval, menu: preferences.iconOnly ? .off : preferences.menuMode,
+            panelOpened: panelOpened, limitsOpened: showsReadings ? limitsOpened : nil)
+    }
+
     private func scheduleQuotas() {
         quotaTimer?.invalidate()
         quotaTimer = nil
-        guard !Launcher.preview, !suspended, quotaInterval > 0, connections.contains(where: \.canRefresh) else {
+        guard started, !Launcher.preview, !suspended, quotaInterval > 0,
+            let deadline = connections.compactMap({ quotaDeadline($0) }).min(), deadline < .distantFuture
+        else {
             quotaPath?.cancel()
             quotaPath = nil
             online = false
@@ -337,10 +383,7 @@ final class AppModel {
             }
             monitor.start(queue: .global(qos: .utility))
         }
-        guard online,
-            let deadline = connections.compactMap({ accounts.nextQuery($0, minutes: quotaInterval) }).min(),
-            deadline < .distantFuture
-        else { return }
+        guard online else { return }
         let timer = Timer(fire: max(deadline, Date.now), interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.queryDueAccounts() }
         }
@@ -352,10 +395,10 @@ final class AppModel {
     private func queryDueAccounts() {
         guard !suspended, online, quotaInterval > 0 else { return }
         for row in connections {
-            guard let due = accounts.nextQuery(row, minutes: quotaInterval), due <= Date.now else { continue }
+            guard let due = quotaDeadline(row), due <= Date.now else { continue }
             Task {
                 guard !suspended, online, let current = connections.first(where: { $0.id == row.id }),
-                    let next = accounts.nextQuery(current, minutes: quotaInterval), next <= Date.now
+                    let next = quotaDeadline(current), next <= Date.now
                 else { return }
                 await accounts.query(current, mode: .scheduled)
                 updateClock()
@@ -364,15 +407,20 @@ final class AppModel {
     }
 
     func powerChanged(asleep: Bool) {
-        suspended = asleep
-        guard !Launcher.preview else { return }
+        guard suspended != asleep else { return }
+        accounts.setSuspended(asleep)
+        panelOpened = nil
+        limitsOpened = nil
+        guard started, !Launcher.preview else { return }
         if interval != -1 || asleep { schedule() }
         if asleep {
             displayTimer?.invalidate()
             scheduleQuotas()
         } else {
-            if interval != 0 { refresh() }
+            // updateClock already starts a regrouping scan if the time zone changed.
+            let regrouping = usageTimeZone != TimeZone.current
             updateClock()
+            if !regrouping && (interval != 0 || snapshot.scannedAt == nil) { refresh() }
         }
     }
 
@@ -462,7 +510,7 @@ final class AppModel {
                 // Reconcile changes made while reading files. Coalesce repeated changes
                 // and finish the new pass before enabling export or confirming an import.
                 var pass: UsageChanges? = changes
-                while true {
+                while !suspended {
                     let zone = usageTimeZone
                     let excluded = accounts.excludedIDs
                     let next = try await index.refresh(excludingQuotas: excluded, changes: pass) {
@@ -471,6 +519,7 @@ final class AppModel {
                         scanProgress = Double(done) / Double(total)
                         if let preview, snapshot.scannedAt == nil { snapshot = preview }
                     }
+                    if suspended { return }
                     if watcher != nil {
                         let logs = await index.recentLogs
                         watcher?.follow(logs)
@@ -507,7 +556,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var loading = false
     private var systemAsleep = false
     private var screenAsleep = false
-    private var asleep: Bool { systemAsleep || screenAsleep }
+    // These distributed notifications and the optional lock key are macOS
+    // conventions, not authorization signals. Never consume their payloads.
+    static let locked = Notification.Name("com.apple.screenIsLocked")
+    static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+    private var screenLocked = false
+    private var inactiveSession = false
+    private var asleep: Bool { systemAsleep || screenAsleep || screenLocked || inactiveSession }
+    private var availableWidth = CGFloat.infinity
     private var pendingLayout: Task<Void, Never>?
     let popover = NSPopover()
 
@@ -527,8 +583,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for name in [
             NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
         ] {
             workspace.addObserver(self, selector: #selector(powerChanged), name: name, object: nil)
+        }
+        for name in [Self.locked, Self.unlocked] {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(powerChanged), name: name, object: nil,
+                suspensionBehavior: .deliverImmediately)
+        }
+        if !Launcher.preview, let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            screenLocked = session["CGSSessionScreenIsLocked"] as? Bool == true
+            inactiveSession = session[kCGSessionOnConsoleKey] as? Bool == false
+            if asleep { model.powerChanged(asleep: true) }
         }
         let notifications = NotificationCenter.default
         notifications.addObserver(
@@ -594,11 +661,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case NSWorkspace.didWakeNotification: systemAsleep = false
         case NSWorkspace.screensDidSleepNotification: screenAsleep = true
         case NSWorkspace.screensDidWakeNotification: screenAsleep = false
+        case NSWorkspace.sessionDidResignActiveNotification: inactiveSession = true
+        case NSWorkspace.sessionDidBecomeActiveNotification: inactiveSession = false
+        case Self.locked: screenLocked = true
+        case Self.unlocked: screenLocked = false
         default: return
+        }
+        // Display wake is not a user unlock. Catch a lock that occurred during sleep.
+        if wasAsleep && !asleep && notification.name != Self.unlocked && !Launcher.preview,
+            let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        {
+            screenLocked = session["CGSSessionScreenIsLocked"] as? Bool == true
         }
         guard wasAsleep != asleep else { return }
         model.powerChanged(asleep: asleep)
         if asleep {
+            pendingLayout?.cancel()
             blinking?.cancel()
             blink = 0
             updateEyes()
@@ -606,7 +684,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if popover.isShown { popover.close() }
             renderStatus()
         } else {
+            availableWidth = .infinity
             layoutStatus()
+            requestLayout()
         }
     }
 
@@ -620,7 +700,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let state = withObservationTracking {
             (
                 headline: model.menuText, preferences: model.preferences, visible: model.windowVisible,
-                model.page, model.popoverVisible, model.showSystemSettings, model.selectedAccount,
+                model.page, model.popoverVisible,
                 loading: model.waitingForMenuData
             )
         } onChange: { [weak self] in
@@ -636,30 +716,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func requestLayout() {
         pendingLayout?.cancel()
+        scheduleLayout(after: .milliseconds(400))
+    }
+
+    private func scheduleLayout(after delay: Duration) {
+        // Synthetic screenshots and performance comparisons need a stable width.
+        guard !asleep, !Launcher.preview || ProcessInfo.processInfo.environment["NEKO_MEASURE"] == "quick" else {
+            return
+        }
         pendingLayout = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(140))
-            if !Task.isCancelled { self?.layoutStatus() }
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, !self.asleep else { return }
+            self.pendingLayout = nil
+            if let window = self.item?.button?.window {
+                self.availableWidth = StatusLayout.availableWidth(
+                    frame: window.frame, topRight: window.screen?.auxiliaryTopRightArea)
+            } else {
+                self.availableWidth = .infinity
+            }
+            self.layoutStatus()
         }
     }
 
     private func layoutStatus() {
-        guard let item else { return }
-        var available = CGFloat.infinity
-        if let window = item.button?.window, let screen = window.screen ?? NSScreen.main {
-            let frame = window.frame
-            let limit = screen.auxiliaryTopRightArea?.minX ?? screen.frame.midX
-            if frame.width > 0 && frame.maxX > screen.frame.minX {
-                available = frame.maxX - limit - 6
-                if frame.maxX > screen.frame.maxX + 1 { available = StatusLayout.cat + StatusLayout.padding }
-            }
-        }
-        // Keep the full reference layout in replays and performance comparisons,
-        // even if other apps occupy most of the menu bar on this Mac.
+        guard item != nil else { return }
         let proposed = StatusLayout(
-            model.preferences, available: Launcher.preview ? .infinity : available,
+            model.preferences, available: availableWidth,
             hasHeadline: !headline.isEmpty)
         let reduced = proposed != StatusLayout(model.preferences, hasHeadline: !headline.isEmpty)
         if model.compactedBySystem != reduced { model.compactedBySystem = reduced }
+        // AppKit can restore space without posting a move notification.
+        if reduced && pendingLayout == nil { scheduleLayout(after: .seconds(5)) }
         currentLayout = proposed
         updateEyes()
         configureSampling()
@@ -668,15 +755,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func configureSampling() {
         guard !Launcher.preview || Launcher.measuring else { return }
-        let visible = model.showsReadings
-        let preview =
-            visible
-            && (model.page == .settings || model.showSystemSettings
-                || (model.page == .limits && model.selectedAccount == "codex"))
         model.monitor.configure(
             model.preferences.demand(
-                detail: visible && model.page == .system,
-                popover: model.popoverVisible, visibleBar: preview ? model.preferences.bar : currentLayout.metrics,
+                detail: model.showsReadings && model.page == .system,
+                popover: model.popoverVisible,
                 asleep: asleep))
     }
 
@@ -745,7 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func togglePopover() {
-        guard let button = item?.button else { return }
+        guard !asleep, let button = item?.button else { return }
         blinkOnce()
         popover.animates =
             !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && !Layout.previewReducedMotion

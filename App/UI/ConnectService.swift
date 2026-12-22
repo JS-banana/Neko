@@ -31,7 +31,7 @@ struct ConnectService: View {
                 }
                 let current = app.connections.first { $0.id == local.id }
                 if current?.canRefresh == true {
-                    Label("已连接 · " + app.quotaFrequency, systemImage: "checkmark.circle.fill")
+                    Label("已连接", systemImage: "checkmark.circle.fill")
                         .foregroundStyle(Color(.inkTeal))
                 } else if local.canQuery {
                     let found = discovery.local.contains(local)

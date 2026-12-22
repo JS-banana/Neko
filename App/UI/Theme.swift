@@ -46,7 +46,8 @@ enum Layout {
     static let value: Font = .system(size: 14, weight: .semibold).monospacedDigit()
     static let cardInset: CGFloat = 18
     static let track: CGFloat = 6
-    static let menuWidth: CGFloat = 366
+    static let menuWidth: CGFloat = 380
+    static let menuCorner: CGFloat = 13
     static let panelInset: CGFloat = 18
     static let menuHero: Font = .system(size: 27, weight: .semibold, design: .rounded)
     static let menuStat: Font = .system(size: 20, weight: .semibold, design: .rounded)
@@ -77,14 +78,6 @@ extension Agent {
         case .workbuddy: Color(.inkLeaf)
         }
     }
-    static func modelMark(_ raw: String) -> Agent? {
-        guard let name = raw.lowercased().split(separator: "/").last else { return nil }
-        if name.hasPrefix("claude-") { return .claude }
-        if name.hasPrefix("deepseek-") { return .dsh }
-        if name.hasPrefix("kimi-") || ["k3", "k3-256k", "k3.1-pro"].contains(String(name)) { return .kimi }
-        return nil
-    }
-
     var logo: ImageResource {
         switch self {
         case .claude: .claudeCode
@@ -99,6 +92,43 @@ extension Agent {
         case .cursor: .cursor
         case .workbuddy: .workBuddy
         }
+    }
+}
+
+struct ModelMark: View {
+    let model: String
+    var size: CGFloat = 14
+
+    // The same client can use several model families, including routed models.
+    private var logo: ImageResource? {
+        guard var name = model.lowercased().split(separator: "/").last else { return nil }
+        if name.hasPrefix("antigravity-") { name.removeFirst("antigravity-".count) }
+        if name.hasPrefix("gpt-") || name.hasPrefix("codex-")
+            || ["o1", "o3", "o4"].contains(name.split(separator: "-").first ?? "")
+        {
+            return .openAI
+        }
+        if name.hasPrefix("claude-") { return .claude }
+        if name.hasPrefix("gemini-") { return .gemini }
+        if name.hasPrefix("deepseek-") { return .deepSeek }
+        if name.hasPrefix("glm-") { return .zhipu }
+        if name.hasPrefix("kimi-") || name == "k3" || name.hasPrefix("k3-") || name.hasPrefix("k3.1-") { return .kimi }
+        if name.hasPrefix("minimax-") { return .minimax }
+        if name.hasPrefix("hy4") || name.hasPrefix("hunyuan-") { return .hunyuan }
+        if name.hasPrefix("qwen") { return .qwen }
+        return nil
+    }
+
+    var body: some View {
+        Group {
+            if let logo {
+                Image(logo).resizable().renderingMode(.template).scaledToFit()
+            } else {
+                Image(systemName: "cpu").font(.system(size: size - 2))
+            }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(Color(.muted)).accessibilityHidden(true)
     }
 }
 
@@ -303,7 +333,7 @@ struct ScanButton: View {
     }
     private var title: String {
         if problem { return "查看用量异常来源" }
-        return app.page == .limits && toolbar ? "刷新额度" : "刷新本地用量"
+        return app.refreshTitle
     }
     private var help: String {
         var lines = [problem ? title : title + "  ⌘R"]
@@ -327,7 +357,7 @@ struct ScanButton: View {
                 app.showUsageSources = true
                 return
             }
-            if toolbar { app.refreshPage() } else { app.refresh() }
+            app.refreshPage()
             completed = true
         } label: {
             ZStack {
