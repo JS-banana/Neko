@@ -448,6 +448,7 @@
                 (.dsh, "deepseek-flash"), (.zcode, "glm-5.4"), (.kimi, "k3-256k"),
                 (.opencode, "deepseek-v4.1-flash-free"),
                 (.hermes, "gpt-6.2-sol"), (.cursor, "auto"), (.workbuddy, "minimax-m4"),
+                (.gemini, "gemini-3.8-flash"),
             ]
             for offset in 0..<365 {
                 if offset > 6 && (offset % 5 == 2 || offset % 9 == 3) { continue }

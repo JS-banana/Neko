@@ -138,10 +138,10 @@ nonisolated final class SQLite {
 
         func bind(_ values: Value...) throws {
             sqlite3_reset(pointer)
-            for (offset, value) in values.enumerated() {
+            for offset in values.indices {
                 let column = Int32(offset + 1)
                 let code =
-                    switch value {
+                    switch values[offset] {
                     case .int(let int): sqlite3_bind_int64(pointer, column, Int64(int))
                     case .number(let double): sqlite3_bind_double(pointer, column, double)
                     case .text(let text):

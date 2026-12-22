@@ -13,8 +13,19 @@
 | [DeepSeek Harness、Kimi、WorkBuddy](../Core/Index/AgentLog.swift) | DeepSeek 跳过继承前缀，扩展名不保证已压缩。Kimi 的步骤汇总可能与 turn 重复，session 仅补配对的压缩请求。WorkBuddy 积分不折算成美元 |
 | [ZCode、OpenCode、Hermes](../Core/Index/AgentDatabase.swift) | ZCode 新旧记录的缓存和推理可能已计入输入输出。OpenCode 分支可能改写 ID，旧 JSON 只补数据库缺项。Hermes 是会话汇总，按最后活动日归集，缺失则取开始日；不能还原逐日分布或单次请求档位 |
 | [Cursor](../Core/Index/CursorUsage.swift) | 只认用量导出，不按聊天推算。自动缓存只读以 `usage.` 开头、以 `.json` 或 `.csv` 结尾的普通文件。见[导入与缓存规则](#导入-cursor) |
+| [Gemini CLI](../Core/Index/GeminiUsage.swift) | 只读 `~/.gemini/tmp/<项目>/chats/` 下以 `session-` 开头或以 UUID 命名的 JSON 和 JSONL。使用 [tokens-core 的 Gemini 解析器](https://github.com/missuo/tokens/blob/3f1f8db1874a9e63355358a831f8b8335e055ec1/cli/tokens-core/src/sessions/gemini.rs)，与 Antigravity CLI 分开统计 |
 
-回归用合成样本对照[增量与冷启动](ARCHITECTURE.md#索引一致性)。上游格式参考 [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)、[Hermes](https://github.com/NousResearch/hermes-agent/blob/main/persistence/sqlite/_schema_ddl.py)、[Kimi](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md)、[DeepSeek](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)。
+Gemini CLI 的直接用量记录按总量判断输入是否已含缓存，工具 Token 并入普通输入，思考 Token 单列。时间缺失时上游可能使用文件修改时间。仅有 `stats` 的会话按汇总记录展示，不按一次请求估价。逐条记录和汇总同时出现时，无法确定两者是否重叠，标记来源异常并保留上次结果。
+
+JSONL 中同一消息 ID 可被后续行修订，文件变化时重读该会话。跨文件去重使用会话标识的摘要与解析结果中的序号，缺少会话标识时按文件区分。副本顺序不同或缺少标识时，不能保证跨文件完全去重。单文件上限 64 MiB，回传上限 32 MiB，解析超时 30 秒。写入未完成或文件异常时保留上次结果，待后续写入或刷新重试。
+
+Codex 的 `cached_input_tokens` 和 `cache_read_input_tokens` 表示同一计数器。每条记录先取两者较大值，累计快照再与上一条做差。缓存读写之和最多等于输入总量。
+
+DeepSeek Harness 对消息和压缩摘要分别去重。结合 ID、事件时间、服务商、模型和五项 Token 区分复用同一 ID 的调用。缺少 ID 时优先用事件序号，再回退到文件和偏移量。分支中原样复制的记录只计一次，仍兼容 ISO 时间和 `data.model`。
+
+JSONL 末行已解码时，解析状态和读取位置一起前进。只写了一半的记录等下次追加后再解析。升级到解析版本 6 后，首次刷新会从本机现有来源重建索引，应用各客户端的去重和缓存规则。历史总量和预估费用可能变化。
+
+回归用合成样本对照[增量与冷启动](ARCHITECTURE.md#索引一致性)。候选核心的实测差异和接入条件见[本地统计实施计划](LOCAL_USAGE.md)。上游格式参考 [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)、[Hermes](https://github.com/NousResearch/hermes-agent/blob/main/persistence/sqlite/_schema_ddl.py)、[Kimi](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md)、[DeepSeek](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)。
 
 ### 读懂总览和导出
 
@@ -29,7 +40,9 @@
 
 在 `~/.config/tokens/cursor-cache/` 中，同名文件优先读取 JSON。JSON 无法读取或解析时改用 CSV，期间跟踪 CSV 的变化。JSON 恢复后只计 JSON，避免两份相加。目录和符号链接不参与选择。
 
-重复导入不增加用量。请保留原始导出。撤回时退出应用，把相应 `.scopeusage` 文件移出[支持目录](ARCHITECTURE.md#身份存储与回退)下的 Cursor 文件夹，再重新打开。
+同一 JSON 文件中，非空 `usageEventId` 相同的快照保留 Token 总量最大的一条，总量相同优先保留已知且较高的费用。缺少 ID 的行分别计入。不同事件即使时间、模型和用量都相同，也保留各自的次数。
+
+导入只保存时间、模型、计数和金额，不保存事件 ID。跨文件按毫秒、模型、分项计数和相同记录的出现次数匹配，重复导入同一份文件不会增加用量。若不同导出包含同一事件的不同累计值，则无法据此识别为同一次请求。旧版导入时已丢弃的快照也无法从索引恢复。请保留原始导出。撤回时退出应用，把相应 `.scopeusage` 文件移出[支持目录](ARCHITECTURE.md#身份存储与回退)下的 Cursor 文件夹，再重新打开。
 
 ## 费用估算
 

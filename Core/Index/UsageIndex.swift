@@ -10,7 +10,7 @@ actor UsageIndex {
     private var checkpoint:
         (
             entries: [String: UsageStore.Entry], initial: [Agent: SourceStatus], excluded: Set<String>,
-            failed: [String: Agent]
+            failed: [String: Agent], sources: [Agent: SourceStatus], codexQuota: Quota?
         )?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Neko", category: "Index")
 
@@ -51,9 +51,10 @@ actor UsageIndex {
         var entries: [String: UsageStore.Entry]
         var initial: [Agent: SourceStatus]
         var failed: [String: Agent] = [:]
-        if let changes, !changes.full, let cached = checkpoint, !store.revisionsChanged,
-            zone == zoneID, disabled == cached.excluded, previewDays != nil
-        {
+        if store.revisionsChanged || zone != zoneID || disabled != checkpoint?.excluded || previewDays == nil {
+            checkpoint = nil
+        }
+        if let changes, !changes.full, let cached = checkpoint {
             entries = cached.entries
             initial = cached.initial
             failed = cached.failed
@@ -71,12 +72,15 @@ actor UsageIndex {
             scope = clients
             direct.removeAll { clients.contains($0.agent) }
         } else {
-            entries = try store.entries()
+            // A full pass still enumerates and stats every source. Reuse the
+            // committed cursors instead of decoding their JSON a second time.
+            entries = try checkpoint?.entries ?? store.entries()
             initial = [:]
         }
-        checkpoint = nil
+        let directOnly = scope?.isEmpty == true
         var files = direct
-        if scope?.isEmpty != true {
+        if !directOnly {
+            checkpoint = nil
             let discovered = SourceFile.discover(home: home, imports: folder.appending(path: "Cursor"), only: scope)
             files += discovered.files
             for (agent, status) in discovered.status where scope?.contains(agent) != false {
@@ -98,15 +102,20 @@ actor UsageIndex {
         recentLogs = Dictionary(grouping: candidates, by: \.agent).values.flatMap {
             $0.sorted { $0.modified > $1.modified }.prefix(4)
         }
-        let missing = entries.compactMap { key, entry in
-            scope?.contains(entry.agent) != false && !keys.contains(key) && sources[entry.agent]?.accessible == true
-                ? key : nil
-        }
-        try store.remove(missing)
-        for key in missing { entries.removeValue(forKey: key) }
-        if let scope {
-            failed = failed.filter { key, agent in
-                !scope.contains(agent) || keys.contains(key) || sources[agent]?.accessible != true
+        if !directOnly {
+            let missing = entries.compactMap { key, entry in
+                scope?.contains(entry.agent) != false && !keys.contains(key) && sources[entry.agent]?.accessible == true
+                    ? key : nil
+            }
+            if !missing.isEmpty {
+                previewDays = nil
+                try store.remove(missing)
+                for key in missing { entries.removeValue(forKey: key) }
+            }
+            if let scope {
+                failed = failed.filter { key, agent in
+                    !scope.contains(agent) || keys.contains(key) || sources[agent]?.accessible != true
+                }
             }
         }
         let useCodex = !disabled.contains("codex")
@@ -124,29 +133,51 @@ actor UsageIndex {
             return Work(file: file, cursor: cursor, replacing: old != nil && cursor == nil)
         }
         let local = SnapshotReader.local(home: home, folder: folder, excluding: disabled)
-        var quota = useCodex ? entries.values.compactMap(\.cursor.quota).max { $0.observed < $1.observed } : nil
-        if !missing.isEmpty || zoneID != zone || store.revisionsChanged { previewDays = nil }
+        // Duplicate file notifications and snapshot-only updates leave all indexed sources intact.
+        if directOnly, work.isEmpty, let cached = checkpoint, let previewDays {
+            cachedDays = previewDays
+            return Snapshot(
+                days: previewDays, sources: cached.sources,
+                quotas: [cached.codexQuota].compactMap { $0 } + local, scannedAt: .now)
+        }
+        var previewQuota: Quota?
+        if !work.isEmpty, progress != nil, useCodex {
+            previewQuota =
+                directOnly
+                ? checkpoint?.codexQuota
+                : entries.values.lazy.compactMap(\.cursor.quota).max { $0.observed < $1.observed }
+        }
+        checkpoint = nil
+        if zoneID != zone || store.revisionsChanged { previewDays = nil }
         if previewDays == nil && !entries.isEmpty { previewDays = try store.days() }
         if !work.isEmpty, let progress {
-            let preview = Snapshot(days: previewDays ?? [], sources: initial, quotas: [quota].compactMap { $0 } + local)
+            let preview = Snapshot(
+                days: previewDays ?? [], sources: initial, quotas: [previewQuota].compactMap { $0 } + local)
             await progress(0, work.count, preview)
         }
 
         var iterator = work.makeIterator()
         var completed = 0
-        var earliestChange: Date?
+        var affected: DateInterval?
         var needsFullRollup = previewDays == nil
         var lastUpdate = ContinuousClock.now
         let firstRun = entries.isEmpty
-        let recent = Calendar.current.startOfDay(for: .now).addingTimeInterval(-7 * 86_400)
+        let calendar = Calendar.current
+        let recent = calendar.startOfDay(for: .now).addingTimeInterval(-7 * 86_400)
+        let gemini = GeminiUsage()
         try await withThrowingTaskGroup(of: (Work, ParsedFile?).self) { group in
             func enqueue(_ item: Work, into group: inout ThrowingTaskGroup<(Work, ParsedFile?), Error>) {
                 group.addTask(priority: .utility) {
                     try Task.checkCancellation()
                     do {
-                        let result = try autoreleasepool {
-                            try LogParser.parse(
-                                item.file, from: item.cursor ?? FileCursor(), collectCodexQuota: useCodex)
+                        let result: ParsedFile
+                        if item.file.agent == .gemini {
+                            result = try await gemini.read(item.file)
+                        } else {
+                            result = try autoreleasepool {
+                                try LogParser.parse(
+                                    item.file, from: item.cursor ?? FileCursor(), collectCodexQuota: useCodex)
+                            }
                         }
                         try Task.checkCancellation()
                         return (item, result)
@@ -172,19 +203,25 @@ actor UsageIndex {
                 if let next = iterator.next() { enqueue(next, into: &group) }
                 let file = item.file
                 if let result {
-                    if item.replacing { needsFullRollup = true }
-                    // An upsert can move a streaming reply across midnight. Read
-                    // its previous day before the final response replaces it.
-                    if !needsFullRollup, let first = try store.earliestAffected(by: result.events, agent: file.agent) {
-                        earliestChange = min(earliestChange ?? first, first)
+                    if item.replacing && ![Agent.gemini, .zcode, .hermes].contains(file.agent) {
+                        needsFullRollup = true
+                    }
+                    if !needsFullRollup,
+                        let times = try store.affectedTimes(
+                            by: result.events, agent: file.agent, replacing: item.replacing ? file.key : nil)
+                    {
+                        let prior = affected ?? times
+                        affected = DateInterval(start: min(prior.start, times.start), end: max(prior.end, times.end))
                     }
                     try store.store(result, file: file, replacing: item.replacing)
                     entries[file.key] = UsageStore.Entry(
                         agent: file.agent, size: file.size, inode: file.inode,
                         modified: file.modified, cursor: result.cursor
                     )
-                    if useCodex, let update = result.cursor.quota, update.observed > (quota?.observed ?? .distantPast) {
-                        quota = update
+                    if firstRun, useCodex, let update = result.cursor.quota,
+                        update.observed > (previewQuota?.observed ?? .distantPast)
+                    {
+                        previewQuota = update
                     }
                 } else {
                     failed[file.key] = file.agent
@@ -194,8 +231,8 @@ actor UsageIndex {
                     var preview: Snapshot?
                     if firstRun && completed < work.count {
                         preview = Snapshot(
-                            days: try store.days(since: recent), sources: sources,
-                            quotas: [quota].compactMap { $0 } + local
+                            days: try store.days(in: recent ..< .distantFuture), sources: sources,
+                            quotas: [previewQuota].compactMap { $0 } + local
                         )
                     }
                     await progress(completed, work.count, preview)
@@ -204,27 +241,31 @@ actor UsageIndex {
             }
         }
         for agent in failed.values { sources[agent]?.failed += 1 }
+        var quota: Quota?
         for entry in entries.values {
+            if useCodex, let update = entry.cursor.quota, update.observed > (quota?.observed ?? .distantPast) {
+                quota = update
+            }
             sources[entry.agent]?.skippedLines += entry.cursor.skipped
             if let latest = entry.cursor.latest, latest > (sources[entry.agent]?.latest ?? .distantPast) {
                 sources[entry.agent]?.latest = latest
             }
         }
         let days: [DailyUsage]
-        if let previewDays, !needsFullRollup {
-            if let earliestChange {
-                let start = Calendar.current.startOfDay(for: earliestChange)
-                days = try store.days(since: start) + previewDays.filter { $0.day < start }
-            } else {
-                days = previewDays
-            }
+        if let previewDays, !needsFullRollup, affected == nil {
+            days = previewDays
+        } else if let previewDays, !needsFullRollup, let affected,
+            let end = calendar.dateInterval(of: .day, for: affected.end)?.end
+        {
+            let start = calendar.startOfDay(for: affected.start)
+            let refreshed = try store.days(in: start..<end)
+            days = previewDays.prefix { $0.day >= end } + refreshed + previewDays.filter { $0.day < start }
         } else {
             days = try store.days()
         }
         cachedDays = days
-        checkpoint = (entries, initial, disabled, failed)
+        checkpoint = (entries, initial, disabled, failed, sources, quota)
         zoneID = zone
-        if useCodex { quota = entries.values.compactMap(\.cursor.quota).max { $0.observed < $1.observed } }
         let elapsed = String(describing: ContinuousClock.now - start)
         logger.info("Read \(work.count) of \(files.count) sources in \(elapsed, privacy: .public)")
         return Snapshot(

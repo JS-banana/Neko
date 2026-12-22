@@ -28,6 +28,14 @@
 - 计量语义变化递增 `LogParser.revision`，不解码旧游标。仅调价时更新 `RateCard.revision`，[按事件时间重算](SOURCES.md#费用估算)，不重读日志。测试版本变化后的行为不能替代人工判断是否需要换版。
 - 切时区保留所选日历日期和返回路径，重新归日后再导出。区分扫描中、扫描失败和部分来源缺失；后者有警告，不等于整次扫描失败。
 
+### Gemini CLI 本地解析助手
+
+Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `Contents/Helpers/neko-tokens`，应用和无宿主测试各带一份。只有这个构建目标关闭脚本沙盒，供 Cargo 访问工具链和依赖缓存。Cargo 按[固定提交](../Tokens/Cargo.toml)和[锁文件](../Tokens/Cargo.lock)构建各架构，助手先签名，随后由 Xcode 嵌入。依赖许可由[生成脚本](../scripts/tokens_notices.py)汇集到应用资源。Rust 构建缓存位于 `.build/tokens`。
+
+[GeminiUsage](../Core/Index/GeminiUsage.swift) 在每轮刷新首次遇到新增、变更或重试的 Gemini 会话时启动[助手](../Tokens/src/main.rs)。同一轮复用进程，结束时关闭管道，助手读到 EOF 后退出。没有待处理的 Gemini 文件时不启动。子进程环境为空，路径只经私有管道传入，每行是一个 JSON 字符串。
+
+助手顺序调用上游单文件解析器，每个文件返回一行 JSON。数组只含去重标识、时间、模型、汇总标志和五项计数。单文件错误返回 `null`，保留上次用量并继续处理下一份会话。超时、取消或传输中断时丢弃连接，避免残留数据混进下一个文件。Swift 校验计数和文件状态后才替换旧事件。重算日期涵盖新旧事件及其跨文件副本，包含已删除事件可能重新显现的旧副本。回归见[来源测试](../Tests/AgentSourceTests.swift)、[混合刷新](../Tests/SmartRefreshTests.swift)和[分发测试](../scripts/test_updates.py)。
+
 ### 本地扫描失败与恢复
 
 [Antigravity 会话库](../Core/Index/AgyDatabase.swift)优先走 SQLite 只读事务，包含 WAL 中已提交的记录。遇到 `SQLITE_CANTOPEN` 时，[SQLite 读取器](../Core/Index/SQLite.swift)仅对不超过 64 MiB、没有 `-wal`、`-shm` 或 `-journal` 的独立 WAL 格式主库尝试内存读取。复制前后核对文件身份、大小、时间和辅助文件。按 [SQLite 的反序列化要求](https://www.sqlite.org/c3ref/deserialize.html)只调整内存副本的格式标记，原库保持只读。不能对活跃库跳过锁或忽略 WAL。

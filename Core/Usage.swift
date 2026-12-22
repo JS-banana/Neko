@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 nonisolated enum Agent: String, CaseIterable, Codable, Identifiable, Sendable {
-    case claude, codex, agy, pi, dsh, zcode, kimi, opencode, hermes, cursor, workbuddy
+    case claude, codex, agy, pi, dsh, zcode, kimi, opencode, hermes, cursor, workbuddy, gemini
     var id: Self { self }
 
     var title: String {
@@ -18,6 +18,7 @@ nonisolated enum Agent: String, CaseIterable, Codable, Identifiable, Sendable {
         case .hermes: "Hermes Agent"
         case .cursor: "Cursor"
         case .workbuddy: "WorkBuddy"
+        case .gemini: "Gemini CLI"
         }
     }
 
@@ -34,6 +35,7 @@ nonisolated enum Agent: String, CaseIterable, Codable, Identifiable, Sendable {
         case .hermes: "~/.hermes/state.db 及 profiles"
         case .cursor: "用量导出文件及 ~/.config/tokens/cursor-cache"
         case .workbuddy: "~/.workbuddy/projects、~/.workbuddy-ai/projects"
+        case .gemini: "~/.gemini/tmp/*/chats"
         }
     }
 }

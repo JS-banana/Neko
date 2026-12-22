@@ -76,6 +76,7 @@ extension Agent {
         case .hermes: Color(.inkAmber)
         case .cursor: Color(.inkIndigo)
         case .workbuddy: Color(.inkLeaf)
+        case .gemini: Color(.inkBlue)
         }
     }
     var logo: ImageResource {
@@ -91,6 +92,7 @@ extension Agent {
         case .hermes: .hermes
         case .cursor: .cursor
         case .workbuddy: .workBuddy
+        case .gemini: .gemini
         }
     }
 }

@@ -17,12 +17,9 @@ nonisolated enum CursorUsage {
                 && [tokens.input, tokens.output, tokens.read, tokens.write].allSatisfy { validCount($0) == $0 }
         }
 
-        var generation: Generation? {
+        var signature: String {
             let millis = Int64((date.timeIntervalSince1970 * 1000).rounded())
-            let id = "\(millis):\(model):\(tokens.input):\(tokens.output):\(tokens.read):\(tokens.write)"
-            return Generation(
-                id: id, date: date, model: model, tokens: tokens, reportedUSD: usd,
-                priceSource: usd == 0 ? .free : .reported)
+            return "\(millis):\(model):\(tokens.input):\(tokens.output):\(tokens.read):\(tokens.write)"
         }
     }
 
@@ -36,7 +33,20 @@ nonisolated enum CursorUsage {
             rows = try records(csv)
             result.cursor.cursorCSVStamp = csv.stamp
         }
-        for row in rows { result.append(row.generation) }
+        // Anonymous CSV and older imports must still match JSON. Count equal
+        // records within an export, then match each occurrence across exports.
+        for (key, matches) in Dictionary(grouping: rows.indices, by: { rows[$0].signature }) {
+            // Stable pairing even if two exports order equal counts differently.
+            let ordered = matches.count == 1 ? matches : matches.sorted { (rows[$0].usd ?? -1) > (rows[$1].usd ?? -1) }
+            for (ordinal, index) in ordered.enumerated() {
+                let row = rows[index]
+                result.append(
+                    Generation(
+                        id: "\(key):\(ordinal)", date: row.date, model: row.model, tokens: row.tokens,
+                        reportedUSD: row.usd,
+                        priceSource: row.usd == 0 ? .free : .reported))
+            }
+        }
         return result
     }
 
@@ -87,26 +97,37 @@ nonisolated enum CursorUsage {
             guard let n = number(raw), let i = Int(exactly: n), validCount(i) == i else { throw invalid }
             return i
         }
-        func append(_ date: Date?, _ model: String?, _ tokens: Tokens, _ usd: Double?) throws {
+        var snapshots: [String: Int] = [:]
+        func append(_ date: Date?, _ model: String?, _ tokens: Tokens, _ usd: Double?, eventID: String? = nil) throws {
             guard tokens.total > 0 else { return }
             guard let date, let model else { throw invalid }
             let row = Record(date: date, model: model, tokens: tokens, usd: usd)
             guard row.valid else { throw invalid }
+            if let id = eventID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                if let index = snapshots[id] {
+                    let old = result[index]
+                    if (tokens.total, usd ?? -1) > (old.tokens.total, old.usd ?? -1) {
+                        result[index] = row
+                    }
+                    return
+                }
+                snapshots[id] = result.count
+            }
             result.append(row)
         }
         if ext == "json" {
             let document = try JSONSerialization.jsonObject(with: data)
             guard let rows = (document as? LogObject)?["usageEventsDisplay"] as? [LogObject] ?? document as? [LogObject]
             else { throw invalid }
-            var seen = Set<String>()
             for row in rows {
-                if let id = row.string("usageEventId"), !seen.insert(id).inserted { continue }
                 let u = row.object("tokenUsage")
                 let tokens = try Tokens(
                     input: counter(u["inputTokens"]), output: counter(u["outputTokens"]),
                     read: counter(u["cacheReadTokens"]), write: counter(u["cacheWriteTokens"]))
                 let cents = number(u["totalCents"]) ?? number(row["chargedCents"]).flatMap { $0 > 0 ? $0 : nil }
-                try append(row.eventTime("timestamp"), row.string("model"), tokens, cents.map { $0 / 100 })
+                try append(
+                    row.eventTime("timestamp"), row.string("model"), tokens, cents.map { $0 / 100 },
+                    eventID: row.string("usageEventId"))
             }
             return result
         }

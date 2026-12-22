@@ -56,7 +56,7 @@ nonisolated enum AgentLog {
                 cursor.model = payload.object("header").object("config").string("model")
                 return nil
             }
-            guard type == "assistant/message" || type == "compaction/summary",
+            guard let type, type == "assistant/message" || type == "compaction/summary",
                 let date = row.eventTime("time"), let u = payload["usage"] as? LogObject
             else { return nil }
             if let seed = cursor.seedLength, let seq = row["seq"] as? Int, seq < seed { return nil }
@@ -68,9 +68,15 @@ nonisolated enum AgentLog {
             let tokens = Tokens(
                 input: u.counter("inputTokens"), output: out - thinking, read: u.counter("cacheReadTokens"),
                 write: u.counter("cacheWriteTokens"), reasoning: thinking)
-            return Generation(
-                id: message.string("id") ?? payload.string("compactionId") ?? key,
-                date: date, model: model, tokens: tokens)
+            // Forks copy whole calls, but redacted transcripts can reuse an ID for unrelated calls.
+            let identity =
+                message.string("id").map { "msg:\($0)" }
+                ?? payload.string("compactionId").map { "cmp:\($0)" }
+                ?? (row["seq"] as? Int).map { "seq:\($0)" } ?? key
+            let route = "\(source.string("provider") ?? ""):\(model ?? "")"
+            let counts = "\(tokens.input):\(tokens.output):\(tokens.read):\(tokens.write):\(tokens.reasoning)"
+            let id = "\(type):\(identity):\(date.timeIntervalSince1970):\(route):\(counts)"
+            return Generation(id: id, date: date, model: model, tokens: tokens)
         case .kimi:
             let model = row.string("model")?.split(separator: "/").last.map(String.init)
             let concrete = model?.hasPrefix("__") == true ? nil : model

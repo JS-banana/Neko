@@ -6,15 +6,52 @@
 	objectVersion = 71;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		C901ABF4F8C0D10200000004 /* Tokens */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = C901ABF4F8C0D10200000005;
+			buildPhases = (C901ABF4F8C0D10200000006 /* Build tokens-core */, );
+			dependencies = ();
+			name = Tokens;
+			productName = Tokens;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
+		C901ABF4F8C0D10200000017 /* TokensNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = C901ABF4F8C0D10200000018 /* TokensNotices.txt */; };
 		9A9EC5D606DC4614B3D11011 /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 9A9EC5D606DC4614B3D11001 /* libzstd */; };
 		9A9EC5D606DC4614B3D11012 /* libzstd in Frameworks */ = {isa = PBXBuildFile; productRef = 9A9EC5D606DC4614B3D11002 /* libzstd */; };
+		C901ABF4F8C0D10200000001 /* neko-tokens in Helpers */ = {isa = PBXBuildFile; fileRef = C901ABF4F8C0D10200000003 /* neko-tokens */; };
+		C901ABF4F8C0D10200000002 /* neko-tokens in Helpers */ = {isa = PBXBuildFile; fileRef = C901ABF4F8C0D10200000003 /* neko-tokens */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		C901ABF4F8C0D1020000000B /* Embed tokens-core */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (C901ABF4F8C0D10200000001 /* neko-tokens in Helpers */, );
+			name = "Embed tokens-core";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C901ABF4F8C0D1020000000C /* Embed tokens-core */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (C901ABF4F8C0D10200000002 /* neko-tokens in Helpers */, );
+			name = "Embed tokens-core";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		C901ABF4F8C0D10200000018 /* TokensNotices.txt */ = {isa = PBXFileReference; explicitFileType = text; path = TokensNotices.txt; sourceTree = BUILT_PRODUCTS_DIR; };
 		1405DF66CBE219B0BF6355BC /* Config/Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Base.xcconfig; sourceTree = "<group>"; };
 		9E55CCE217D033018C11521C /* NekoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NekoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		ABD1A5D0137A7BB33C6156CA /* Neko.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Neko.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		C901ABF4F8C0D10200000003 /* neko-tokens */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; path = "neko-tokens"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -58,6 +95,8 @@
 			isa = PBXGroup;
 			children = (
 				ABD1A5D0137A7BB33C6156CA /* Neko.app */,
+				C901ABF4F8C0D10200000003 /* neko-tokens */,
+				C901ABF4F8C0D10200000018 /* TokensNotices.txt */,
 				9E55CCE217D033018C11521C /* NekoTests.xctest */,
 			);
 			name = Products;
@@ -73,10 +112,12 @@
 				D55A2B00F8E1330BA26204BE /* Sources */,
 				D4D8649437FEA343395BA15B /* Frameworks */,
 				8E95D5544B6EDD8E30B911AB /* Resources */,
+				C901ABF4F8C0D1020000000B /* Embed tokens-core */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C901ABF4F8C0D10200000015 /* Tokens */,
 			);
 			fileSystemSynchronizedGroups = (
 				5CD1A383A7404637B55B9754 /* Core */,
@@ -95,10 +136,12 @@
 				3220E1354BBB464421338783 /* Sources */,
 				FA9430158B62EB037FF32E27 /* Frameworks */,
 				7E66221BCC22818D90A294EE /* Resources */,
+				C901ABF4F8C0D1020000000C /* Embed tokens-core */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				C901ABF4F8C0D10200000016 /* Tokens */,
 			);
 			fileSystemSynchronizedGroups = (
 				49FD95CD032EF842D70FF423 /* App */,
@@ -135,6 +178,7 @@
 			packageReferences = (9A9EC5D606DC4614B3D11000 /* zstd */, );
 			targets = (
 				27D0266E73126522FCB212A2 /* Neko */,
+				C901ABF4F8C0D10200000004 /* Tokens */,
 				1400171C04811E375327B581 /* NekoTests */,
 			);
 		};
@@ -145,6 +189,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C901ABF4F8C0D10200000017 /* TokensNotices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -156,6 +201,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		C901ABF4F8C0D10200000006 /* Build tokens-core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build tokens-core";
+			outputPaths = ("$(BUILT_PRODUCTS_DIR)/neko-tokens", "$(BUILT_PRODUCTS_DIR)/TokensNotices.txt", );
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "bash scripts/build_tokens.sh";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		3220E1354BBB464421338783 /* Sources */ = {
@@ -173,6 +232,11 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C901ABF4F8C0D10200000015 /* Tokens */ = {isa = PBXTargetDependency; target = C901ABF4F8C0D10200000004 /* Tokens */; };
+		C901ABF4F8C0D10200000016 /* Tokens */ = {isa = PBXTargetDependency; target = C901ABF4F8C0D10200000004 /* Tokens */; };
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0DC6B28F9E6D28C5F6D7263F /* Debug */ = {
@@ -245,6 +309,8 @@
 			};
 			name = Release;
 		};
+		C901ABF4F8C0D10200000007 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ENABLE_USER_SCRIPT_SANDBOXING = NO; }; name = Debug; };
+		C901ABF4F8C0D10200000008 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ENABLE_USER_SCRIPT_SANDBOXING = NO; }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -274,6 +340,12 @@
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
+		};
+		C901ABF4F8C0D10200000005 /* Tokens */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (C901ABF4F8C0D10200000007 /* Debug */, C901ABF4F8C0D10200000008 /* Release */, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 

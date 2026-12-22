@@ -3,6 +3,151 @@ import Testing
 import libzstd
 
 extension UsageTests {
+    @Test func geminiCLIReplaysUpdatesAndRecoversAfterIncompleteWrites() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let header =
+            #"{"sessionId":"sample","projectHash":"example","startTime":"2026-05-01T00:00:00Z","lastUpdated":"2026-05-01T00:01:00Z"}"#
+        let first =
+            #"{"type":"gemini","timestamp":"2026-05-01T00:01:00Z","id":"m1","model":"gemini-3.8-flash","tokens":{"input":10,"output":1,"total":11}}"#
+        let final =
+            #"{"type":"gemini","timestamp":"2026-05-01T00:01:00Z","id":"m1","model":"gemini-3.8-flash","tokens":{"input":20,"output":2,"cached":5,"thoughts":3,"tool":4,"total":29}}"#
+        let root = ".gemini/tmp/project/chats/"
+        let file = try log(header + "\n" + first + "\n", in: home, path: root + "session-example.jsonl")
+        let routes = UsageLocations(home: home, folder: folder)
+        var changes = UsageChanges()
+        routes.record(file.path, flags: 0, in: &changes)
+        #expect(changes.files[file] == .gemini)
+        let original = try await index.refresh()
+        #expect(original.days.totalUsage.tokens.total == 11)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(final.dropLast().utf8))
+        let partial = try await index.refresh(changes: changes)
+        #expect(partial.incomplete && partial.days == original.days)
+        try handle.write(contentsOf: Data("}\n".utf8))
+        let updated = try await index.refresh(changes: changes)
+        #expect(!updated.incomplete)
+        let usage = updated.days.totalUsage
+        #expect(usage.requests == 1)
+        #expect(usage.tokens == Tokens(input: 19, output: 2, read: 5, reasoning: 3))
+        #expect(abs(usage.cost - 0.000033375) < 1e-12)
+        let legacy = String(header.dropLast()) + ",\"messages\":[" + final + "]}"
+        let copy = try log(legacy, in: home, path: root + "00112233-4455-6677-8899-aabbccddeeff.json")
+        routes.record(copy.path, flags: 0, in: &changes)
+        let duplicate = try await index.refresh(changes: changes)
+        #expect(duplicate.sources[.gemini]?.files == 2 && !duplicate.incomplete)
+        #expect(duplicate.days == updated.days)
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == updated.days)
+        let now = try #require(Timestamp.parse("2026-05-02T00:00:00Z"))
+        let report = Report(days: cold.days, period: .all, agent: .gemini, focus: nil, now: now)
+        #expect(report.csv.contains(#",gemini,"gemini-3.8-flash",1,19,2,5,0,3,29,0.000033375,"#))
+    }
+
+    @Test func geminiCLIDiscoversOnlySessionFilesInChats() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = ".gemini/tmp/project/"
+        let data = """
+            {"type":"init","session_id":"test","model":"gemini-3.8-flash"}
+            {"type":"result","timestamp":"2026-05-01T01:01:00Z","stats":{"models":{"gemini-3.8-flash":{"tokens":{"input":12,"output":20,"cached":5}}}}}
+            """
+        let file = try log(data, in: home, path: root + "chats/session-stats.jsonl")
+        try log(data, in: home, path: root + "session-ignore.jsonl")
+        try log(data, in: home, path: root + "chats/settings.json")
+        try log(data, in: home, path: root + "chats/subdir/session-ignore.jsonl")
+        try FileManager.default.createSymbolicLink(
+            at: file.deletingLastPathComponent().appending(path: "session-link.jsonl"), withDestinationURL: file)
+        let result = try await UsageIndex(home: home, folder: home.appending(path: "index")).refresh()
+        #expect(result.sources[.gemini]?.files == 1 && !result.incomplete)
+        #expect(result.days.totalUsage.tokens == Tokens(input: 7, output: 20, read: 5))
+        #expect(result.days.totalUsage.unpriced == 1 && result.days.totalUsage.aggregates == 1)
+    }
+
+    @Test func geminiCLISeparatesProjectsAndRejectsOverlappingTotals() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let row =
+            #"{"type":"gemini","id":"reply","model":"unknown","tokens":{"input":11},"timestamp":"2026-05-01T01:00:00Z"}"#
+        let first = try log(row, in: home, path: ".gemini/tmp/one/chats/session-test.jsonl")
+        try log(row, in: home, path: ".gemini/tmp/two/chats/session-test.jsonl")
+        let original = try await index.refresh()
+        #expect(original.days.totalUsage.requests == 2 && original.days.totalUsage.unpriced == 2)
+        let mixed = row + "\n" + #"{"type":"result","stats":{"input":11}}"#
+        try mixed.write(to: first, atomically: true, encoding: .utf8)
+        let updated = try await index.refresh()
+        #expect(updated.sources[.gemini]?.failed == 1 && updated.days == original.days)
+    }
+
+    @Test func geminiRewriteCanRevealAnOlderCopyOnAnotherDay() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let root = ".gemini/tmp/demo/chats/"
+        let header = #"{"sessionId":"shared"}"# + "\n"
+        let row =
+            #"{"type":"gemini","timestamp":"2026-05-01T12:00:00Z","model":"gemini-3.8-flash","id":"m1","tokens":{"output":5}}"#
+        try log(header + row, in: home, path: root + "session-first.jsonl")
+        let changed = try log(
+            header + row.replacingOccurrences(of: "05-01", with: "05-04").replacingOccurrences(of: ":5}", with: ":9}"),
+            in: home, path: root + "session-second.jsonl")
+        let initial = try await index.refresh()
+        #expect(initial.days.totalUsage.tokens.output == 9)
+        try header.write(to: changed, atomically: false, encoding: .utf8)
+        let updated = try await index.refresh(changes: UsageChanges(files: [changed: .gemini]))
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(updated.days == cold.days)
+        #expect(updated.days.totalUsage.tokens.output == 5 && updated.days.count == 1)
+    }
+
+    @Test func geminiHelperKeepsLargeRepliesAndErrorsSeparate() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = ".gemini/tmp/demo/chats/"
+        let messages = (0..<600).map {
+            #"{"type":"gemini","timestamp":"2026-05-01T12:00:00Z","model":"gemini-3.8-flash","id":"m\#($0)","tokens":{"input":10}}"#
+        }
+        let long = try log(messages.joined(separator: "\n"), in: home, path: root + "session-large\nfile.jsonl")
+        let broken = try log("{", in: home, path: root + "session-partial.jsonl")
+        let short = try log(messages[0], in: home, path: root + "session-small.jsonl")
+        let reader = GeminiUsage()
+        let largeFile = try #require(SourceFile(long, agent: .gemini))
+        let badFile = try #require(SourceFile(broken, agent: .gemini))
+        let smallFile = try #require(SourceFile(short, agent: .gemini))
+        #expect(try await reader.read(largeFile).events.count == 600)
+        await #expect(throws: DecodingError.self) { try await reader.read(badFile) }
+        #expect(try await reader.read(smallFile).events.count == 1)
+    }
+
+    @Test func dshReusedIDsKeepDistinctCallsAndCollapseReplays() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let first =
+            #"{"type":"assistant/message","time":1780000000300,"data":{"message":{"id":"repeat"},"usage":{"inputTokens":10,"outputTokens":1}}}"#
+        let second =
+            #"{"type":"assistant/message","time":1780000000400,"data":{"message":{"id":"repeat"},"usage":{"inputTokens":7,"outputTokens":6}}}"#
+        let summary =
+            #"{"type":"compaction/summary","time":1780000000400,"data":{"compactionId":"repeat","usage":{"inputTokens":7,"outputTokens":6}}}"#
+        let file = try log(first + "\n", in: home, path: ".dsh/sessions/test/session.jsonl")
+        #expect(try await index.refresh().days.totalUsage.requests == 1)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([second, summary, first, ""].joined(separator: "\n").utf8))
+        try handle.close()
+        try log(first + "\n" + summary, in: home, path: ".dsh/sessions/fork/session.jsonl")
+        let updated = try await index.refresh()
+        #expect(updated.days.totalUsage.requests == 3)
+        #expect(updated.days.totalUsage.tokens == Tokens(input: 24, output: 13))
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == updated.days)
+    }
+
     @Test func dshCompressedPlainForkSummaryAndDuplicate() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -125,6 +270,20 @@ extension UsageTests {
         try db.execute("UPDATE model_usage SET computed_total_tokens=0 WHERE id='a'")
         let again = try await UsageIndex(home: home, folder: home.appending(path: "idx")).refresh()
         #expect(again.days == snap.days)
+        try db.execute(
+            """
+            CREATE TABLE session(id TEXT, directory TEXT, path TEXT);
+            ALTER TABLE model_usage ADD COLUMN session_id TEXT DEFAULT 's';
+            ALTER TABLE model_usage ADD COLUMN turn_id TEXT;
+            ALTER TABLE model_usage ADD COLUMN duration_ms INTEGER;
+            ALTER TABLE model_usage ADD COLUMN agent TEXT;
+            ALTER TABLE model_usage ADD COLUMN mode TEXT;
+            UPDATE model_usage SET computed_total_tokens=NULL WHERE id='a';
+            """)
+        let live = UsageIndex(home: home, folder: home.appending(path: "idx"))
+        #expect(try await live.refresh().days == snap.days)
+        try db.execute("UPDATE model_usage SET computed_total_tokens=95 WHERE id='a'")
+        #expect(try await live.refresh(changes: UsageChanges(rescan: [.zcode])).days == snap.days)
     }
 
     @Test func hermesDoesNotPriceSessionTotalsAsOneRequest() async throws {
@@ -153,6 +312,63 @@ extension UsageTests {
         #expect(total.pricing.longRequests == 0)
         #expect(total.pricing.reported == 1)
         #expect(total.pricing.clientEstimated == 1)
+        try db.execute(
+            """
+            ALTER TABLE sessions ADD COLUMN message_count INTEGER DEFAULT 2;
+            ALTER TABLE sessions ADD COLUMN billing_provider TEXT;
+            ALTER TABLE sessions ADD COLUMN cache_read_tokens INTEGER DEFAULT 0;
+            ALTER TABLE sessions ADD COLUMN cache_write_tokens INTEGER DEFAULT 0;
+            ALTER TABLE sessions ADD COLUMN reasoning_tokens INTEGER DEFAULT 0;
+            ALTER TABLE sessions ADD COLUMN actual_cost_usd REAL;
+            ALTER TABLE session_model_usage ADD COLUMN billing_provider TEXT;
+            ALTER TABLE session_model_usage ADD COLUMN first_seen REAL;
+            ALTER TABLE session_model_usage ADD COLUMN cache_write_tokens INTEGER DEFAULT 0;
+            CREATE TABLE messages(session_id TEXT,role TEXT,timestamp REAL);
+            INSERT INTO messages VALUES('one','assistant',1780000001), ('one','assistant',1780089999);
+            """)
+        let live = UsageIndex(home: home, folder: home.appending(path: "idx"))
+        #expect(try await live.refresh().days == snap.days)
+        try db.execute("DELETE FROM session_model_usage WHERE model='gpt-6.2-sol'")
+        let updated = try await live.refresh(changes: UsageChanges(rescan: [.hermes]))
+        #expect(updated.days.totalUsage.aggregates == 2)
+        #expect(updated.days.totalUsage.tokens.total == 1_500_000_275)
+        let rebuilt = try await UsageIndex(home: home, folder: home.appending(path: "rebuilt")).refresh()
+        #expect(updated.days == rebuilt.days)
+    }
+
+    @Test func cursorUsesTheLargestSnapshotAndPreservesDistinctEvents() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        func event(_ id: String, input: Int, cents: Int) -> String {
+            #"{"usageEventId":"\#(id)","timestamp":1796958000000,"model":"auto","tokenUsage":{"inputTokens":\#(input),"outputTokens":2,"totalCents":\#(cents)}}"#
+        }
+        let rows = [
+            event("private-1", input: 10, cents: 5), event("private-1", input: 50, cents: 18),
+            event("private-1", input: 50, cents: 20), event("private-1", input: 20, cents: 7),
+            event("private-2", input: 50, cents: 12),
+        ]
+        let file = try log(
+            #"{"usageEventsDisplay":[\#(rows.joined(separator: ","))]}"#,
+            in: home, path: ".config/tokens/cursor-cache/usage.json")
+        let first = try await index.refresh()
+        #expect(first.days.totalUsage.requests == 2)
+        #expect(first.days.totalUsage.tokens == Tokens(input: 100, output: 4))
+        #expect(abs(first.days.totalUsage.cost - 0.32) < 1e-12)
+        #expect(try await index.importCursor(file) == 2)
+        let reversed = #"{"usageEventsDisplay":[\#(rows.reversed().joined(separator: ","))]}"#
+        try reversed.write(to: file, atomically: true, encoding: .utf8)
+        let updated = try await index.refresh(changes: UsageChanges(rescan: [.cursor]))
+        #expect(updated.days == first.days)
+        try FileManager.default.removeItem(at: file)
+        let restored = try await UsageIndex(home: home, folder: folder).refresh()
+        #expect(restored.days == first.days)
+        for url in try FileManager.default.contentsOfDirectory(
+            at: folder.appending(path: "Cursor"), includingPropertiesForKeys: [])
+        {
+            #expect(try !String(contentsOf: url, encoding: .utf8).contains("private-"))
+        }
     }
 
     @Test func cursorImportsOnlyCountersAndCollapsesOverlaps() async throws {
@@ -168,6 +384,10 @@ extension UsageTests {
         let index = UsageIndex(home: home, folder: folder)
         #expect(try await index.importCursor(file) == 2)
         #expect(try await index.importCursor(file) == 2)
+        let standard = csv.replacingOccurrences(of: ",Model,", with: ",Model,Max Mode,")
+            .replacingOccurrences(of: ",auto,", with: ",auto,No,")
+        let full = try log(standard, in: home, path: "full.csv")
+        #expect(try await index.importCursor(full) == 2)
         let json =
             #"{"usageEventsDisplay":[{"usageEventId":"u","conversationId":"secret","timestamp":"2026-12-11T03:00:00Z","model":"auto","chargedCents":0,"tokenUsage":{"inputTokens":"10","cacheWriteTokens":5,"cacheReadTokens":100,"outputTokens":10,"totalCents":42}}]}"#
         let other = try log(json, in: home, path: "cursor.json")

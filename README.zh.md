@@ -27,13 +27,17 @@
 
 ## 用量与费用
 
-Neko 读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机用量记录。Neko 会自动识别 Cursor 的[缓存导出文件](docs/SOURCES.md#导入-cursor)，也可在「设置 → 本机用量」导入 CSV 或 JSON。
+Neko 读取 Claude Code、Codex、Antigravity CLI、Gemini CLI、Pi、DeepSeek Harness、ZCode、Kimi Code、OpenCode、Hermes Agent 和 WorkBuddy 的本机用量记录。Neko 会自动识别 Cursor 的[缓存导出文件](docs/SOURCES.md#导入-cursor)，也可在「设置 → 本机用量」导入 CSV 或 JSON。
 
-- **智能刷新**。合并本机文件变化，增量更新用量，每 30 分钟核对全部来源。也可切换为定时或手动刷新。
+Gemini CLI 使用应用内置的 [tokens-core](https://github.com/missuo/tokens) 解析器，离线读取 `~/.gemini/tmp/*/chats` 下的会话。每轮刷新中有变化的会话共用一个本地助手。无需登录 Tokens 或另装命令行工具，不上传数据。
+
+同一份 Cursor JSON 导出里，同一事件只计用量最大的快照。不同事件即使时间和 Token 数都相同，也会分开统计。
+
+- **智能刷新**。合并本机文件变化，增量更新用量，每 30 分钟核对全部来源。完整的日志末行只计一次，即使换行符稍后才写入。也可切换为定时或手动刷新。
 - **读取异常**。文件读取失败时保留上次已统计的用量。点击总览工具栏的琥珀色文件夹，查看受影响的来源并重试，也可以按 ⌘R 直接刷新。
 - **明细与趋势**。总览默认显示今天，每个客户端下直接列出模型、请求数、费用和 Token。切换日期后，点击顶部的「今天」回到当天并保留客户端筛选。可导出当前范围的 CSV。还可查看 30 天趋势与 365 天热力图。
 - **API 等价估算**。优先采用日志记录的金额，其余按公开 API 单价估算。实际订阅扣费以账单为准。
-- **Token 构成**。比较输入、输出、缓存读取、缓存写入和推理 Token，查看缓存命中率。
+- **Token 构成**。比较输入、输出、缓存读取、缓存写入和推理 Token，查看缓存命中率。Codex 的两种缓存读取字段都能识别。DeepSeek Harness 的不同请求即使复用消息 ID，时间或用量不同也会分开统计。
 
 ## 额度与菜单栏
 
@@ -64,7 +68,7 @@ Neko 读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCod
 
 ## 本地优先与隐私
 
-- **本地用量记录**。无需注册 Neko 账号，无遥测、无云同步。本机索引不保存对话正文，系统采样仅暂存于内存。
+- **本地用量记录**。统计以这台 Mac 上的日志和导入记录为准，清理日志后历史总量可能减少。无需注册 Neko 账号，无遥测、无云同步。本机索引不保存对话正文，系统采样仅暂存于内存。
 - **额度查询**。本机用量可离线刷新。确认连接后立即查询。只有菜单栏常驻的额度会定时刷新，默认每 3 分钟一次。打开弹层或额度页时按需查询该界面所需的服务，1 分钟内复用缓存。锁屏、切出用户或休眠时暂停查询和系统采样。可在「设置 → 联网额度刷新」调整周期或改为仅手动。「仅查一次」不会授权后台查询。Neko 不读取其他客户端的凭据库。
 - **钥匙串与签名更新**。API 密钥存入 macOS 钥匙串，只发往你选定的 HTTPS 地址。默认向 GitHub 检查签名更新、自动安装默认关闭，均可在「设置 → 软件更新」中调整。
 
@@ -78,7 +82,7 @@ Neko 读取 Claude Code、Codex、Antigravity CLI、Pi、DeepSeek Harness、ZCod
 
 ## 从源码运行
 
-需要完整版 Xcode 和 Python 3.9 及以上版本。
+从源码构建需要完整版 Xcode、Python 3.9 及以上版本，以及带 Cargo 的稳定版 Rust。通用包环境见[贡献指南](CONTRIBUTING.md#local-setup)。
 
 ```bash
 git clone https://github.com/JS-banana/Neko.git

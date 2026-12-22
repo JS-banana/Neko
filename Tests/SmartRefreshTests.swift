@@ -1,8 +1,156 @@
 import CoreServices
+import Darwin
 import Foundation
 import Testing
+import libzstd
 
 extension UsageTests {
+    @Test func compressedHistoryAndLiveZCodeMatchRebuild() async throws {
+        let home = try temporaryHome().resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let file = try log("", in: home, path: ".codex/archived_sessions/history.jsonl.zst")
+        // Each frame contains 100 independent events. Bound fixture memory to one frame.
+        let padding = String(repeating: "x", count: 512 * 1024)
+        let output = try FileHandle(forWritingTo: file)
+        for frame in 0..<128 {
+            let rows = (0..<100).map {
+                #"{"type":"token_usage_record","timestamp":"2026-01-01T12:00:00Z","payload":{"response_id":"\#(frame)-\#($0)","usage":{"input_tokens":1}}}"#
+            }
+            let bytes = Data(
+                (#"{"type":"response_item","data":"\#(padding)"}"# + "\n" + rows.joined(separator: "\n") + "\n").utf8)
+            var compressed = Data(count: ZSTD_compressBound(bytes.count))
+            let size = compressed.withUnsafeMutableBytes { dest in
+                bytes.withUnsafeBytes { ZSTD_compress(dest.baseAddress, dest.count, $0.baseAddress, $0.count, 1) }
+            }
+            try #require(ZSTD_isError(size) == 0)
+            try output.write(contentsOf: compressed.prefix(size))
+        }
+        try output.close()
+        let initial = try await measure(index, "compressed")
+        #expect(initial.days.totalUsage.requests == 12_800 && !initial.incomplete)
+        let dbURL = try log("", in: home, path: ".zcode/cli/db/db.sqlite")
+        let db = try SQLite(dbURL)
+        try db.execute(
+            """
+            PRAGMA wal_autocheckpoint=0;
+            CREATE TABLE model_usage(id TEXT,model_id TEXT,started_at INTEGER,completed_at INTEGER,
+                input_tokens INTEGER,output_tokens INTEGER,cache_read_input_tokens INTEGER,
+                cache_creation_input_tokens INTEGER,reasoning_tokens INTEGER,computed_total_tokens INTEGER);
+            WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<500)
+            INSERT INTO model_usage SELECT n,'glm-5.4',1780000000000+n,NULL,10,2,0,0,0,12 FROM ids;
+            """)
+        var edits = UsageChanges()
+        UsageLocations(home: home, folder: folder).record(dbURL.path + "-wal", flags: 0, in: &edits)
+        #expect(edits.rescan == [.zcode])
+        let ready = try await index.refresh(changes: edits)
+        #expect(ready.days.totalUsage.requests == 13_300)
+        var latest = ready
+        for i in 1...5 {
+            try db.execute("UPDATE model_usage SET output_tokens=3,computed_total_tokens=13 WHERE id='\(i)'")
+            latest = try await measure(index, "wal", changes: edits)
+            #expect(latest.days.totalUsage.tokens.total == 18_800 + i)
+        }
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == latest.days && cold.sources == latest.sources)
+        withExtendedLifetime(db) {}
+    }
+
+    @Test func geminiSessionsRefreshAlongsideUnchangedHistory() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        let root = ".gemini/tmp/demo/chats/"
+        func message(_ output: Int) -> String {
+            #"{"type":"gemini","timestamp":"2026-05-01T12:00:00Z","model":"gemini-3.8-flash","id":"m1","tokens":{"input":10,"output":\#(output)}}"#
+                + "\n"
+        }
+        for i in 0..<96 {
+            try log(#"{"sessionId":"s\#(i)"}"# + "\n" + message(1), in: home, path: root + "session-\(i).jsonl")
+        }
+        let bad = try log("{", in: home, path: root + "session-broken.jsonl")
+        let started = ProcessInfo.processInfo.systemUptime
+        let first = try await index.refresh()
+        let scanned = ProcessInfo.processInfo.systemUptime
+        #expect(first.days.totalUsage.requests == 96 && first.sources[.gemini]?.failed == 1)
+        try message(2).write(to: bad, atomically: true, encoding: .utf8)
+        let history = (0..<12_000).map {
+            #"{"type":"token_usage_record","timestamp":"2026-06-01T00:00:00Z","payload":{"response_id":"r\#($0)","usage":{"input_tokens":1}}}"#
+        }.joined(separator: "\n")
+        try log(history, in: home, path: ".codex/sessions/history.jsonl")
+        let ready = try await index.refresh()
+        #expect(!ready.incomplete && ready.days.totalUsage.requests == 12_097)
+
+        let file = home.appending(path: root + "session-0.jsonl")
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        var latest = ready
+        let writing = ProcessInfo.processInfo.systemUptime
+        for output in 2...11 {
+            try handle.write(contentsOf: Data(message(output).utf8))
+            latest = try await index.refresh(changes: UsageChanges(files: [file: .gemini]))
+            #expect(latest.days.totalUsage.tokens.total == 12_000 + 95 * 11 + 12 + 10 + output)
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - writing
+        print("gemini-scan \(scanned - started) \(elapsed)")
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == latest.days && cold.sources == latest.sources)
+    }
+
+    @Test func largeHistoryRefreshMatchesRebuild() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        func record(_ day: Int, _ id: Int) -> String {
+            let date = Date(timeIntervalSince1970: 1_767_268_800 + Double(day * 86_400)).ISO8601Format()
+            return """
+                {"type":"token_usage_record","timestamp":"\(date)","payload":{"response_id":"\(day)-\(id)","model":"gpt-5.2","usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":10}}}
+
+                """
+        }
+        for day in 0..<120 {
+            let rows = (0..<100).map { record(day, $0) }.joined()
+            try log(rows, in: home, path: ".codex/sessions/\(day).jsonl")
+        }
+
+        let first = try await measure(index, "initial")
+        #expect(first.days.totalUsage.requests == 12_000)
+        #expect(try await measure(index, "unchanged").days == first.days)
+        #expect(try await measure(index, "snapshot", changes: UsageChanges(snapshots: true)).days == first.days)
+        var latest = first
+        for day in [119, 1] {
+            let file = home.appending(path: ".codex/sessions/\(day).jsonl")
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(record(day, 100).utf8))
+            try handle.close()
+            latest = try await measure(index, "append-\(day)", changes: UsageChanges(files: [file: .codex]))
+        }
+        #expect(latest.days.totalUsage.requests == 12_002)
+        let rebuilt = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(latest.days == rebuilt.days)
+        #expect(latest.sources == rebuilt.sources)
+    }
+
+    // Run this case in isolation for process-wide CPU and peak RSS measurements.
+    private func measure(_ index: UsageIndex, _ label: String, changes: UsageChanges? = nil) async throws -> Snapshot {
+        var before = rusage(), after = rusage()
+        try #require(getrusage(RUSAGE_SELF, &before) == 0)
+        let start = ProcessInfo.processInfo.systemUptime
+        let result = try await index.refresh(changes: changes) { _, _, _ in }
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        try #require(getrusage(RUSAGE_SELF, &after) == 0)
+        func cpu(_ value: rusage) -> Double {
+            Double(value.ru_utime.tv_sec + value.ru_stime.tv_sec)
+                + Double(value.ru_utime.tv_usec + value.ru_stime.tv_usec) / 1e6
+        }
+        print("usage-scan \(label) \(elapsed) \(cpu(after) - cpu(before)) \(after.ru_maxrss)")
+        return result
+    }
+
     private func checkpointedAgyImage(in home: URL) throws -> Data {
         let writer = home.appending(path: "writer.db")
         do {
@@ -156,6 +304,37 @@ extension UsageTests {
         #expect(rotated.quotas == cold.quotas)
         try Data().write(to: file)
         #expect(try await index.refresh(changes: UsageChanges(files: [file: .codex])).days.totalUsage.requests == 1)
+    }
+
+    @Test func repeatedNotificationsKeepUsageAndReloadLocalQuotas() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let row =
+            #"{"type":"event_msg","timestamp":"2026-12-18T12:02:10Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":4}},"rate_limits":{"primary":{"window_minutes":300,"used_percent":25}}}}"#
+        for i in 0..<256 {
+            try log(row + "\n", in: home, path: ".codex/sessions/\(i).jsonl")
+        }
+        let first = try await index.refresh()
+        #expect(first.days.totalUsage.requests == 256)
+        #expect(first.quotas.first?.windows.first?.remaining == 75)
+        let file = try #require(await index.recentLogs.first?.url)
+        let duplicate = UsageChanges(files: [file: .codex])
+        let snapshot = UsageChanges(snapshots: true)
+        try SnapshotReader.capture(
+            Data(#"{"rate_limits":{"five_hour":{"used_percentage":40}}}"#.utf8), client: "claude", folder: folder)
+        for i in 0..<100 {
+            let current = try await index.refresh(changes: i.isMultiple(of: 2) ? snapshot : duplicate)
+            #expect(current.days == first.days)
+            #expect(current.sources == first.sources)
+            #expect(current.quotas.map(\.id) == ["codex", "claude"])
+        }
+        let paused = try await index.refresh(excludingQuotas: ["codex", "claude"], changes: duplicate)
+        #expect(paused.quotas.isEmpty && paused.days == first.days)
+        try FileManager.default.removeItem(at: file)
+        let removed = try await index.refresh(changes: duplicate)
+        #expect(removed.days.totalUsage.requests == 255)
     }
 
     @Test func newFileSnapshotWALAndDropRecoveryAreScoped() async throws {
