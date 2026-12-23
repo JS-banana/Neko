@@ -11,6 +11,8 @@ nonisolated final class UsageStore {
         let cursor: FileCursor
 
         func resume(for file: SourceFile) -> FileCursor? {
+            // Gemini CLI can revise a previous message ID anywhere in the session.
+            guard agent != .gemini else { return nil }
             guard file.appendable, inode == file.inode, file.size > size, file.modified >= modified else { return nil }
             return cursor
         }
@@ -168,23 +170,41 @@ nonisolated final class UsageStore {
         }
     }
 
-    // A more complete copy may replace a result on an earlier day, even
-    // when only today's file grew. Look up prior dates only on warm scans.
-    func earliestAffected(by events: [Generation], agent: Agent) throws -> Date? {
-        guard !events.isEmpty else { return nil }
-        let query = try db.prepare("SELECT time FROM events WHERE agent=? AND event=? ORDER BY time LIMIT 1")
+    // A stronger copy can move the winning event to an earlier or later day.
+    // Include every prior copy before the upsert changes its timestamp.
+    func affectedTimes(by events: [Generation], agent: Agent, replacing file: String?) throws -> DateInterval? {
+        guard !events.isEmpty || file != nil else { return nil }
         var first = Int.max
-        for event in events {
-            first = min(first, Int(event.date.timeIntervalSince1970))
-            try query.bind(.text(agent.rawValue), .text(event.key))
-            if try query.step() { first = min(first, query.int(0)) }
+        var last = Int.min
+        func include(_ time: Int) {
+            first = min(first, time)
+            last = max(last, time)
         }
-        return Date(timeIntervalSince1970: Double(first))
+        if let file {
+            // A rewrite may drop a message entirely and reveal a copy on another day.
+            let old = try db.prepare(
+                """
+                SELECT copy.time FROM events AS original JOIN events AS copy
+                    ON copy.agent=original.agent AND copy.event=original.event
+                WHERE original.file=?
+                """)
+            try old.bind(.text(file))
+            while try old.step() { include(old.int(0)) }
+        }
+        let query = try db.prepare("SELECT time FROM events WHERE agent=? AND event=?")
+        for event in events {
+            include(Int(event.date.timeIntervalSince1970))
+            try query.bind(.text(agent.rawValue), .text(event.key))
+            while try query.step() { include(query.int(0)) }
+        }
+        guard first <= last else { return nil }
+        return DateInterval(
+            start: Date(timeIntervalSince1970: Double(first)), end: Date(timeIntervalSince1970: Double(last)))
     }
 
     // Compare against *all* copies, even during a partial rollup. Prefer
     // complete responses, then known prices and the original timestamp.
-    func days(since start: Date? = nil) throws -> [DailyUsage] {
+    func days(in range: Range<Date>? = nil) throws -> [DailyUsage] {
         let query = try db.prepare(
             """
             SELECT unixepoch(time,'unixepoch','localtime','start of day','utc') AS day, agent, model,
@@ -197,7 +217,7 @@ nonisolated final class UsageStore {
                 SELECT time,agent,model,input,output,read,write,reasoning,cost,price_source,aggregate_record,
                     surcharge,cache_cost,cache_savings,(input+output+read+write+reasoning>0) AS has_usage
                 FROM events AS e
-                WHERE \(start == nil ? "" : "e.time >= ? AND ")NOT EXISTS (
+                WHERE \(range == nil ? "" : "e.time >= ? AND e.time < ? AND ")NOT EXISTS (
                     SELECT 1 FROM events AS other
                     WHERE other.agent=e.agent AND other.event=e.event AND other.file<>e.file
                     AND (other.output+other.reasoning,other.input+other.read+other.write,
@@ -206,7 +226,10 @@ nonisolated final class UsageStore {
                 )
             ) GROUP BY day,agent,model ORDER BY day DESC,agent,model
             """)
-        if let start { try query.bind(.int(Int(start.timeIntervalSince1970))) }
+        if let range {
+            try query.bind(
+                .int(Int(range.lowerBound.timeIntervalSince1970)), .int(Int(range.upperBound.timeIntervalSince1970)))
+        }
         var result: [DailyUsage] = []
         while try query.step() {
             guard let agent = Agent(rawValue: query.text(1)) else { continue }

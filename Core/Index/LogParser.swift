@@ -36,10 +36,14 @@ nonisolated struct ParsedFile: Sendable {
 nonisolated struct CodexCounts: Codable, Equatable, Sendable {
     let input_tokens: Int?
     let cached_input_tokens: Int?
+    let cache_read_input_tokens: Int?
     let cache_write_input_tokens: Int?
     let output_tokens: Int?
     let reasoning_output_tokens: Int?
     let total_tokens: Int?
+
+    // The two names describe the same counter. Resolve each snapshot before taking the delta.
+    private var cacheRead: Int { max(cached_input_tokens ?? 0, cache_read_input_tokens ?? 0) }
 
     // Some thread snapshots report the inclusive input/output totals but
     // omit their sum. Keep the cumulative counters independent of the per-call cap.
@@ -52,17 +56,15 @@ nonisolated struct CodexCounts: Codable, Equatable, Sendable {
     }
 
     func tokens(since prior: Self?, includeReasoning: Bool) -> Tokens {
-        func delta(_ field: KeyPath<Self, Int?>) -> Int {
-            let current = max(0, self[keyPath: field] ?? 0)
-            let previous = max(0, prior?[keyPath: field] ?? 0)
-            return validCount(current - previous)
+        func delta(_ current: Int?, _ previous: Int?) -> Int {
+            validCount(max(0, current ?? 0) - max(0, previous ?? 0))
         }
-        let input = delta(\.input_tokens)
-        let read = min(input, delta(\.cached_input_tokens))
-        let write = min(input - read, delta(\.cache_write_input_tokens))
-        let output = delta(\.output_tokens)
-        let reasoning = delta(\.reasoning_output_tokens)
-        let separate = !includeReasoning && delta(\.total_tokens) == input + output + reasoning
+        let input = delta(input_tokens, prior?.input_tokens)
+        let read = min(input, delta(cacheRead, prior?.cacheRead))
+        let write = min(input - read, delta(cache_write_input_tokens, prior?.cache_write_input_tokens))
+        let output = delta(output_tokens, prior?.output_tokens)
+        let reasoning = delta(reasoning_output_tokens, prior?.reasoning_output_tokens)
+        let separate = !includeReasoning && delta(total_tokens, prior?.total_tokens) == input + output + reasoning
         return Tokens(
             input: input - read - write, output: separate ? output : max(0, output - reasoning),
             read: read, write: write, reasoning: separate ? reasoning : min(output, reasoning)
@@ -131,7 +133,7 @@ nonisolated func validCount(_ value: Int?) -> Int {
 }
 
 nonisolated enum LogParser {
-    static let revision = 2
+    static let revision = 6
 
     static func parse(_ file: SourceFile, from initial: FileCursor, collectCodexQuota: Bool = true) throws -> ParsedFile
     {
@@ -141,10 +143,12 @@ nonisolated enum LogParser {
         case .opencode, .hermes: return try AgentDatabase.read(file)
         case .zcode where file.url.pathExtension == "sqlite": return try AgentDatabase.read(file)
         case .cursor: return try CursorUsage.read(file)
+        case .gemini: throw CocoaError(.fileReadUnsupportedScheme)  // Routed to the scan's GeminiUsage actor.
         default: break
         }
         let decoder = JSONDecoder()
         var result = ParsedFile(cursor: initial)
+        var decodedTail = false
         let stats = try LogStream.read(file.url, offset: initial.offset, length: file.size) { bytes, offset, closed in
             switch file.agent {
             case .codex:
@@ -179,18 +183,21 @@ nonisolated enum LogParser {
                     bytes.containsASCII(#""usage""#) || bytes.containsASCII(#""rawUsage""#)
                         || bytes.containsASCII(#""token_usage""#)
                 else { return }
-            case .opencode, .cursor, .hermes: return
+            case .opencode, .cursor, .hermes, .gemini: return
             }
             let line = Data(
                 bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes.baseAddress!), count: bytes.count,
                 deallocator: .none)
+            // A complete final object can update the cursor even without emitting an event.
+            // Resume past it unless decoding fails and we need the rest of the line.
+            if !closed { decodedTail = true }
             do {
                 switch file.agent {
                 case .dsh, .kimi, .workbuddy, .zcode:
                     let event = try AgentLog.parse(
                         line, agent: file.agent, key: "\(file.key):\(offset)", cursor: &result.cursor)
                     result.append(event)
-                case .opencode, .cursor, .hermes: return
+                case .opencode, .cursor, .hermes, .gemini: return
                 case .codex:
                     let row = try decoder.decode(CodexRow.self, from: line)
                     let payload = row.payload
@@ -357,10 +364,14 @@ nonisolated enum LogParser {
                         ))
                 }
             } catch {
-                if closed { result.cursor.skipped += 1 }
+                if closed {
+                    result.cursor.skipped += 1
+                } else {
+                    decodedTail = false
+                }
             }
         }
-        result.cursor.offset = stats.offset
+        result.cursor.offset = decodedTail ? file.size : stats.offset
         result.cursor.skipped += stats.oversized
         return result
     }

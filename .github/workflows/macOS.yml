@@ -56,6 +56,10 @@ jobs:
           persist-credentials: false
       - name: Show build environment
         run: xcodebuild -version
+      - name: Prepare both architectures for the local Tokens parser
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo fmt --manifest-path Tokens/Cargo.toml --check
       - name: Resolve the next version for an upstream main build
         id: plan
         if: github.repository == 'JS-banana/Neko' && github.event_name == 'push' && github.ref == 'refs/heads/main'

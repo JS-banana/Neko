@@ -12,7 +12,7 @@ The engineering guides are in Chinese. Keep repository rules in [AGENTS.md](AGEN
 
 ## Local setup
 
-Use macOS 15 or later, the full Xcode app, and Python 3.9 or later.
+Use macOS 15 or later, the full Xcode app, Python 3.9 or later, and stable Rust with Cargo. For universal builds (`make release`, `make package`, `make check`), install both targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
 ```bash
 git clone https://github.com/JS-banana/Neko.git
@@ -23,6 +23,7 @@ make debug
 
 - `make debug` builds the app. `make run` also launches it. The development app uses a separate bundle ID and index and skips software update checks. It can still read local client logs. Use `make previews` for screenshots with synthetic data.
 - Put personal build overrides in the ignored `Config/Local.xcconfig`. Add Swift files to the Xcode-synchronized `App/`, `Core/`, or `Tests/` directories. Both the app and the hostless test target compile `Core/`.
+- Xcode builds the [Gemini CLI helper](Tokens/src/main.rs) with the dependency revision in [Cargo.toml](Tokens/Cargo.toml) and the checked-in lockfile. The first build downloads dependencies. Keep the lockfile in sync and run `cargo fmt --manifest-path Tokens/Cargo.toml --check` when editing the helper.
 
 ## Privacy and test data
 

@@ -2,6 +2,100 @@ import Foundation
 import Testing
 
 extension UsageTests {
+    @Test func jsonlCursorsAdvanceOnlyAfterDecodingTheTail() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let cases: [(Agent, String)] = [
+            (.codex, #"{"type":"turn_context","timestamp":"2026-12-01T12:00:00Z","payload":{"model":"gpt-5.2"}}"#),
+            (.claude, #"{"type":"assistant","message":{"role":"assistant","usage":{"input_tokens":2}}}"#),
+            (.pi, #"{"type":"message","message":{"role":"assistant","usage":{"input":2}}}"#),
+            (.agy, #"{"step_index":1,"input_tokens":5}"#),
+            (.dsh, #"{"type":"session","seedLength":3}"#),
+            (.kimi, #"{"type":"llm.request","kind":"compaction"}"#),
+            (.workbuddy, #"{"type":"function_call","usage":{"input_tokens":3}}"#),
+            (.zcode, #"{"role":"assistant","usage":{"input":3}}"#),
+        ]
+        for (agent, row) in cases {
+            let url = try log("{}\n" + row.dropLast(), in: home, path: "\(agent.rawValue).jsonl")
+            let fileBeforeAppend = try #require(SourceFile(url, agent: agent))
+            let partial = try LogParser.parse(fileBeforeAppend, from: FileCursor())
+            #expect(partial.cursor.offset == 3 && partial.cursor.skipped == 0)
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data("}".utf8))
+            try handle.close()
+            let file = try #require(SourceFile(url, agent: agent))
+            let complete = try LogParser.parse(file, from: partial.cursor)
+            #expect(complete.cursor.offset == file.size && complete.cursor.skipped == 0)
+        }
+    }
+
+    @Test func codexSnapshotWithoutTrailingNewlineIsConsumedOnce() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let first = """
+            {"type":"token_usage_record","timestamp":"2026-12-01T12:00:01Z","payload":{"response_id":"one","usage":{"input_tokens":10,"output_tokens":2}}}
+            {"type":"event_msg","timestamp":"2026-12-01T12:00:02Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"output_tokens":2}}}}
+            """
+        let file = try log(first, in: home, path: ".codex/sessions/live.jsonl")
+        let initial = try await UsageIndex(home: home, folder: folder).refresh()
+        #expect(initial.days.totalUsage.tokens.total == 12)
+
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        let next =
+            #"{"type":"token_usage_record","timestamp":"2026-12-01T12:00:03Z","payload":{"response_id":"two","usage":{"input_tokens":7}}}"#
+        try handle.write(contentsOf: Data(("\n" + next.dropLast()).utf8))
+        let index = UsageIndex(home: home, folder: folder)
+        let partial = try await index.refresh()
+        #expect(partial.days == initial.days)
+        #expect(!partial.incomplete)
+        try handle.write(contentsOf: Data("}\n".utf8))
+        let warm = try await index.refresh(changes: UsageChanges(files: [file: .codex]))
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(warm.days == cold.days)
+        #expect(warm.days.totalUsage.requests == 2)
+        #expect(warm.days.totalUsage.tokens.total == 19)
+    }
+
+    @Test func codexCacheAliasesSurviveIncrementalReadsAndIndexUpgrade() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let file = try log(
+            """
+            {"type":"turn_context","timestamp":"2026-12-01T12:00:00Z","payload":{"model":"gpt-5.2"}}
+            {"type":"token_usage_record","timestamp":"2026-12-01T12:00:01Z","payload":{"response_id":"a","usage":{"input_tokens":100,"cache_read_input_tokens":80,"output_tokens":10},"thread_token_usage":{"input_tokens":100,"cache_read_input_tokens":80,"output_tokens":10}}}
+            """ + "\n", in: home, path: ".codex/sessions/cache.jsonl")
+        let first = try await index.refresh().days.totalUsage
+        #expect(first.tokens == Tokens(input: 20, output: 10, read: 80))
+
+        let appended = """
+            {"type":"event_msg","timestamp":"2026-12-01T12:00:02Z","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":150,"cached_input_tokens":100,"cache_read_input_tokens":90,"output_tokens":15}}}}
+            {"type":"event_msg","timestamp":"2026-12-01T12:00:03Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":50,"cached_input_tokens":30,"cache_read_input_tokens":40,"output_tokens":5},"total_token_usage":{"input_tokens":200,"cached_input_tokens":140,"output_tokens":20}}}}
+            """
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((appended + "\n").utf8))
+        try handle.close()
+        let warm = try await index.refresh().days
+        let total = warm.totalUsage
+        #expect(total.requests == 3)
+        #expect(total.tokens == Tokens(input: 60, output: 20, read: 140))
+        #expect(abs(total.cost - 0.0004095) < 1e-12)
+        let cold = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(cold.days == warm)
+
+        let db = try SQLite(folder.appending(path: "usage-v4.sqlite"))
+        try db.execute("UPDATE revisions SET parser=2; UPDATE events SET input=input+read, read=0")
+        let upgraded = try await UsageIndex(home: home, folder: folder).refresh()
+        #expect(upgraded.days == warm)
+        #expect(try !UsageStore(folder: folder).revisionsChanged)
+    }
+
     @Test func codexPricesRequestsBeforeRollupAndToleratesIncompleteSnapshots() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -57,6 +151,31 @@ extension UsageTests {
         #expect(warm.days.first?.day == Calendar.current.startOfDay(for: date))
         #expect(warm.days.totalUsage.tokens.total == 9)
         #expect(warm.days.totalUsage.requests == 1)
+    }
+
+    @Test func earlierReplayCanReplaceTheLastOfSeveralCopies() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let index = UsageIndex(home: home, folder: home.appending(path: "index"))
+        func row(_ day: String, _ id: String, _ output: Int) -> String {
+            """
+            {"type":"token_usage_record","timestamp":"2026-10-\(day)T10:00:00Z","payload":{"response_id":"\(id)","usage":{"output_tokens":\(output)}}}
+            """ + "\n"
+        }
+        let old = try log(row("01", "before", 1) + row("03", "shared", 2), in: home, path: ".codex/sessions/a.jsonl")
+        let recent = try log(row("08", "shared", 4) + row("10", "after", 1), in: home, path: ".codex/sessions/b.jsonl")
+        #expect(try await index.refresh().days.totalUsage.tokens.total == 6)
+        for (file, extra) in [(old, row("04", "shared", 7)), (recent, row("06", "middle", 3))] {
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(extra.utf8))
+            try handle.close()
+        }
+        let edits = UsageChanges(files: [old: .codex, recent: .codex])
+        let updated = try await index.refresh(changes: edits)
+        let rebuilt = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
+        #expect(updated.days == rebuilt.days)
+        #expect(updated.days.map { $0.usage.tokens.total } == [1, 3, 7, 1])
     }
 
     @Test func codexDistinguishesAdvancingTotalsFromSparseReplays() async throws {

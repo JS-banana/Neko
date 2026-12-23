@@ -27,13 +27,17 @@
 
 ## Usage & costs
 
-Neko reads usage records on your Mac from Claude Code, Codex, Antigravity CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, Neko detects [cached exports](docs/SOURCES.md#导入-cursor) or you can import a CSV or JSON file under **Settings → Local Usage** (设置 → 本机用量).
+Neko reads usage records on your Mac from Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi, DeepSeek Harness, ZCode, Kimi Code, OpenCode, Hermes Agent, and WorkBuddy. For Cursor, Neko detects [cached exports](docs/SOURCES.md#导入-cursor) or you can import a CSV or JSON file under **Settings → Local Usage** (设置 → 本机用量).
 
-- **Smart refresh.** Neko batches file changes, updates usage incrementally, and checks all sources every 30 minutes. You can also choose a fixed interval or manual refresh.
+Neko uses a bundled [tokens-core](https://github.com/missuo/tokens) parser for Gemini CLI sessions in `~/.gemini/tmp/*/chats`. Changed sessions share one local helper during a refresh. Parsing works offline without a Tokens account, a separate CLI installation, or uploads.
+
+For Cursor, Neko keeps the largest snapshot of each event in a JSON export. Distinct events in the same export still count separately when their timestamps and token counts match.
+
+- **Smart refresh.** Neko batches file changes, updates usage incrementally, and checks all sources every 30 minutes. It counts a complete log entry only once, even if the final newline arrives later. You can also choose a fixed interval or manual refresh.
 - **Scan issues.** If a file can’t be read, Neko keeps its last indexed usage. Click the amber folder in the dashboard toolbar to see which sources need attention and retry. Press ⌘R to refresh directly.
 - **Breakdowns & trends.** The dashboard opens on today’s usage. Each tool lists its models, requests, costs, and tokens. Click Today to return from another date range without clearing the tool filter. Export the current selection to CSV. Explore 30-day trends and a 365-day activity heatmap.
 - **API-equivalent costs.** Neko uses recorded costs where available and estimates the rest at public API rates. Your subscription bill may differ.
-- **Token breakdown.** Compare input, output, cache reads, cache writes, and reasoning tokens, and check your cache hit rate.
+- **Token breakdown.** Compare input, output, cache reads, cache writes, and reasoning tokens, and check your cache hit rate. Neko recognizes both Codex cache-read field names. DeepSeek Harness calls that reuse a message ID remain distinct when their timestamps or token counts differ.
 
 ## Quotas & menu bar
 
@@ -64,7 +68,7 @@ Connect a service in **Quotas → ＋** (额度 → ＋). Select and reorder the
 
 ## Local-first & private
 
-- **Local usage history.** Neko requires no account and has no telemetry or cloud sync. The local index excludes conversation text. System readings stay in memory.
+- **Local usage history.** Totals reflect the logs and imports on this Mac. Clearing logs can reduce past totals. Neko requires no account and has no telemetry or cloud sync. The local index excludes conversation text. System readings stay in memory.
 - **Quota checks.** Local usage refresh works offline. Neko checks a connection when you approve it. Only quotas needed for persistent menu bar readings refresh periodically, every 3 minutes by default. Opening the popover or Quotas page checks the relevant services once and reuses results less than a minute old. Quota queries and system sampling pause during screen lock, user switching, and sleep. Choose a different interval or manual refresh in **Settings → Online Quota Refresh** (设置 → 联网额度刷新). A one-time check grants no background access. Neko does not read other clients’ credential stores.
 - **Keychain keys & signed updates.** API keys live in macOS Keychain and are sent only to your chosen HTTPS endpoint. Signed update checks against GitHub are on by default with automatic install off (**Settings → Software Update**, 设置 → 软件更新).
 
@@ -78,7 +82,7 @@ For checksums, the release manifest, or migration from TokenScope, see [Installa
 
 ## Build from source
 
-Use the full Xcode app and Python 3.9 or later.
+Building from source requires the full Xcode app, Python 3.9 or later, and stable Rust with Cargo. See [Contributing](CONTRIBUTING.md#local-setup) for universal builds.
 
 ```bash
 git clone https://github.com/JS-banana/Neko.git

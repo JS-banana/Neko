@@ -64,6 +64,25 @@ class PackageTests(unittest.TestCase):
             u.run("ditto", "-x", "-k", ARCHIVE, work)
             app = Path(work) / u.APP
             u.verify_dmg(ARCHIVE.parent / self.names.dmg, app)
+            parser = app / "Contents/Helpers/neko-tokens"
+            self.assertIn("serde_json", (app / "Contents/Resources/TokensNotices.txt").read_text())
+            self.assertEqual(set(u.run("lipo", "-archs", parser).stdout.split()), set(u.ARCHS))
+            self.assertNotIn(b"/Users/", parser.read_bytes())
+            for arch in u.ARCHS:
+                self.assertIn("runtime", u.run("codesign", "-dvvv", "--arch", arch, parser).stderr)
+            sample = Path(work) / "session-example.jsonl"
+            sample.write_text('{"id":"example","model":"gemini-3.8-flash","type":"gemini",'
+                              '"timestamp":"2026-05-01T00:01:00Z","content":"PRIVATE_FIXTURE",'
+                              '"tokens":{"input":20,"cached":5,"output":2,"thoughts":3,"total":25}}')
+            requests = [sample, Path(work) / "missing.jsonl", sample]
+            output = subprocess.run([parser], input="".join(json.dumps(str(p)) + "\n" for p in requests),
+                                    check=True, text=True, capture_output=True, timeout=30).stdout
+            self.assertNotIn("PRIVATE_FIXTURE", output)
+            self.assertNotIn(str(sample), output)
+            [row], missing, repeated = map(json.loads, output.splitlines())
+            self.assertIsNone(missing)
+            self.assertEqual(repeated, [row])
+            self.assertEqual((row["input"], row["read"], row["output"], row["reasoning"]), (15, 5, 2, 3))
             helper = app / "Contents/Helpers/Update.app"
             original = self.sdk / "Sparkle.framework"
             actual = helper / "Contents/Frameworks/Sparkle.framework"

@@ -34,11 +34,17 @@ nonisolated struct SourceFile: Sendable {
         (.pi, ".pi/agent/sessions"), (.dsh, ".dsh/sessions"), (.kimi, ".kimi-code/sessions"),
         (.kimi, ".kimi/sessions"),
         (.workbuddy, ".workbuddy/projects"), (.workbuddy, ".workbuddy-ai/projects"),
+        (.gemini, ".gemini/tmp"),
     ]
 
     static func accepts(_ url: URL, for agent: Agent) -> Bool {
         let name = url.lastPathComponent
         switch agent {
+        case .gemini:
+            guard url.deletingLastPathComponent().lastPathComponent == "chats",
+                url.pathExtension == "json" || url.pathExtension == "jsonl"
+            else { return false }
+            return name.hasPrefix("session-") || UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil
         case .dsh:
             let base = name.hasSuffix(".zstd") ? String(name.dropLast(5)) : name
             if base == "session.jsonl" { return true }
@@ -98,7 +104,27 @@ nonisolated struct SourceFile: Sendable {
             }
         }
         for (agent, folder) in logDirectories where wanted(agent) {
-            collect(agent, home.appending(path: folder), recursive: true) { accepts($0, for: agent) }
+            let root = home.appending(path: folder)
+            guard agent == .gemini else {
+                collect(agent, root, recursive: true) { accepts($0, for: agent) }
+                continue
+            }
+            // Only the per-project chats directories contain Gemini CLI sessions.
+            guard fm.fileExists(atPath: root.path) else { continue }
+            do {
+                for project in try fm.contentsOfDirectory(
+                    at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                    options: .skipsHiddenFiles)
+                {
+                    let attributes = try project.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                    guard attributes.isDirectory == true, attributes.isSymbolicLink != true else { continue }
+                    let chats = project.appending(path: "chats")
+                    guard fm.fileExists(atPath: chats.path),
+                        try chats.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true
+                    else { continue }
+                    collect(agent, chats) { accepts($0, for: agent) }
+                }
+            } catch { status[agent]?.accessible = false }
         }
 
         let zcode = home.appending(path: ".zcode/cli/db/db.sqlite")

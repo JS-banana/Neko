@@ -130,9 +130,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Administrative tools referenced for data formats
+Local Gemini CLI session parser
+Rust dependency licenses are included in Contents/Resources/TokensNotices.txt.
 
-Tokens • https://github.com/missuo/tokens
+tokens-core 27.5.4 • https://github.com/missuo/tokens/tree/3f1f8db1874a9e63355358a831f8b8335e055ec1/cli/tokens-core
 MIT License
 
 Copyright (c) 2025 Junho Yeo

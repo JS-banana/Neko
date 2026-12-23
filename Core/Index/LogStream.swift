@@ -13,6 +13,7 @@ nonisolated enum LogStream {
         _ url: URL, offset: Int, length: Int,
         consume: (UnsafeRawBufferPointer, Int, Bool) -> Void
     ) throws -> (offset: Int, oversized: Int) {
+        guard offset >= 0, offset <= length else { throw Failure.changedDuringRead }
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
         try input.seek(toOffset: UInt64(offset))
@@ -28,7 +29,8 @@ nonisolated enum LogStream {
         defer { if let stream { ZSTD_freeDStream(stream) } }
         if compressed && stream == nil { throw Failure.invalidArchive }
         let chunk = 256 * 1024
-        var buffer = [UInt8](repeating: 0, count: chunk)
+        var remain = length - offset
+        var buffer = [UInt8](repeating: 0, count: min(remain, chunk))
         var output = [UInt8](repeating: 0, count: compressed ? chunk : 0)
         var pending = Data()
         var complete = offset
@@ -63,7 +65,6 @@ nonisolated enum LogStream {
             }
         }
 
-        var remain = length - offset
         var unfinished = false
         while remain > 0 {
             try Task.checkCancellation()
