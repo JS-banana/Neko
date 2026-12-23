@@ -2,7 +2,6 @@ import SwiftUI
 
 struct Overview: View {
     @Environment(AppModel.self) private var app
-    @State private var showMissing = false
     let report: Report
 
     var body: some View {
@@ -36,9 +35,15 @@ struct Overview: View {
                                 Text(app.isScanning ? "正在扫描…" : "待检查来源")
                             }
                             Image(systemName: "chevron.right").font(.caption)
-                        }.font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
+                        }
+                        .font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
+                        .padding(.horizontal, Layout.small)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("查看今天的用量，保留客户端筛选")
+                    .buttonStyle(PressFeedback(corner: 6))
+                    .padding(.leading, -Layout.small)
+                    .help("查看今天的用量，保留客户端筛选")
                 }
                 HStack(spacing: Layout.medium) {
                     dateControls
@@ -55,7 +60,7 @@ struct Overview: View {
                             let comparison =
                                 single ? (report.selection.lowerBound == report.today ? "较昨日" : "较前一天") : "较上一周期"
                             let sign = change > 0 ? "+" : (change < 0 ? "−" : "")
-                            Text(comparison + "  " + sign + Format.percent(abs(change)))
+                            Text(comparison + " " + sign + Format.percent(abs(change)))
                                 .font(Layout.label).foregroundStyle(Color(.muted)).monospacedDigit()
                         }
                     }
@@ -75,20 +80,6 @@ struct Overview: View {
                         HStack(spacing: Layout.regular) { statistics }
                     }
                 }
-                if usage.failures > 0 || usage.aggregates > 0 || usage.unpriced > 0 {
-                    HStack(spacing: Layout.regular) {
-                        if usage.unpriced > 0 {
-                            Button("\(usage.unpriced.formatted()) 条未定价", systemImage: "questionmark.circle") {
-                                showMissing = true
-                            }
-                            .buttonStyle(.link)
-                            .help("查看哪些模型只计入了 Token")
-                            .popover(isPresented: $showMissing) { missingPrices }
-                        }
-                        if usage.failures > 0 { Text("另有 \(usage.failures.formatted()) 次零用量失败") }
-                        if usage.aggregates > 0 { Text("含 \(usage.aggregates.formatted()) 条会话汇总，按最后活动日显示") }
-                    }.font(Layout.detail).foregroundStyle(Color(.muted))
-                }
             }
 
             VStack(alignment: .leading, spacing: Layout.medium) {
@@ -102,9 +93,6 @@ struct Overview: View {
                     }
                 }
                 if usage.requests > 0 {
-                    if app.selection.metric == .cost && usage.unpriced > 0 && usage.cost > 0 {
-                        Text("占比仅按已定价费用计算").font(Layout.detail).foregroundStyle(Color(.muted))
-                    }
                     Breakdown(rows: report.rows, metric: app.selection.metric, client: app.selection.client)
                 } else {
                     ContentUnavailableView {
@@ -125,7 +113,6 @@ struct Overview: View {
                 HStack(spacing: Layout.medium) {
                     SectionTitle(title: "用量趋势")
                     Spacer()
-                    clientFilter
                     periodPicker("趋势范围", selection: $app.selection.trendPeriod, choices: [.week, .month, .all])
                 }
                 TrendCard(report: trend, detailed: true)
@@ -160,7 +147,8 @@ struct Overview: View {
         Picker(title, selection: selection) {
             ForEach(choices) { period in Text(period.title).tag(period) }
         }
-        .labelsHidden().pickerStyle(.menu).fixedSize()
+        .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
+        .font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
     }
 
     private var clientFilter: some View {
@@ -210,12 +198,16 @@ struct Overview: View {
         let usage = report.total
         let token = Format.tokenReading(usage.tokens.total)
         if app.selection.metric == .cost {
-            PricingButton(rows: report.rows) {
+            PricingButton(rows: report.rows, corner: Layout.tileCorner) {
                 HStack(alignment: .firstTextBaseline, spacing: Layout.small) {
                     Text(Format.cost(usage)).font(Layout.hero)
-                    if usage.hasPrice || usage.requests == 0 { Text("USD").font(Layout.heroUnit) }
-                }.lineLimit(1).minimumScaleFactor(0.56)
+                    Text("USD").font(Layout.heroUnit)
+                }
+                .padding(.horizontal, Layout.small)
+                .padding(.vertical, 2)
+                .lineLimit(1).minimumScaleFactor(0.56)
             }
+            .padding(.leading, -Layout.small)
         } else {
             Button {
                 app.selection.metric = .cost
@@ -224,9 +216,13 @@ struct Overview: View {
                     Text(token.number).font(Layout.hero)
                     Text(token.unit).font(Layout.heroUnit)
                 }
+                .padding(.horizontal, Layout.small)
+                .padding(.vertical, 2)
                 .lineLimit(1).minimumScaleFactor(0.65)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressFeedback(corner: Layout.tileCorner))
+            .padding(.leading, -Layout.small)
             .help("\(usage.tokens.total.formatted()) Token · 切换为费用")
             .accessibilityLabel("\(usage.tokens.total.formatted()) Token")
             .accessibilityHint("切换为费用")
@@ -236,28 +232,25 @@ struct Overview: View {
     @ViewBuilder private var secondaryReading: some View {
         let usage = report.total
         if app.selection.metric == .tokens {
-            PricingButton(rows: report.rows) {
-                HStack(spacing: Layout.small) {
-                    stat(costLabel, Format.cost(usage))
-                    Image(systemName: "info.circle").font(Layout.detail).foregroundStyle(Color(.muted))
-                }
+            PricingButton(rows: report.rows, corner: 6) {
+                stat(Format.costTitle(usage), Format.cost(usage))
+                    .padding(.horizontal, Layout.small)
+                    .frame(minHeight: 24)
             }
+            .padding(.leading, -Layout.small)
         } else {
             Button {
                 app.selection.metric = .tokens
             } label: {
                 stat("Token", Format.tokens(usage.tokens.total))
+                    .padding(.horizontal, Layout.small)
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("切换为 Token")
+            .buttonStyle(PressFeedback(corner: 6))
+            .padding(.leading, -Layout.small)
+            .help("切换为 Token")
         }
-    }
-
-    private var costLabel: String {
-        let usage = report.total
-        if usage.pricing.reported == usage.requests && usage.requests > 0 { return "日志金额" }
-        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return "客户端估算" }
-        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return "费用折算" }
-        return usage.pricing.longRequests > 0 ? "API 分档估算" : "API 估算"
     }
 
     @ViewBuilder private var statistics: some View {
@@ -277,48 +270,24 @@ struct Overview: View {
         .lineLimit(1)
         .accessibilityElement(children: .combine)
     }
-
-    private var missingPrices: some View {
-        let missing = Dictionary(grouping: report.rows.filter { $0.usage.unpriced > 0 }, by: \.agent)
-        return VStack(alignment: .leading, spacing: Layout.medium) {
-            Text("未定价记录").font(Layout.heading)
-            Text("这些记录已计入 Token，费用合计只包含能定价的部分。")
-                .font(Layout.detail).foregroundStyle(Color(.muted))
-            ScrollView {
-                VStack(alignment: .leading, spacing: Layout.medium) {
-                    ForEach(Agent.allCases) { agent in
-                        if let rows = missing[agent] {
-                            let models = Dictionary(grouping: rows, by: \.model).mapValues(\.totalUsage)
-                            HStack {
-                                AgentMark(agent: agent, size: Layout.compactSymbol)
-                                Text(agent.title).font(.headline)
-                            }
-                            ForEach(models.keys.sorted(), id: \.self) { name in
-                                HStack {
-                                    Text(name).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
-                                    Spacer()
-                                    Text("\((models[name]?.unpriced ?? 0).formatted()) 条").monospacedDigit()
-                                }
-                            }
-                        }
-                    }
-                }
-            }.frame(maxHeight: 300).scrollBounceBehavior(.basedOnSize)
-        }.frame(width: 330).padding(Layout.large)
-    }
 }
 
 struct TokenComposition: View {
     let tokens: Tokens
     var compact = false
     private var parts: [(String, Int, Color)] {
-        [
-            ("输入", tokens.input, Color(red: 0.23, green: 0.49, blue: 0.96)),
-            ("输出", tokens.output, Color(red: 0.03, green: 0.63, blue: 0.57)),
+        let all: [(String, Int, Color)] = [
+            ("输入", tokens.input, Color(.tokenInput)),
+            ("输出", tokens.output, Color(.tokenOutput)),
             ("缓存读取", tokens.read, Color(.inkCache)),
-            ("缓存写入", tokens.write, Color(red: 0.64, green: 0.32, blue: 0.93)),
-            ("推理", tokens.reasoning, Color(red: 0.08, green: 0.67, blue: 0.31)),
+            ("缓存写入", tokens.write, Color(.tokenCacheWrite)),
+            ("推理", tokens.reasoning, Color(.tokenReasoning)),
         ]
+        if compact && tokens.total > 0 {
+            let nonZero = all.filter { $0.1 > 0 }
+            if !nonZero.isEmpty { return nonZero }
+        }
+        return all
     }
 
     var body: some View {
@@ -337,15 +306,14 @@ struct TokenComposition: View {
             .accessibilityHidden(true)
             ViewThatFits(in: .horizontal) {
                 if !compact {
-                    HStack(spacing: 0) {
-                        ForEach(parts.indices, id: \.self) { i in
-                            if i != 0 { Spacer(minLength: Layout.medium) }
-                            legend(i)
-                        }
-                    }.fixedSize(horizontal: true, vertical: true)
+                    HStack(spacing: Layout.medium) {
+                        ForEach(parts.indices, id: \.self) { legend($0) }
+                    }
                 }
                 LazyVGrid(
-                    columns: [.init(.adaptive(minimum: compact ? 125 : 170), alignment: .leading)],
+                    columns: [
+                        .init(.adaptive(minimum: compact ? 125 : 175), spacing: Layout.medium, alignment: .leading)
+                    ],
                     alignment: .leading, spacing: Layout.small
                 ) {
                     ForEach(parts.indices, id: \.self) { legend($0) }
@@ -367,7 +335,7 @@ struct TokenComposition: View {
         }
         .font(Layout.detail)
         .fixedSize()
-        .help("\(title)  \(count.formatted())  ·  占全部 Token \(Format.percent(ratio))")
+        .help("\(title) · \(count.formatted()) · 占全部 Token \(Format.percent(ratio))")
         .accessibilityElement(children: .combine)
     }
 }

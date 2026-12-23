@@ -19,10 +19,15 @@ nonisolated struct UsageSelection {
 
     var backTitle: String? {
         if activityReturn != nil { return "返回年度活动" }
-        if focus != nil { return "返回" + period.title }
-        if let parent { return "返回" + parent.title }
+        if focus != nil { return Self.backLabel(period.title) }
+        if let parent { return Self.backLabel(parent.title) }
         if case .custom = period { return "返回今天" }
         return nil
+    }
+
+    private static func backLabel(_ title: String) -> String {
+        guard let first = title.first, first.isASCII && first.isNumber else { return "返回" + title }
+        return "返回 " + title
     }
 
     mutating func selectPeriod(_ period: Period) {

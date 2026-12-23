@@ -58,7 +58,7 @@ struct ConnectionTests {
         #expect(value.codexWeek(at: now.addingTimeInterval(60)) == nil)
         #expect(row.windows(at: now.addingTimeInterval(60)).map(\.remaining) == [5])
         row.options.order = value.windows.map(\.id)
-        #expect(row.windows(at: now, inPopover: true).map(\.name) == ["每周", "5 小时"])
+        #expect(row.windows(at: now, inPopover: true).map(\.name) == ["5 小时", "每周"])
         row.options.hiddenPeriods = [short.id]
         #expect(row.windows(at: now, inPopover: true).map(\.name) == ["每周"])
         #expect(row.windows(at: now).count == 2)
@@ -81,7 +81,7 @@ struct ConnectionTests {
         #expect(row.windows(at: now, inPopover: true).map(\.name) == expected)
         let weekly = try #require(quota.windows.first { $0.scope == "3p-weekly" })
         row.options.order = [weekly.id]
-        #expect(row.windows(at: now).first == weekly)
+        #expect(row.windows(at: now).map(\.name) == expected)
         row.options.hiddenPeriods = [weekly.id]
         #expect(row.windows(at: now, inPopover: true).map(\.name) == Array(expected.prefix(3)))
     }
@@ -579,11 +579,56 @@ extension ConnectionTests {
         #expect(try reopened().wantsPopoverQuota)
         store.display["codex"].showPeriod(windows[1].id, visible: false, windows: windows)
         let hidden = try reopened()
-        #expect(!hidden.wantsPopoverQuota && !hidden.feedsMenu(.limits))
-        #expect(hidden.feedsMenu(.week))
+        #expect(!hidden.wantsPopoverQuota && !hidden.feedsMenu(accountID: "other"))
+        #expect(hidden.feedsMenu(accountID: "codex"))
         #expect(hidden.options.hiddenPeriods.isEmpty && hidden.needsVerification)
         store.display["codex"].showPeriod(windows[0].id, visible: true, windows: windows)
         #expect(try reopened().wantsPopoverQuota)
+    }
+
+    @Test func menuPeriodsEnforceBoundsAndShortLabelsAndResetOnIdentityChange() async throws {
+        let buckets = ["3p-weekly", "gemini-weekly", "3p-5h", "gemini-5h"]
+        let local = Dictionary(uniqueKeysWithValues: buckets.map { ($0, ["remaining_fraction": 0.5]) })
+        var quota = try Antigravity.parse(["quota": local], observed: now, source: "test")
+        quota.accountFingerprint = "acct-1"
+        var row = Connection(id: "agy", quota: quota, options: .init(connected: true))
+        let all = row.windows(at: now)
+        #expect(all.count == 4)
+        #expect(row.menuWindows(at: now).map(\.name) == ["Gemini · 5 小时", "Gemini · 每周"])
+        row.options.hiddenPeriods = Set(all.prefix(2).map(\.id))
+        #expect(row.menuWindows(at: now).map(\.name) == ["Claude / GPT · 5 小时", "Claude / GPT · 每周"])
+
+        let g5 = all[0].id, gW = all[1].id, c5 = all[2].id, cW = all[3].id
+        row.options.setMenuPeriod(g5, selected: true, windows: all)
+        #expect(row.menuWindows(at: now).map(\.id) == [c5, cW])
+        row.options.setMenuPeriod(cW, selected: false, windows: all)
+        #expect(row.menuWindows(at: now).map(\.id) == [c5])
+        row.options.setMenuPeriod(c5, selected: false, windows: all)
+        #expect(row.menuWindows(at: now).map(\.id) == [c5])
+        row.options.setMenuPeriod(g5, selected: true, windows: all)
+        #expect(row.menuWindows(at: now).map(\.id) == [g5, c5])
+        row.options.setMenuPeriod(gW, selected: true, windows: all)
+        #expect(row.menuWindows(at: now).map(\.id) == [g5, c5])
+
+        #expect(Connection.shortMenuLabel("Gemini · 5 小时") == "Gemini 5h")
+        #expect(Connection.shortMenuLabel("Gemini · 每周") == "Gemini 周")
+        #expect(Connection.shortMenuLabel("Claude / GPT · 5 小时") == "Claude 5h")
+        #expect(Connection.shortMenuLabel("Claude / GPT · 每周") == "Claude 周")
+        #expect(Connection.shortMenuLabel("MCP · 每月") == "MCP 月")
+        #expect(Connection.shortMenuLabel("消费上限") == "上限")
+        #expect(Connection.shortMenuLabel("5 小时") == "5h")
+        #expect(Connection.shortMenuLabel("每周") == "周")
+        #expect(Connection.shortMenuLabel("每月") == "月")
+        #expect(Connection.shortMenuLabel("3 小时") == "3h")
+        #expect(Connection.shortMenuLabel("7 天") == "7d")
+
+        let accounts = Accounts(bundleID: "test", defaults: nil)
+        await accounts.read("agy") { quota }
+        accounts.display["agy"].menuPeriods = [g5, c5]
+        var next = quota
+        next.accountFingerprint = "acct-2"
+        await accounts.read("agy") { next }
+        #expect(accounts.display["agy"].menuPeriods == nil)
     }
 
     @Test func automaticQuotaQueriesFollowOnlyTheConfiguredSurfaces() throws {
@@ -595,33 +640,35 @@ extension ConnectionTests {
         let wallet = APIAccount(provider: .deepSeek, name: "Demo")
         let api = Connection(id: wallet.id, api: wallet, options: enabled)
         func deadline(
-            _ row: Connection, menu: MenuMode = .off, panel: Date? = nil, limits: Date? = nil, minutes: Int = 3
+            _ row: Connection, menuAccountID: String? = nil, panel: Date? = nil, limits: Date? = nil, minutes: Int = 3
         ) -> Date? {
-            store.deadline(row, minutes: minutes, menu: menu, panelOpened: panel, limitsOpened: limits)
+            store.deadline(
+                row, minutes: minutes, menuAccountID: menuAccountID, panelOpened: panel, limitsOpened: limits)
         }
-        for mode in [MenuMode.off, .tokens, .cost] {
-            #expect(deadline(codex, menu: mode) == nil)
-            #expect(deadline(agy, menu: mode) == nil)
-            #expect(deadline(api, menu: mode) == nil)
-        }
-        #expect(deadline(codex, menu: .week) == now.addingTimeInterval(180))
-        #expect(deadline(agy, menu: .week) == nil)
-        #expect(deadline(agy, menu: .limits) == .distantPast)
-        #expect(deadline(api, menu: .limits) == nil)
+        #expect(deadline(codex) == nil)
+        #expect(deadline(agy) == nil)
+        #expect(deadline(api) == nil)
+        #expect(deadline(codex, menuAccountID: "codex") == now.addingTimeInterval(180))
+        #expect(deadline(agy, menuAccountID: "codex") == nil)
+        #expect(deadline(api, menuAccountID: "codex") == nil)
+        #expect(deadline(agy, menuAccountID: "agy") == .distantPast)
+        #expect(deadline(codex, menuAccountID: "agy") == nil)
+        #expect(deadline(api, menuAccountID: wallet.id) == .distantPast)
+        #expect(deadline(codex, menuAccountID: wallet.id) == nil)
         #expect(deadline(api, panel: now) == .distantPast)
         #expect(deadline(codex, panel: now.addingTimeInterval(59)) == nil)
         let later = now.addingTimeInterval(60)
         #expect(deadline(codex, panel: later) == later)
         #expect(deadline(codex, limits: later) == later)
-        #expect(deadline(codex, menu: .week, panel: later, limits: later, minutes: 0) == nil)
+        #expect(deadline(codex, menuAccountID: "codex", panel: later, limits: later, minutes: 0) == nil)
         codex.options.hiddenPeriods = Set(observation.windows.map(\.id))
         #expect(deadline(codex, panel: later) == nil)
-        #expect(deadline(codex, menu: .limits) == nil)
+        #expect(deadline(codex, menuAccountID: "codex") == now.addingTimeInterval(180))
         #expect(deadline(codex, limits: later) == later)
         codex.options.paused = true
-        #expect(deadline(codex, menu: .week, panel: later, limits: later) == nil)
+        #expect(deadline(codex, menuAccountID: "codex", panel: later, limits: later) == nil)
         agy.options.queryApproved = nil
-        #expect(deadline(agy, menu: .limits, panel: later, limits: later) == nil)
+        #expect(deadline(agy, menuAccountID: "agy", panel: later, limits: later) == nil)
     }
 
     @Test func openingUsesCacheAndDoesNotRepeatOrBypassBackoff() async throws {
@@ -630,7 +677,7 @@ extension ConnectionTests {
         let old = try quota(observed: opening.addingTimeInterval(-600), reset: opening.addingTimeInterval(-10))
         let row = Connection(id: "codex", quota: old, options: AccountOptions(queryApproved: true))
         func due(_ opened: Date) -> Date? {
-            store.deadline(row, minutes: 3, menu: .off, panelOpened: opened, limitsOpened: nil)
+            store.deadline(row, minutes: 3, menuAccountID: nil, panelOpened: opened, limitsOpened: nil)
         }
         #expect(!row.visibleInPopover(at: opening))
         #expect(due(opening) != nil)
@@ -672,7 +719,7 @@ extension ConnectionTests {
         for mode in [Accounts.Query.once, .refresh, .scheduled] { await store.query(row, mode: mode) }
         #expect(await client.queries == 1)
         store.setSuspended(false)
-        #expect(store.deadline(row, minutes: 3, menu: .off, panelOpened: nil, limitsOpened: nil) == nil)
+        #expect(store.deadline(row, minutes: 3, menuAccountID: nil, panelOpened: nil, limitsOpened: nil) == nil)
         #expect(store.nextQuery(row, minutes: 3) == .distantPast)
         await client.delayResponses(false)
         await store.query(row, mode: .scheduled)

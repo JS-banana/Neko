@@ -6,6 +6,7 @@ struct LimitsPage: View {
     @State private var action: AccountAction?
     @State private var editing: APIAccount?
     @State private var name = ""
+    @State private var settledCount: Int?
     @FocusState private var focused: String?
 
     var body: some View {
@@ -14,9 +15,12 @@ struct LimitsPage: View {
         let selected = rows.first { $0.id == app.selectedAccount }
         GeometryReader { geometry in
             let wide = geometry.size.width >= 798
+            let available = geometry.size.width - (wide && selected != nil ? Layout.inspectorWidth : 0)
+            let targetCount = available >= 778 ? 2 : 1
+            let count = (settledCount == 1 && targetCount == 2 && !reduceMotion) ? 1 : targetCount
             HStack(spacing: 0) {
                 if wide || selected == nil {
-                    list(rows, width: geometry.size.width - (wide && selected != nil ? Layout.inspectorWidth : 0))
+                    list(rows, count: count)
                         .frame(maxWidth: .infinity)
                 }
                 if let selected {
@@ -41,6 +45,14 @@ struct LimitsPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : selected == nil ? Layout.ease : Layout.expand, value: selected != nil)
             .clipped()
+            .task(id: targetCount) {
+                if targetCount == 1 || reduceMotion || settledCount == nil {
+                    settledCount = targetCount
+                } else {
+                    try? await Task.sleep(for: .milliseconds(190))
+                    if !Task.isCancelled { settledCount = targetCount }
+                }
+            }
         }
         .sheet(isPresented: $app.connecting) { ConnectService().environment(app) }
         .sheet(item: $editing) { api in
@@ -59,7 +71,12 @@ struct LimitsPage: View {
             case .remove:
                 Button("移除", role: .destructive) {
                     Task {
-                        if await app.accounts.remove(row), app.selectedAccount == row.id { app.selectedAccount = nil }
+                        if await app.accounts.remove(row) {
+                            if app.preferences.activeMenuAccountID == row.id {
+                                app.preferences.setMenuAccount(nil)
+                            }
+                            if app.selectedAccount == row.id { app.selectedAccount = nil }
+                        }
                         app.updateClock()
                     }
                 }
@@ -98,7 +115,7 @@ struct LimitsPage: View {
         Task { @MainActor in focused = id }
     }
 
-    @ViewBuilder private func list(_ rows: [Connection], width: CGFloat) -> some View {
+    @ViewBuilder private func list(_ rows: [Connection], count: Int) -> some View {
         if app.accounts.loadFailed {
             ContentUnavailableView(
                 "无法读取账户配置", systemImage: "person.crop.circle.badge.questionmark",
@@ -112,19 +129,19 @@ struct LimitsPage: View {
                     description: Text("点右上角的加号连接服务，或按 ⌘N。"))
             }
         } else {
-            let count = width >= 778 ? 2 : 1
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(spacing: Layout.regular) {
                         ForEach(Array(stride(from: 0, to: rows.count, by: count)), id: \.self) { index in
                             HStack(alignment: .top, spacing: Layout.regular) {
                                 ForEach(rows[index..<min(index + count, rows.count)]) { row in
-                                    card(row).frame(maxWidth: .infinity)
+                                    card(row).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                                 }
                                 if count == 2 && index + 1 == rows.count {
                                     Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
                                 }
                             }
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .transaction(value: count) { $0.animation = nil }
@@ -133,6 +150,7 @@ struct LimitsPage: View {
                     .padding(.horizontal, Layout.inset).padding(.vertical, Layout.section)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: app.selectedAccount, initial: true) {
                     if let id = app.selectedAccount { reader.scrollTo(id) }
@@ -145,17 +163,13 @@ struct LimitsPage: View {
         let selected = row.id == app.selectedAccount
         let accounts = app.accounts
         let summary = AccountSummary(
-            row: row, now: app.now,
+            row: row, now: app.now, selected: selected,
+            inMenuBar: !row.paused && app.preferences.activeMenuAccountID == row.id,
             error: selected || row.paused ? nil : accounts.errors[row.id], busy: accounts.loading.contains(row.id))
         return Button {
             if selected { close() } else { app.selectedAccount = row.id }
         } label: {
-            Surface(inset: Layout.regular) { summary }
-                .overlay {
-                    if selected {
-                        RoundedRectangle(cornerRadius: Layout.corner).strokeBorder(.tint.opacity(0.55))
-                    }
-                }
+            Surface(inset: Layout.regular, selected: selected, fillHeight: true) { summary }
         }
         .buttonStyle(PressFeedback(corner: Layout.corner))
         .id(row.id)
@@ -194,6 +208,14 @@ private enum AccountAction {
     }
 }
 
+private struct DetailAction: Identifiable {
+    let id: String
+    let title: String
+    let symbol: String
+    var disabled = false
+    let run: () -> Void
+}
+
 private struct AccountDetail: View {
     @Environment(AppModel.self) private var app
     let row: Connection
@@ -208,17 +230,28 @@ private struct AccountDetail: View {
         VStack(spacing: 0) {
             HStack(spacing: Layout.small) {
                 if !wide {
-                    Button("返回", systemImage: "chevron.backward", action: close)
-                        .buttonStyle(.borderless).labelStyle(.iconOnly).keyboardShortcut(.cancelAction)
-                        .help("返回账户列表  Esc")
+                    Button(action: close) {
+                        Image(systemName: "chevron.backward")
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressFeedback())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("返回")
+                    .help("返回账户列表 · Esc")
                 }
-                QuotaTitle(row: row, chevron: false)
+                VStack(alignment: .leading, spacing: 2) {
+                    QuotaTitle(row: row, chevron: false)
+                    if let host = row.api?.url?.host {
+                        Text(host)
+                            .font(Layout.detail)
+                            .foregroundStyle(Color(.muted))
+                            .textSelection(.enabled)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
                 Spacer(minLength: 0)
-                if row.canRefresh {
-                    Button("刷新额度", systemImage: "arrow.clockwise") { app.queryNow(row.id) }
-                        .labelStyle(.iconOnly).buttonBorderShape(.circle)
-                        .disabled(busy).help("刷新 " + row.title + " 额度")
-                }
                 if wide {
                     Button("收起详情", systemImage: "xmark", action: close)
                         .labelStyle(.iconOnly).buttonBorderShape(.circle).keyboardShortcut(.cancelAction)
@@ -233,15 +266,11 @@ private struct AccountDetail: View {
                             row: row, now: app.now, showHeader: false,
                             error: app.accounts.errors[row.id], busy: busy
                         )
-                        .padding(.bottom, Layout.small)
                     }
                     if wide && !row.paused, let error = app.accounts.errors[row.id] {
                         Label(error, systemImage: "network.slash")
                             .foregroundStyle(Color(.muted)).font(Layout.detail)
                             .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if row.api?.needsLegacyKey == true {
-                        Button("迁移密钥…") { perform(.migrate) }
                     }
                     preferences
                     if !row.paused, row.needsVerification {
@@ -252,15 +281,15 @@ private struct AccountDetail: View {
                     if let quota = row.quota, !quota.balances.isEmpty {
                         balances(quota)
                     }
+                    actionsSection.disabled(busy)
                 }
                 .frame(maxWidth: wide ? .infinity : 530, alignment: .leading)
                 .padding(.horizontal, Layout.large).padding(.bottom, Layout.section)
                 .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize)
             .id(row.id)
-            Divider()
-            actions.padding(Layout.large).disabled(busy)
         }
         .background(Color(.inspector))
         .sheet(isPresented: $instructions) {
@@ -277,48 +306,124 @@ private struct AccountDetail: View {
         }
     }
 
-    private var actions: some View {
-        VStack(alignment: .leading, spacing: Layout.regular) {
-            if let api = row.api {
-                Text(api.url?.host ?? api.provider.title)
-                    .font(Layout.detail).foregroundStyle(Color(.muted)).textSelection(.enabled)
-            }
-            if row.options.queryApproved == true {
-                Button("停止联网查询", systemImage: "network.slash") {
+    private var actionItems: [DetailAction] {
+        var items: [DetailAction] = []
+        if row.canRefresh {
+            items.append(
+                DetailAction(id: "refresh", title: "立即刷新", symbol: "arrow.clockwise") {
+                    app.queryNow(row.id)
+                })
+        }
+        if row.options.queryApproved == true {
+            items.append(
+                DetailAction(id: "stop-query", title: "停止联网查询", symbol: "network.slash") {
                     app.accounts.display[row.id].queryApproved = false
                     app.updateClock()
-                }
-            } else if row.canQuery && !row.paused {
-                Button("连接并查询…", systemImage: "network") { perform(.query) }
-            }
-            HStack(spacing: Layout.regular) {
-                if row.api != nil {
-                    Button("编辑接入…", systemImage: "key.horizontal") { perform(.edit) }
-                } else {
-                    Button("接入方式…", systemImage: "info.circle") { instructions = true }
-                }
-                Button("重命名…", systemImage: "pencil") { perform(.rename) }
-                    .disabled(row.needsVerification)
-                Spacer(minLength: 0)
-                Button("移除连接…", systemImage: "trash", role: .destructive) { perform(.remove) }
-                    .labelStyle(.iconOnly).help("移除连接…")
-            }
+                })
+        } else if row.canQuery && !row.paused {
+            items.append(
+                DetailAction(id: "query", title: "连接并查询…", symbol: "network") {
+                    perform(.query)
+                })
         }
-        .buttonStyle(.borderless).frame(maxWidth: wide ? .infinity : 530, alignment: .leading)
+        if row.api?.needsLegacyKey == true {
+            items.append(
+                DetailAction(id: "migrate", title: "迁移密钥…", symbol: "key.viewfinder") {
+                    perform(.migrate)
+                })
+        }
+        if row.api != nil {
+            items.append(
+                DetailAction(id: "edit", title: "编辑接入…", symbol: "key.horizontal") {
+                    perform(.edit)
+                })
+        } else {
+            items.append(
+                DetailAction(id: "setup", title: "接入方式…", symbol: "info.circle") {
+                    instructions = true
+                })
+        }
+        items.append(
+            DetailAction(
+                id: "rename", title: "重命名…", symbol: "pencil", disabled: row.needsVerification
+            ) {
+                perform(.rename)
+            })
+        return items
+    }
+
+    private var actionsSection: some View {
+        let items = actionItems
+        return VStack(alignment: .leading, spacing: Layout.medium) {
+            VStack(alignment: .leading, spacing: Layout.small) {
+                Text("操作")
+                    .font(Layout.label)
+                    .foregroundStyle(Color(.muted))
+                    .accessibilityAddTraits(.isHeader)
+                Surface(inset: Layout.tiny) {
+                    VStack(spacing: 0) {
+                        ForEach(items) { item in
+                            if item.id != items.first?.id {
+                                Divider()
+                                    .padding(.leading, 44)
+                                    .padding(.trailing, Layout.medium)
+                            }
+                            Button(action: item.run) {
+                                HStack(spacing: Layout.medium) {
+                                    Image(systemName: item.symbol)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .frame(width: 26, height: 26)
+                                        .background(Color(.inset), in: RoundedRectangle(cornerRadius: 7))
+                                        .accessibilityHidden(true)
+                                    Text(item.title)
+                                        .font(Layout.row)
+                                        .foregroundStyle(.primary)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, Layout.small)
+                                .frame(minHeight: 40)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressFeedback(corner: 10))
+                            .disabled(item.disabled)
+                        }
+                    }
+                }
+            }
+            Button(role: .destructive) {
+                perform(.remove)
+            } label: {
+                Surface(inset: 0) {
+                    Text("移除连接…")
+                        .font(Layout.row)
+                        .foregroundStyle(Color(.inkCritical))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .contentShape(RoundedRectangle(cornerRadius: Layout.corner))
+            }
+            .buttonStyle(PressFeedback(corner: Layout.corner))
+            .help("移除连接…")
+        }
     }
 
     private var preferences: some View {
         let id = row.id
         let windows = row.needsVerification ? [] : row.windows(at: app.now)
         let accounts = app.accounts
+        let isPinnedToMenu = !row.paused && app.preferences.activeMenuAccountID == id
+        let selectedMenuIDs = accounts.display[id].selectedMenuPeriods(in: windows)
         return Surface(inset: Layout.medium) {
-            VStack(spacing: Layout.medium) {
+            VStack(alignment: .leading, spacing: Layout.medium) {
                 SwitchRow(
                     "显示额度",
                     isOn: Binding(
                         get: { !accounts.display[id].disabled },
                         set: { enabled in
                             accounts.display.setEnabled(enabled, for: id)
+                            if !enabled && app.preferences.activeMenuAccountID == id {
+                                app.preferences.setMenuAccount(nil)
+                            }
                             app.updateClock()
                             if enabled && row.local != nil { app.refresh() }
                         }
@@ -329,37 +434,122 @@ private struct AccountDetail: View {
                 if row.paused {
                     Text(row.options.queryApproved == true ? "已停止查询。开启后按原授权恢复刷新。" : "已停止采集额度，仍统计本机用量。")
                         .font(Layout.detail).foregroundStyle(Color(.muted))
-                } else if !windows.isEmpty {
+                } else {
                     Divider()
-                    Text("弹层显示的周期").font(Layout.label).foregroundStyle(Color(.muted))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                        HStack(spacing: Layout.tiny) {
-                            Toggle(
-                                window.name,
-                                isOn: Binding(
-                                    get: { !accounts.display[id].hiddenPeriods.contains(window.id) },
-                                    set: { show in
-                                        accounts.display[id].showPeriod(window.id, visible: show, windows: windows)
-                                        app.updateClock()
-                                    }
-                                )
-                            )
-                            .toggleStyle(.checkbox)
-                            Spacer()
-                            if windows.count > 1 {
-                                ForEach([-1, 1], id: \.self) { step in
-                                    let up = step < 0
-                                    Button(up ? "上移" : "下移", systemImage: up ? "chevron.up" : "chevron.down") {
-                                        var order = windows.map(\.id)
-                                        guard order.indices.contains(index + step) else { return }
-                                        order.swapAt(index, index + step)
-                                        accounts.display[id].order = order
-                                    }
-                                    .disabled(!windows.indices.contains(index + step))
-                                    .buttonStyle(.borderless).labelStyle(.iconOnly).help(up ? "上移" : "下移")
-                                    .accessibilityLabel((up ? "上移" : "下移") + window.name)
+                    SwitchRow(
+                        "在菜单栏中显示",
+                        isOn: Binding(
+                            get: { app.preferences.activeMenuAccountID == id },
+                            set: { pinned in
+                                app.preferences.setMenuAccount(pinned ? id : nil)
+                                app.updateClock()
+                            }
+                        )
+                    )
+                    .help("顶部菜单栏同时只显示一个服务，开启后自动替换当前服务")
+                    if isPinnedToMenu && app.preferences.iconOnly {
+                        HStack(spacing: Layout.small) {
+                            Text("设置中已开启「仅显示图标」")
+                                .font(Layout.detail).foregroundStyle(Color(.muted))
+                            Spacer(minLength: 0)
+                            Button("关闭") { app.preferences.iconOnly = false }
+                                .buttonStyle(.link)
+                                .font(Layout.detail)
+                        }
+                    }
+                    if isPinnedToMenu && row.quota == nil && row.options.queryApproved != true && row.canQuery {
+                        Text("当前仅读本机快照，开启联网查询后可自动刷新。")
+                            .font(Layout.detail).foregroundStyle(Color(.muted))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !windows.isEmpty {
+                        Divider()
+                        if isPinnedToMenu && windows.count >= 2 {
+                            VStack(alignment: .leading, spacing: Layout.small) {
+                                HStack(spacing: Layout.small) {
+                                    Text("周期显示").font(Layout.label).foregroundStyle(Color(.muted))
+                                    Spacer(minLength: 0)
+                                    Text("弹层").font(Layout.label).foregroundStyle(Color(.muted))
+                                        .frame(width: 32)
+                                    Text("菜单栏").font(Layout.label).foregroundStyle(Color(.muted))
+                                        .frame(width: 40)
                                 }
+                                ForEach(windows) { window in
+                                    let inMenu = selectedMenuIDs.contains(window.id)
+                                    let menuDisabled =
+                                        (inMenu && selectedMenuIDs.count <= 1)
+                                        || (!inMenu && selectedMenuIDs.count >= 2)
+                                    HStack(spacing: Layout.small) {
+                                        Text(window.name)
+                                            .font(.body)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.85)
+                                        Spacer(minLength: 0)
+                                        Toggle(
+                                            isOn: Binding(
+                                                get: { !accounts.display[id].hiddenPeriods.contains(window.id) },
+                                                set: { show in
+                                                    accounts.display[id].showPeriod(
+                                                        window.id, visible: show, windows: windows)
+                                                    app.updateClock()
+                                                }
+                                            )
+                                        ) {
+                                            EmptyView()
+                                        }
+                                        .labelsHidden()
+                                        .toggleStyle(.checkbox)
+                                        .frame(width: 32)
+                                        .accessibilityLabel("\(window.name) 在弹层显示")
+                                        Toggle(
+                                            isOn: Binding(
+                                                get: { inMenu },
+                                                set: { selected in
+                                                    accounts.display[id].setMenuPeriod(
+                                                        window.id, selected: selected, windows: windows)
+                                                    app.updateClock()
+                                                }
+                                            )
+                                        ) {
+                                            EmptyView()
+                                        }
+                                        .labelsHidden()
+                                        .toggleStyle(.checkbox)
+                                        .frame(width: 40)
+                                        .disabled(menuDisabled)
+                                        .help(
+                                            inMenu && selectedMenuIDs.count <= 1
+                                                ? "菜单栏至少保留 1 项"
+                                                : !inMenu && selectedMenuIDs.count >= 2
+                                                    ? "菜单栏最多显示 2 项"
+                                                    : (inMenu ? "从菜单栏移除" : "在菜单栏显示")
+                                        )
+                                        .accessibilityLabel("\(window.name) 在菜单栏显示")
+                                    }
+                                    .frame(minHeight: 22)
+                                }
+                                if windows.count > 2 {
+                                    Text("菜单栏最多显示 2 项（已选 \(selectedMenuIDs.count)/2）")
+                                        .font(Layout.detail)
+                                        .foregroundStyle(Color(.muted))
+                                }
+                            }
+                        } else {
+                            Text("弹层显示的周期").font(Layout.label).foregroundStyle(Color(.muted))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(windows) { window in
+                                Toggle(
+                                    window.name,
+                                    isOn: Binding(
+                                        get: { !accounts.display[id].hiddenPeriods.contains(window.id) },
+                                        set: { show in
+                                            accounts.display[id].showPeriod(window.id, visible: show, windows: windows)
+                                            app.updateClock()
+                                        }
+                                    )
+                                )
+                                .toggleStyle(.checkbox)
+                                .frame(minHeight: 22, alignment: .leading)
                             }
                         }
                     }

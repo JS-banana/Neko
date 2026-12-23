@@ -50,22 +50,48 @@ nonisolated struct AccountOptions: Codable, Equatable, Sendable {
     var hasSelectedPeriod: Bool?
     var order: [String] = []
     var style = QuotaStyle.bars
+    var menuPeriods: [String]? = nil
 
     mutating func showPeriod(_ id: String, visible: Bool, windows: [Quota.Window]) {
         if visible { hiddenPeriods.remove(id) } else { hiddenPeriods.insert(id) }
         hasSelectedPeriod = windows.contains { !hiddenPeriods.contains($0.id) }
     }
 
+    func selectedMenuPeriods(in windows: [Quota.Window]) -> [String] {
+        let orderedWindows = ordered(windows)
+        let activeIDs = Set(orderedWindows.map(\.id))
+        if let menuPeriods {
+            let matched = orderedWindows.map(\.id).filter { menuPeriods.contains($0) && activeIDs.contains($0) }
+            if !matched.isEmpty { return Array(matched.prefix(2)) }
+        }
+        let visible = orderedWindows.filter { !hiddenPeriods.contains($0.id) }
+        let source = visible.isEmpty ? orderedWindows : visible
+        return Array(source.prefix(2).map(\.id))
+    }
+
+    mutating func setMenuPeriod(_ id: String, selected: Bool, windows: [Quota.Window]) {
+        let orderedIDs = ordered(windows).map(\.id)
+        guard orderedIDs.contains(id) else { return }
+        var current = Set(selectedMenuPeriods(in: windows))
+        if selected {
+            guard !current.contains(id), current.count < 2 else { return }
+            current.insert(id)
+        } else {
+            guard current.contains(id), current.count > 1 else { return }
+            current.remove(id)
+        }
+        menuPeriods = orderedIDs.filter { current.contains($0) }
+    }
+
     func ordered(_ windows: [Quota.Window]) -> [Quota.Window] {
-        // Keep each model family's short and weekly windows together. Explicit
-        // ordering wins, including when some windows are temporarily absent.
-        func rank(_ window: Quota.Window) -> (Int, String, Int) {
-            if let index = order.firstIndex(of: window.id) { return (index, "", 0) }
+        // Always sort by deterministic default order (short windows above weekly
+        // within each model family). `order` stays only for legacy decoding.
+        func rank(_ window: Quota.Window) -> (Int, String, Int, String) {
             let group = window.name.range(of: " · ").map { String(window.name[..<$0.lowerBound]) } ?? ""
             let priority = group.isEmpty || group == "Gemini" ? 0 : 1
             let short = window.minutes == 300 || window.name == "5 小时" || window.name.hasSuffix(" · 5 小时")
             let weekly = window.minutes == 10_080 || window.name.hasSuffix("每周")
-            return (order.count + priority, group, short ? 0 : weekly ? 1 : 2)
+            return (priority, group, short ? 0 : weekly ? 1 : 2, window.id)
         }
         return windows.sorted { rank($0) < rank($1) }
     }
@@ -111,15 +137,58 @@ nonisolated struct Connection: Identifiable, Sendable {
             || !quota.balances.isEmpty || quota.balanceLabel != nil || quota.allowances?.isEmpty == false
     }
 
-    func feedsMenu(_ mode: MenuMode) -> Bool {
-        guard !paused else { return false }
-        switch mode {
-        case .week: return local == .codex
-        case .limits:
-            guard api?.provider != .deepSeek, api?.provider != .bigModel else { return false }
-            return wantsWindows
-        case .tokens, .cost, .off: return false
+    var menuIcon: StatusIcon {
+        switch local {
+        case .codex: return .codex
+        case .claude, .hud: return .claude
+        case .agy: return .agy
+        case nil:
+            switch api?.provider {
+            case .deepSeek: return .deepSeek
+            case .bigModel, .glmPlan: return .zhipu
+            default: return .api
+            }
         }
+    }
+
+    func menuWindows(at now: Date) -> [Quota.Window] {
+        let active = windows(at: now)
+        guard !active.isEmpty else { return [] }
+        let ids = Set(options.selectedMenuPeriods(in: active))
+        return Array(active.filter { ids.contains($0.id) }.prefix(2))
+    }
+
+    static func shortMenuLabel(_ name: String) -> String {
+        func compactPeriod(_ text: String) -> String {
+            switch text {
+            case "5 小时": return "5h"
+            case "每周": return "周"
+            case "每月": return "月"
+            case "消费上限": return "上限"
+            default:
+                if text.hasSuffix(" 小时") { return text.replacingOccurrences(of: " 小时", with: "h") }
+                if text.hasSuffix(" 天") { return text.replacingOccurrences(of: " 天", with: "d") }
+                if text.hasSuffix(" 分钟") { return text.replacingOccurrences(of: " 分钟", with: "m") }
+                return text
+            }
+        }
+        if let separator = name.range(of: " · ") {
+            var group = String(name[..<separator.lowerBound])
+            let period = String(name[separator.upperBound...])
+            if group == "Claude / GPT" { group = "Claude" }
+            return "\(group) \(compactPeriod(period))"
+        }
+        switch name {
+        case "Opus 每周": return "Opus 周"
+        case "Sonnet 每周": return "Sonnet 周"
+        case "OAuth 应用每周": return "OAuth 周"
+        default: return compactPeriod(name)
+        }
+    }
+
+    func feedsMenu(accountID: String?) -> Bool {
+        guard !paused, let accountID else { return false }
+        return id == accountID
     }
 
     func statusQuota(at now: Date) -> Quota? {
@@ -214,6 +283,7 @@ nonisolated struct Connections: Codable, Equatable, Sendable {
                 row.options.alias = nil
                 row.options.hiddenPeriods = []
                 row.options.order = []
+                row.options.menuPeriods = nil
             }
             result.append(row)
         }

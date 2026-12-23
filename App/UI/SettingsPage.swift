@@ -2,12 +2,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsPage: View {
+    private enum MenuChoice: Hashable {
+        case account(String), tokens, cost, off
+    }
+
     @Environment(AppModel.self) private var app
     @State private var showsNotices = false
 
     var body: some View {
         @Bindable var app = app
         @Bindable var updates = app.updates
+        let activeConnections = app.connections.filter { !$0.paused }
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.inset) {
                 group("菜单栏") {
@@ -15,10 +20,13 @@ struct SettingsPage: View {
                         MenuPreview().frame(maxWidth: 360)
                         Spacer()
                         Button("恢复默认") {
-                            app.preferences.restoreBar()
+                            let defaultID =
+                                activeConnections.first(where: { $0.id == "codex" })?.id
+                                ?? activeConnections.first?.id
+                            app.preferences.restoreBar(defaultAccountID: defaultID)
                             if !app.accounts.loadFailed { app.accounts.display.quotaStyle = .bars }
                         }
-                        .help("恢复黑猫、Codex 周剩余、网络上下行和分段条样式")
+                        .help("恢复黑猫、默认服务额度、网络上下行和分段条样式")
                     }.padding(.vertical, Layout.medium)
                     if app.compactedBySystem {
                         Label("菜单栏空间不足，部分读数已收起。按住 ⌘ 拖动黑猫可调整位置。", systemImage: "menubar.rectangle")
@@ -27,25 +35,53 @@ struct SettingsPage: View {
                     Divider()
                     HStack {
                         icon("gauge.with.dots.needle.67percent")
-                        Text("常驻用量")
+                        Text("菜单栏主读数")
                         Spacer()
-                        Picker("常驻用量", selection: $app.preferences.menuMode) {
-                            ForEach(MenuMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                        Picker("菜单栏主读数", selection: menuChoiceBinding) {
+                            ForEach(activeConnections) { row in
+                                Text(row.title).tag(MenuChoice.account(row.id))
+                            }
+                            if let activeID = app.preferences.activeMenuAccountID,
+                                !activeConnections.contains(where: { $0.id == activeID })
+                            {
+                                Text(activeID == "codex" ? "Codex" : activeID).tag(MenuChoice.account(activeID))
+                            }
+                            if !activeConnections.isEmpty || app.preferences.activeMenuAccountID != nil {
+                                Divider()
+                            }
+                            Text("今日 Token").tag(MenuChoice.tokens)
+                            Text("今日估算费用").tag(MenuChoice.cost)
+                            Divider()
+                            Text("不显示").tag(MenuChoice.off)
                         }
                         .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
                     }.frame(minHeight: 46).disabled(app.preferences.iconOnly)
                     Divider().padding(.leading, 28)
+                    HStack {
+                        icon("app.badge")
+                        SwitchRow("显示服务图标", isOn: $app.preferences.showMenuIcon)
+                    }
+                    .frame(minHeight: 46)
+                    .disabled(app.preferences.iconOnly || app.preferences.menuMode != .account)
+                    .help("在菜单栏读数前显示对应服务的图标")
+                    Divider().padding(.leading, 28)
+                    HStack {
+                        icon("arrow.left.and.right")
+                        Text("菜单栏间距")
+                        Spacer()
+                        Segments(values: MenuSpacing.allCases, selection: $app.preferences.menuSpacing, height: 30) {
+                            tier in
+                            Text(tier.rawValue)
+                        }
+                        .frame(width: 180)
+                    }
+                    .frame(minHeight: 46)
+                    .disabled(app.preferences.iconOnly)
+                    .help("调整菜单栏图标、读数和系统采样之间的空隙")
+                    Divider().padding(.leading, 28)
                     destination("系统采样", detail: metricDescription, symbol: "waveform.path.ecg") {
                         app.showSystemSettings = true
                     }
-                    Divider().padding(.leading, 28)
-                    HStack {
-                        icon("chart.bar")
-                        Text("额度样式")
-                        Spacer()
-                        quotaStyles
-                    }.frame(minHeight: 46)
-                        .help("用于菜单栏弹层和额度页")
                     Divider().padding(.leading, 28)
                     HStack {
                         icon("menubar.rectangle")
@@ -58,9 +94,10 @@ struct SettingsPage: View {
                     }.frame(minHeight: 46).help("关闭主窗口后仍保留 Dock 图标")
                 }
                 group("数据与额度") {
-                    destination("本机用量", detail: scanDescription) { app.showUsageSources = true }
-                    Divider()
+                    destination("本机用量", detail: scanDescription, symbol: "folder") { app.showUsageSources = true }
+                    Divider().padding(.leading, 28)
                     HStack {
+                        icon("arrow.clockwise")
                         Text("联网额度刷新")
                         Spacer()
                         Picker("联网额度刷新", selection: $app.quotaInterval) {
@@ -72,10 +109,25 @@ struct SettingsPage: View {
                                 Text("每 \(app.quotaInterval) 分钟（原设置）").tag(app.quotaInterval)
                             }
                             Text("手动").tag(0)
-                        }.labelsHidden().fixedSize()
-                    }.frame(minHeight: 46).help("仅定时查询菜单栏常驻额度。打开弹层或额度页时按需查询，1 分钟内复用缓存。手动模式不自动查询。")
-                    Divider()
-                    destination("额度显示", detail: "账户与周期") {
+                        }
+                        .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
+                    }.frame(minHeight: 46).help("仅定时查询菜单栏常驻服务额度。打开弹层或额度页时按需查询，1 分钟内复用缓存。手动模式不自动查询。")
+                    Divider().padding(.leading, 28)
+                    HStack {
+                        icon("chart.bar")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("额度样式")
+                            Text("用于额度页和弹层")
+                                .font(Layout.detail)
+                                .foregroundStyle(Color(.muted))
+                        }
+                        Spacer()
+                        quotaStyles
+                    }.frame(minHeight: 54)
+                    Divider().padding(.leading, 28)
+                    destination(
+                        "额度显示", detail: "账户与周期", symbol: "gauge.with.dots.needle.67percent", trailing: "arrow.up.right"
+                    ) {
                         app.selectedAccount = nil
                         app.page = .limits
                     }
@@ -85,16 +137,24 @@ struct SettingsPage: View {
                         Image(.nekoCat).renderingMode(.template).accessibilityHidden(true)
                         Text("Neko").font(Layout.heading)
                         Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                            .font(Layout.detail).foregroundStyle(Color(.muted))
+                            .font(Layout.detail).monospacedDigit().foregroundStyle(Color(.muted))
                         Spacer()
                         if updates.available {
                             if let checked = updates.lastCheck {
                                 Text("上次检查 " + Format.observed(checked, now: app.now))
-                                    .font(Layout.detail).foregroundStyle(Color(.muted))
+                                    .font(Layout.detail).monospacedDigit().foregroundStyle(Color(.muted))
                             }
-                            Button(updates.checkTitle, systemImage: "arrow.clockwise") { updates.check() }
-                                .buttonStyle(.borderless).labelStyle(.iconOnly).help(updates.checkTitle)
-                                .disabled(!updates.canCheck)
+                            Button {
+                                updates.check()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressFeedback())
+                            .accessibilityLabel(updates.checkTitle)
+                            .help(updates.checkTitle)
+                            .disabled(!updates.canCheck)
                         } else {
                             Text("开发版不检查更新").font(Layout.detail).foregroundStyle(Color(.muted))
                         }
@@ -117,6 +177,7 @@ struct SettingsPage: View {
             }
             .frame(maxWidth: Layout.maxDetail).padding(Layout.inset).frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize)
         .sheet(isPresented: $showsNotices) {
             VStack(alignment: .leading, spacing: Layout.regular) {
@@ -128,6 +189,7 @@ struct SettingsPage: View {
                         Text(text).font(.callout.monospaced()).textSelection(.enabled)
                     }
                 }
+                .scrollIndicators(.never)
                 HStack {
                     Spacer(); Button("完成") { showsNotices = false }.keyboardShortcut(.defaultAction)
                 }
@@ -135,10 +197,33 @@ struct SettingsPage: View {
         }
     }
 
+    private var menuChoiceBinding: Binding<MenuChoice> {
+        Binding(
+            get: {
+                switch app.preferences.menuMode {
+                case .account:
+                    guard let id = app.preferences.menuAccountID else { return .off }
+                    return .account(id)
+                case .tokens: return .tokens
+                case .cost: return .cost
+                case .off: return .off
+                }
+            },
+            set: { choice in
+                switch choice {
+                case .account(let id): app.preferences.setMenuAccount(id)
+                case .tokens: app.preferences.setMenuMode(.tokens)
+                case .cost: app.preferences.setMenuMode(.cost)
+                case .off: app.preferences.setMenuAccount(nil)
+                }
+            }
+        )
+    }
+
     private var metricDescription: String {
         let settings = app.preferences
         if !settings.enabled { return "已关闭" }
-        if settings.iconOnly || settings.bar.isEmpty { return "选择读数与顺序" }
+        if settings.iconOnly || settings.bar.isEmpty { return "选择显示的读数" }
         return settings.bar.map { $0 == .network ? "网络上下行" : $0.title }.joined(separator: "、")
     }
 
@@ -159,9 +244,13 @@ struct SettingsPage: View {
                     switch style {
                     case .bars: QuotaTrack(ratio: 0.68).frame(width: 44, height: 9)
                     case .ring:
-                        Circle().trim(from: 0, to: 0.68)
-                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90)).frame(width: 14, height: 14)
+                        ZStack {
+                            Circle().stroke(Color.accentColor.opacity(0.22), lineWidth: 2.5)
+                            Circle().trim(from: 0, to: 0.68)
+                                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                        }
+                        .frame(width: 14, height: 14)
                     case .number: Text("68%").font(Layout.value)
                     case nil: EmptyView()
                     }
@@ -193,16 +282,17 @@ struct SettingsPage: View {
         Image(systemName: name).frame(width: Layout.symbol).foregroundStyle(Color(.muted)).accessibilityHidden(true)
     }
 
-    private func destination(_ title: String, detail: String, symbol: String? = nil, open: @escaping () -> Void)
-        -> some View
-    {
+    private func destination(
+        _ title: String, detail: String, symbol: String? = nil, trailing: String = "chevron.right",
+        open: @escaping () -> Void
+    ) -> some View {
         Button(action: open) {
             HStack(spacing: Layout.small) {
                 if let symbol { icon(symbol) }
                 Text(title)
                 Spacer()
-                Text(detail).foregroundStyle(Color(.muted))
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Color(.muted))
+                Text(detail).monospacedDigit().foregroundStyle(Color(.muted))
+                Image(systemName: trailing).font(.caption).foregroundStyle(Color(.muted))
             }
             .padding(.horizontal, Layout.medium)
             .frame(minHeight: 38).contentShape(Rectangle())
@@ -218,74 +308,69 @@ struct MonitorSettings: View {
 
     var body: some View {
         @Bindable var app = app
-        VStack(alignment: .leading, spacing: Layout.large) {
-            HStack {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Layout.large) {
                 Text("系统采样与显示").font(Layout.heading)
+                MenuPreview()
+                    .opacity(app.preferences.enabled ? 1 : 0.45)
+                Surface(inset: Layout.medium) {
+                    VStack(alignment: .leading, spacing: Layout.medium) {
+                        VStack(alignment: .leading, spacing: Layout.tiny) {
+                            SwitchRow("启用系统采样", isOn: $app.preferences.enabled)
+                            Text("仅读取整机 CPU、内存和物理网络接口。最近 60 秒的读数保留在内存中，关闭后停止采样。")
+                                .font(Layout.detail).foregroundStyle(Color(.muted))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Divider()
+                        SwitchRow("缩短菜单栏速率单位", isOn: $app.preferences.compact)
+                            .disabled(
+                                !app.preferences.enabled || !app.preferences.bar.contains(.network)
+                                    || app.preferences.iconOnly)
+                    }
+                }
+                HStack(alignment: .top, spacing: Layout.large) {
+                    metrics("菜单栏", selection: $app.preferences.bar).disabled(app.preferences.iconOnly)
+                    metrics("弹层", selection: $app.preferences.panel)
+                }.disabled(!app.preferences.enabled)
+                if app.preferences.iconOnly {
+                    Text("菜单栏当前仅显示黑猫。在设置里关闭“仅显示图标”可恢复常驻读数。")
+                        .font(Layout.detail).foregroundStyle(Color(.muted))
+                }
+            }
+            .padding(Layout.section)
+            Divider()
+            HStack {
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
             }
-            SwitchRow("启用系统采样", isOn: $app.preferences.enabled)
-            Text("仅读取整机 CPU、内存和物理网络接口。最近 60 秒的读数保留在内存中，关闭后停止采样。")
-                .font(Layout.detail).foregroundStyle(Color(.muted))
-            MenuPreview()
-            HStack(alignment: .top, spacing: Layout.large) {
-                metrics("菜单栏", selection: $app.preferences.bar).disabled(app.preferences.iconOnly)
-                metrics("弹层", selection: $app.preferences.panel)
-            }.disabled(!app.preferences.enabled)
-            if app.preferences.iconOnly {
-                Text("菜单栏当前仅显示黑猫。在设置里关闭“仅显示图标”可恢复常驻读数。")
-                    .font(Layout.detail).foregroundStyle(Color(.muted))
-            }
-            SwitchRow("缩短菜单栏速率单位", isOn: $app.preferences.compact)
-                .disabled(
-                    !app.preferences.enabled || !app.preferences.bar.contains(.network) || app.preferences.iconOnly)
+            .padding(.horizontal, Layout.section)
+            .padding(.vertical, Layout.regular)
         }
-        .padding(Layout.section).frame(width: 530)
+        .frame(width: 530)
         .background(Color(.canvas))
     }
 
     private func metrics(_ title: String, selection: Binding<[SystemMetric]>) -> some View {
-        let ordered = selection.wrappedValue
-        let all = ordered + SystemMetric.allCases.filter { !ordered.contains($0) }
-        return VStack(alignment: .leading, spacing: Layout.small) {
+        VStack(alignment: .leading, spacing: Layout.small) {
             Text(title).font(Layout.label).foregroundStyle(Color(.muted))
             Surface(inset: Layout.medium) {
-                VStack(spacing: Layout.medium) {
-                    ForEach(all, id: \.self) { metric in
-                        HStack(spacing: Layout.small) {
-                            Toggle(
-                                metric.title,
-                                isOn: Binding(
-                                    get: { selection.wrappedValue.contains(metric) },
-                                    set: { enabled in
-                                        if enabled {
-                                            selection.wrappedValue.append(metric)
-                                        } else {
-                                            selection.wrappedValue.removeAll { $0 == metric }
-                                        }
+                VStack(alignment: .leading, spacing: Layout.medium) {
+                    ForEach(SystemMetric.allCases, id: \.self) { metric in
+                        Toggle(
+                            metric.title,
+                            isOn: Binding(
+                                get: { selection.wrappedValue.contains(metric) },
+                                set: { enabled in
+                                    let current = Set(selection.wrappedValue)
+                                    selection.wrappedValue = SystemMetric.allCases.filter { item in
+                                        item == metric ? enabled : current.contains(item)
                                     }
-                                )
-                            )
-                            .toggleStyle(.checkbox)
-                            .accessibilityLabel(title + "显示" + metric.title)
-                            Spacer()
-                            if let index = ordered.firstIndex(of: metric) {
-                                ForEach([-1, 1], id: \.self) { step in
-                                    let up = step < 0
-                                    let name = (up ? "上移" : "下移") + metric.title
-                                    Button(name, systemImage: up ? "chevron.up" : "chevron.down") {
-                                        var values = selection.wrappedValue
-                                        guard let current = values.firstIndex(of: metric),
-                                            values.indices.contains(current + step)
-                                        else { return }
-                                        values.swapAt(current, current + step)
-                                        selection.wrappedValue = values
-                                    }
-                                    .disabled(!ordered.indices.contains(index + step))
-                                    .buttonStyle(.borderless).labelStyle(.iconOnly).help(name)
                                 }
-                            }
-                        }.frame(minHeight: Layout.section)
+                            )
+                        )
+                        .toggleStyle(.checkbox)
+                        .accessibilityLabel(title + "显示" + metric.title)
+                        .frame(minHeight: Layout.section, alignment: .leading)
                     }
                 }
             }
@@ -337,11 +422,12 @@ struct UsageSources: View {
             HStack {
                 Text("本机用量").font(Layout.heading)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
-            }.padding(Layout.large)
+            }
+            .padding(.horizontal, Layout.large)
+            .padding(.vertical, Layout.regular)
             Form {
                 Section {
-                    Picker("本地刷新", selection: $app.interval) {
+                    Picker("本机刷新", selection: $app.interval) {
                         Text("智能刷新").tag(-1)
                         Text("每分钟").tag(1)
                         Text("每 5 分钟").tag(5)
@@ -354,21 +440,20 @@ struct UsageSources: View {
                     }
                     HStack {
                         ScanStatus()
-                        Button("刷新本地用量") { app.refresh() }.disabled(app.isScanning)
+                        Button("刷新本机用量") { app.refresh() }.disabled(app.isScanning)
                     }
                 }
-                if app.page == .settings { cursorImport }
                 Section {
                     ForEach(orderedAgents) { agent in
                         let source = app.snapshot.sources[agent] ?? SourceStatus()
                         let count =
                             source.files > 0 ? "\(source.files.formatted()) 个文件" : (app.isScanning ? "正在查找…" : "未找到记录")
-                        let detail = source.issue ?? source.latest.map { "最近活动  " + Format.observed($0, now: app.now) }
+                        let detail = source.issue ?? source.latest.map { "最近活动 " + Format.observed($0, now: app.now) }
                         LabeledContent {
                             VStack(alignment: .trailing, spacing: Layout.tiny) {
-                                if source.accessible { Text(count) }
+                                if source.accessible { Text(count).monospacedDigit() }
                                 if let detail {
-                                    Text(detail).font(.caption)
+                                    Text(detail).font(.caption).monospacedDigit()
                                         .foregroundStyle(source.incomplete ? Color(.inkClay) : Color(.muted))
                                 }
                             }
@@ -392,26 +477,60 @@ struct UsageSources: View {
                     if let duration = app.lastScan {
                         Text(
                             "上次扫描用时 \(duration.formatted(.units(allowed: [.seconds], width: .narrow, fractionalPart: .show(length: 2))))"
-                        ).foregroundStyle(Color(.muted))
+                        ).monospacedDigit().foregroundStyle(Color(.muted))
                     }
                 } header: {
-                    Text("本地数据来源")
+                    Text("本机数据来源")
                 } footer: {
                     Text("仅在本机统计。索引不保存对话正文、文件路径或登录凭证。")
                 }
 
-                if app.page != .settings { cursorImport }
+                cursorImport
 
                 Section("统计口径") {
                     Text("总 Token = 非缓存输入 + 普通输出 + 缓存读取 + 缓存写入 + 推理。推理已从输出中扣除。")
-                    Text("费用优先采用日志中记录的美元金额，否则按内置公开单价估算。未定价的请求只计 Token。订阅费用和服务商账单请以官方记录为准。")
-                    LabeledContent("内置价目表", value: RateCard.revision)
+                    Text("费用优先采用日志中记录的美元金额，否则优先按远程动态价目表（OpenRouter 与 models.dev）估算，离线时回退内置公开单价。订阅费用和服务商账单请以官方记录为准。")
+                    LabeledContent("模型价目表") {
+                        HStack(spacing: Layout.medium) {
+                            if let catalog = app.pricingCatalog {
+                                Text("远程 · \(catalog.entries.count) 个模型 · \(Format.clock(catalog.fetchedAt))")
+                                    .foregroundStyle(Color(.muted)).monospacedDigit()
+                            } else {
+                                Text("内置兜底 · \(RateCard.builtinRevision)")
+                                    .foregroundStyle(Color(.muted)).monospacedDigit()
+                            }
+                            Button(app.isSyncingPricing ? "更新中…" : "更新价目表") {
+                                app.syncPricingCatalog(force: true)
+                            }
+                            .disabled(app.isSyncingPricing)
+                        }
+                    }
+                    if let syncError = app.pricingSyncError {
+                        Text(syncError).font(Layout.detail).foregroundStyle(Color(.muted))
+                    }
                     Text("按本机时区归日，优先使用响应时间。仅有会话累计值的来源按最后活动日显示，未提供费用时不推算长上下文单价。")
                 }
             }.formStyle(.grouped)
-        }.frame(width: 610, height: 498)
+                .scrollIndicators(.never)
+            Divider()
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, Layout.large)
+            .padding(.vertical, Layout.regular)
+        }.frame(width: 610, height: 520)
             .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .json]) { result in
-                guard case let .success(url) = result else { importStatus = "无法打开文件，请重新选择。"; return }
+                let url: URL
+                switch result {
+                case .success(let selected):
+                    url = selected
+                case .failure(let error):
+                    if (error as? CocoaError)?.code == .userCancelled { return }
+                    importStatus = "无法打开文件，请重新选择。"
+                    return
+                }
+                importStatus = nil
                 reading = true
                 Task {
                     let scoped = url.startAccessingSecurityScopedResource()
@@ -422,7 +541,7 @@ struct UsageSources: View {
                     do {
                         let count = try await app.importCursor(url)
                         if app.scanError != nil || app.snapshot.sources[.cursor]?.incomplete == true {
-                            importStatus = "已保存导入文件，但未能完整更新索引。请检查来源后刷新本地用量。"
+                            importStatus = "已保存导入文件，但未能完整更新索引。请检查来源后刷新本机用量。"
                         } else {
                             importStatus = "已读取 \(count.formatted()) 条用量，重复记录只统计一次。"
                         }

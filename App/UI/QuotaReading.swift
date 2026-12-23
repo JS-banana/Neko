@@ -71,6 +71,7 @@ struct QuotaTitle: View {
     let row: Connection
     var chevron = true
     var compact = false
+    var selected = false
 
     var body: some View {
         HStack(spacing: Layout.small) {
@@ -98,7 +99,7 @@ struct QuotaTitle: View {
             }
             if chevron {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Color(.muted)).accessibilityHidden(true)
+                    .foregroundStyle(selected ? Color.accentColor : Color(.muted)).accessibilityHidden(true)
             }
             if let alias = row.alias {
                 Text(alias).font(Layout.detail).foregroundStyle(Color(.muted))
@@ -129,6 +130,8 @@ struct AccountSummary: View {
     let now: Date
     var showHeader = true
     var compact = false
+    var selected = false
+    var inMenuBar = false
     var error: String?
     var busy = false
     @State private var progress = false
@@ -137,9 +140,16 @@ struct AccountSummary: View {
         VStack(alignment: .leading, spacing: compact ? Layout.small : Layout.medium) {
             if showHeader {
                 HStack(spacing: Layout.small) {
-                    QuotaTitle(row: row, chevron: !compact, compact: compact).layoutPriority(1)
+                    QuotaTitle(row: row, chevron: !compact, compact: compact, selected: selected).layoutPriority(1)
                     Spacer(minLength: 0)
                     if progress { ProgressView().controlSize(.small) }
+                    if !compact && inMenuBar {
+                        Image(systemName: "menubar.rectangle")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .help("正在顶部菜单栏显示")
+                            .accessibilityLabel("正在顶部菜单栏显示")
+                    }
                     if compact, let error {
                         Image(systemName: "network.slash")
                             .foregroundStyle(Color(.muted)).help(error).accessibilityLabel(error)
@@ -150,7 +160,7 @@ struct AccountSummary: View {
                                 .accessibilityLabel("上次观测")
                         }
                         Text(Format.age(quota.observed, now: now)).font(Layout.detail)
-                            .foregroundStyle(Color(.muted)).lineLimit(1)
+                            .monospacedDigit().foregroundStyle(Color(.muted)).lineLimit(1)
                     }
                 }
             } else if progress {
@@ -184,7 +194,11 @@ struct AccountSummary: View {
                             .accessibilityLabel("\(balance.currency) \(balance.total.formatted())")
                     }
                 }
-                if let label = quota.balanceLabel { LabeledContent("余额", value: label) }
+                if let label = quota.balanceLabel {
+                    LabeledContent("余额") {
+                        Text(label).monospacedDigit()
+                    }
+                }
                 if windows.isEmpty && allowances.isEmpty && quota.balances.isEmpty && quota.balanceLabel == nil {
                     note("额度已过期，等待更新", symbol: "clock")
                 } else if !compact && (quota.isStale(at: now) || row.conflict) {
@@ -204,7 +218,7 @@ struct AccountSummary: View {
                     note(row.canQuery ? "连接后查询额度" : "等待本机快照", symbol: "clock")
                 }
             }
-            if !compact, let error {
+            if !compact, let error, !(row.quota == nil && busy) {
                 Label(error, systemImage: "network.slash")
                     .font(Layout.detail).foregroundStyle(Color(.muted))
                     .fixedSize(horizontal: false, vertical: true)
@@ -262,6 +276,7 @@ private struct WindowReading: View {
                             ring
                         }
                         HStack(spacing: Layout.tiny) {
+                            warningIcon
                             Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
                             number
                         }.fixedSize()
@@ -274,12 +289,13 @@ private struct WindowReading: View {
                         Text(window.name).font(Layout.label)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             .frame(minWidth: 44, alignment: .leading)
-                        if style == .bars { track.frame(height: 8).transition(.opacity) } else { Spacer(minLength: 0) }
+                        if style == .bars { track.frame(height: 8) } else { Spacer(minLength: 0) }
                     }
                     HStack(spacing: 0) {
                         resetTime
                         Spacer(minLength: Layout.tiny)
                         ring
+                        warningIcon.padding(.trailing, Layout.tiny)
                         Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted)).padding(.trailing, Layout.small)
                         number
                     }
@@ -291,12 +307,26 @@ private struct WindowReading: View {
         .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : warning != nil ? "，额度偏低" : ""))
     }
 
+    @ViewBuilder private var warningIcon: some View {
+        if window.remaining < 5 {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(.inkCritical))
+                .accessibilityHidden(true)
+        } else if window.remaining < 15 {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(.inkLow))
+                .accessibilityHidden(true)
+        }
+    }
+
     private var number: some View {
         Text(percent).font(Layout.value).frame(minWidth: 40, alignment: .trailing)
             .foregroundStyle(
                 window.remaining < 5
                     ? Color(.inkCritical)
-                    : warning != nil && (compact || style == .number) ? Color(.inkLow) : Color.primary
+                    : warning != nil ? Color(.inkLow) : Color.primary
             )
             .monospacedDigit().lineLimit(1).minimumScaleFactor(0.74)
             .contentTransition(.identity)
@@ -328,6 +358,7 @@ private struct WindowReading: View {
 // The slot widens before the ring becomes visible. Reversing the same
 // animation fades it out first, even when clicks interrupt each other.
 private struct QuotaRing: View, Animatable {
+    @Environment(\.colorSchemeContrast) private var contrast
     var progress: CGFloat
     var ratio: Double
     let size: CGFloat
@@ -340,8 +371,9 @@ private struct QuotaRing: View, Animatable {
     var body: some View {
         let stroke = max(2, size / 10)
         let width = (size + Layout.medium) * min(1, progress * 1.4)
+        let trackOpacity = contrast == .increased ? 0.32 : (ratio == 0 ? 0.24 : 0.20)
         ZStack {
-            Circle().stroke(tint.opacity(0.15), lineWidth: stroke)
+            Circle().stroke(tint.opacity(trackOpacity), lineWidth: stroke)
             Circle().trim(from: 0, to: ratio).stroke(
                 tint,
                 style: StrokeStyle(lineWidth: stroke, lineCap: .round)
@@ -355,6 +387,7 @@ private struct QuotaRing: View, Animatable {
 }
 
 struct QuotaTrack: View, Animatable {
+    @Environment(\.colorSchemeContrast) private var contrast
     var ratio: Double
     var warning: Color?
     var animatableData: Double {
@@ -363,6 +396,7 @@ struct QuotaTrack: View, Animatable {
     }
 
     var body: some View {
+        let trackOpacity = contrast == .increased ? 0.32 : (ratio == 0 && warning != nil ? 0.24 : 0.20)
         Canvas { context, size in
             let segments = max(1, Int(size.width / 6))
             let step = size.width / CGFloat(segments)
@@ -372,7 +406,7 @@ struct QuotaTrack: View, Animatable {
                 path.addRoundedRect(in: rect, cornerSize: CGSize(width: 2, height: 2))
             }
             let tint = warning ?? Color.accentColor
-            context.fill(path, with: .color(tint.opacity(0.15)))
+            context.fill(path, with: .color(tint.opacity(trackOpacity)))
             let end = CGPoint(x: size.width * ratio, y: 0)
             context.clip(to: Path(CGRect(x: 0, y: 0, width: end.x, height: size.height)))
             context.fill(

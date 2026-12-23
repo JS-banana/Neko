@@ -36,22 +36,25 @@ struct SystemPage: View {
         } else if app.preferences.enabled {
             GeometryReader { geometry in
                 let compact = geometry.size.height < 650
-                let plotHeight: CGFloat = compact ? 72 : 102
+                let plotHeight: CGFloat = compact ? 64 : 96
+                let cardInset: CGFloat = compact ? Layout.large : Layout.section
                 ScrollView {
-                    VStack(spacing: compact ? Layout.large : 36) {
-                        HStack(alignment: .top, spacing: Layout.section) {
-                            processor(plotHeight)
-                            Divider()
-                            memory(plotHeight)
+                    VStack(spacing: compact ? Layout.regular : Layout.section) {
+                        Surface(inset: cardInset) {
+                            HStack(alignment: .top, spacing: Layout.section) {
+                                processor(plotHeight)
+                                Divider()
+                                memory(plotHeight)
+                            }
                         }
-                        network(plotHeight + Layout.section)
+                        network(plotHeight + Layout.medium, inset: cardInset)
                     }
                     .frame(maxWidth: Layout.maxDetail)
                     .padding(.horizontal, Layout.inset)
-                    .padding(.vertical, compact ? Layout.medium : Layout.inset)
-                    .padding(.top, compact ? 0 : Layout.small)
+                    .padding(.vertical, compact ? Layout.regular : Layout.inset)
                     .frame(maxWidth: .infinity)
                 }
+                .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
             }
         } else {
@@ -98,13 +101,13 @@ struct SystemPage: View {
             }
             HStack(alignment: .lastTextBaseline) {
                 if let bytes = app.monitor.latest?.memory {
-                    reading(Format.gigabytes(bytes), unit: "GB")
+                    reading(Format.gigabytes(bytes), unit: "GB", prefix: "已用 ")
                 } else {
                     Text("采样中").font(Layout.stat)
                 }
                 Spacer(minLength: Layout.tiny)
                 Text("共 \(Format.gigabytes(app.monitor.totalMemory)) GB")
-                    .font(Layout.detail).foregroundStyle(Color(.muted))
+                    .font(Layout.detail).monospacedDigit().foregroundStyle(Color(.muted))
             }.frame(height: 54)
             graph(.memory, height: plotHeight)
         }
@@ -112,9 +115,9 @@ struct SystemPage: View {
         .help("已用为应用内存（扣除可清除页）、联动内存和压缩器实际占用之和，不含文件缓存。压力来自系统。")
     }
 
-    private func network(_ plotHeight: CGFloat) -> some View {
+    private func network(_ plotHeight: CGFloat, inset: CGFloat) -> some View {
         let sample = app.monitor.statusSample
-        return Surface(inset: Layout.section) {
+        return Surface(inset: inset) {
             VStack(alignment: .leading, spacing: Layout.large) {
                 HStack {
                     title(.network)
@@ -128,8 +131,12 @@ struct SystemPage: View {
                         speed(up, upload: true)
                     }
                 } else {
-                    Text(sample?.offline == true ? "没有活动的网络接口" : "正在采样网络流量…")
-                        .foregroundStyle(Color(.muted)).frame(height: 34)
+                    Text(
+                        sample?.offline == true
+                            ? "没有活动的网络接口"
+                            : (app.monitor.hasShownNetwork ? "正在恢复网速读数…" : "正在采样网络流量…")
+                    )
+                    .foregroundStyle(Color(.muted)).frame(height: 34)
                 }
                 graph(.network, height: plotHeight)
             }
@@ -144,14 +151,14 @@ struct SystemPage: View {
         }.accessibilityAddTraits(.isHeader)
     }
 
-    private func reading(_ string: String, unit: String) -> some View {
-        HStack(alignment: .lastTextBaseline, spacing: Layout.small) {
+    private func reading(_ string: String, unit: String, prefix: String = "") -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: unit == "%" ? 2 : Layout.small) {
             Text(string).font(Layout.reading)
             Text(unit).font(Layout.heroUnit)
         }
         .lineLimit(1).minimumScaleFactor(0.65)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(string + (unit == "%" ? "%" : " " + unit))
+        .accessibilityLabel(prefix + string + (unit == "%" ? "%" : " " + unit))
     }
 
     private func speed(_ number: Double, upload: Bool) -> some View {
@@ -230,7 +237,7 @@ struct SystemGraph: View {
                 GeometryReader { proxy in
                     let y = 1.5 + (proxy.size.height - 3) * (1 - min(1, fraction))
                     ZStack {
-                        if pressure == .critical && !reduceMotion { PressureHalo() }
+                        if !compact && pressure == .critical && !reduceMotion { PressureHalo() }
                         Circle().fill(Color(pressure.tint)).frame(width: 5, height: 5)
                     }
                     .position(x: proxy.size.width - 5, y: y)
@@ -270,7 +277,7 @@ private struct PressureHalo: View {
             .frame(width: 11, height: 11)
             .opacity(bright ? 0.32 : 0.06)
             .onAppear {
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { bright = true }
+                withAnimation(Layout.pulse.repeatForever(autoreverses: true)) { bright = true }
             }
     }
 }

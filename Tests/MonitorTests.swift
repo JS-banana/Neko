@@ -9,10 +9,20 @@ struct MonitorTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(MonitorPreferences.load(defaults) == MonitorPreferences())
-        for legacy in [MenuMode.tokens, .cost, .limits] {
-            defaults.set(legacy.rawValue, forKey: "menuMode")
+        defaults.set("Codex 每周剩余", forKey: "menuMode")
+        let codexLegacy = MonitorPreferences.load(defaults)
+        #expect(codexLegacy.menuMode == .account && codexLegacy.activeMenuAccountID == "codex")
+        #expect(codexLegacy.bar == [.network])
+        for (raw, expected) in [
+            ("今日 Token", MenuMode.tokens),
+            ("今日估算费用", MenuMode.cost),
+            ("最低剩余额度", MenuMode.off),
+            ("不显示用量", MenuMode.off),
+        ] {
+            defaults.set(raw, forKey: "menuMode")
             let result = MonitorPreferences.load(defaults)
-            #expect(result.menuMode == legacy)
+            #expect(result.menuMode == expected)
+            #expect(result.activeMenuAccountID == nil)
             #expect(result.bar.isEmpty)
         }
         defaults.set("仅图标", forKey: "menuMode")
@@ -26,13 +36,41 @@ struct MonitorTests {
         defaults.set(try JSONEncoder().encode(icon), forKey: MonitorPreferences.key)
         let restored = MonitorPreferences.load(defaults)
         #expect(restored.panel == [.memory, .cpu] && restored.bar == [.network, .cpu])
+
+        let legacyJSON =
+            #"{"enabled":true,"menuMode":"Codex 每周剩余","iconOnly":false,"compact":false,"bar":["network"],"panel":["cpu"]}"#
+        let decodedLegacy = try JSONDecoder().decode(MonitorPreferences.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.menuMode == .account && decodedLegacy.activeMenuAccountID == "codex")
+
+        let retiredJSON =
+            #"{"enabled":true,"menuMode":"最低剩余额度","iconOnly":false,"compact":false,"bar":[],"panel":["cpu"]}"#
+        let decodedRetired = try JSONDecoder().decode(MonitorPreferences.self, from: Data(retiredJSON.utf8))
+        #expect(decodedRetired.menuMode == .off && decodedRetired.activeMenuAccountID == nil)
+
+        var agy = MonitorPreferences()
+        agy.setMenuAccount("agy")
+        agy.showMenuIcon = true
+        agy.menuSpacing = .relaxed
+        let agyDecoded = try JSONDecoder().decode(MonitorPreferences.self, from: try JSONEncoder().encode(agy))
+        #expect(agyDecoded.menuMode == .account && agyDecoded.activeMenuAccountID == "agy")
+        #expect(agyDecoded.showMenuIcon && agyDecoded.menuSpacing == .relaxed)
+        agy.restoreBar(defaultAccountID: "codex")
+        #expect(!agy.showMenuIcon && agy.menuSpacing == .standard)
+        agy.setMenuMode(.tokens)
+        #expect(agy.activeMenuAccountID == nil)
+        agy.setMenuAccount(nil)
+        #expect(agy.menuMode == .off && agy.menuAccountID == nil)
+
+        for tier in MenuSpacing.allCases {
+            #expect(tier.iconGap < tier.pairGap && tier.pairGap < tier.sectionGap)
+        }
     }
 
     @Test func missingMenuDataReclaimsSpaceWithoutStoppingSampling() {
         let settings = MonitorPreferences()
-        var layout = StatusLayout(settings, available: 100, hasHeadline: false)
+        var layout = StatusLayout(settings, available: 100, headline: StatusHeadline.none)
         #expect(layout.mode == .off && layout.metrics == [.network])
-        #expect(layout.width + StatusLayout.padding == 95)
+        #expect(layout.width + StatusLayout.padding == 99)
         let sample = SystemSample(time: 1, memory: 256)
         #expect(MenuReading(.network, sample: sample) == nil)
         #expect(settings.demand(detail: false, popover: false, asleep: false)?.seconds == 2)
@@ -92,16 +130,38 @@ struct MonitorTests {
     @Test func statusLayoutReservesStableSpaceAndAlwaysKeepsTheCat() {
         var preferences = MonitorPreferences()
         let normal = StatusLayout(preferences)
-        #expect(normal.width + StatusLayout.padding == 150)
-        #expect(!normal.shortUnits && normal.mode == .week && normal.metrics == [.network])
-        let tighter = StatusLayout(preferences, available: normal.width + StatusLayout.padding - 1)
-        #expect(tighter.shortUnits && tighter.metrics == [.network])
+        #expect(normal.width + StatusLayout.padding == 164)
+        #expect(normal.spacing == .standard && !normal.shortUnits && normal.mode == .account)
+        #expect(normal.metrics == [.network])
+        let compressed = StatusLayout(preferences, available: normal.width + StatusLayout.padding - 1)
+        #expect(compressed.spacing == .compact && !compressed.shortUnits && compressed.metrics == [.network])
+        let tighter = StatusLayout(preferences, available: compressed.width + StatusLayout.padding - 1)
+        #expect(tighter.spacing == .compact && tighter.shortUnits && tighter.metrics == [.network])
         let narrow = StatusLayout(preferences, available: tighter.width + StatusLayout.padding - 1)
-        #expect(narrow.metrics.isEmpty && narrow.mode == .week)
+        #expect(narrow.metrics.isEmpty && narrow.mode == .account)
         let icon = StatusLayout(preferences, available: 10)
         #expect(icon.metrics.isEmpty && icon.mode == .off && icon.width == 20)
         preferences.bar = [.cpu, .network, .memory]
-        #expect(StatusLayout(preferences, available: 135).metrics == [.cpu])
+        let shortHeadline = StatusHeadline.text("50", width: 50)
+        let wideHeadline = StatusHeadline.text("84", width: 84)
+        #expect(StatusLayout(preferences, available: 135, headline: shortHeadline).metrics == [.cpu])
+        #expect(StatusLayout(preferences, available: 162, headline: wideHeadline).metrics == [.cpu])
+        #expect(StatusLayout(preferences, available: 135, headline: wideHeadline).metrics.isEmpty)
+
+        var relaxed = MonitorPreferences()
+        relaxed.menuSpacing = .relaxed
+        let stacked = StatusHeadline.stacked(
+            icon: .agy,
+            top: StatusRow(label: "Gemini 5h", value: "52.3%"),
+            bottom: StatusRow(label: "Gemini 周", value: "55.7%"),
+            labelWidth: 50,
+            valueWidth: 32)
+        let relaxedLayout = StatusLayout(relaxed, headline: stacked)
+        #expect(relaxedLayout.spacing == .relaxed)
+        let squeezed = StatusLayout(
+            relaxed, available: relaxedLayout.width + StatusLayout.padding - 1, headline: stacked)
+        #expect(squeezed.spacing == .compact)
+        #expect(squeezed.headlineWidth < relaxedLayout.headlineWidth)
     }
 
     @Test func transientScreenGeometryCannotHideReadingsOrStopSampling() {
@@ -109,7 +169,7 @@ struct MonitorTests {
         let right = CGRect(x: -740, y: 968, width: 740, height: 32)
         let tight = CGRect(x: -738, y: 970, width: 28, height: 24)
         let space = StatusLayout.availableWidth(frame: tight, topRight: right)
-        let reduced = StatusLayout(settings, available: space, hasHeadline: false)
+        let reduced = StatusLayout(settings, available: space, headline: StatusHeadline.none)
         #expect(reduced.metrics.isEmpty && reduced.mode == .off)
         #expect(
             settings.demand(detail: false, popover: false, asleep: false)

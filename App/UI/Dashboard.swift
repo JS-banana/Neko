@@ -93,8 +93,8 @@ struct Dashboard: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openWindow) private var openWindow
     @Environment(\.nekoReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var exportFailed = false
-    @State private var chooseDates = false
 
     var body: some View {
         NavigationSplitView {
@@ -134,14 +134,6 @@ struct Dashboard: View {
                         }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        Button("自定日期", systemImage: "calendar") { chooseDates = true }
-                            .help("选择起止日期")
-                            .popover(isPresented: $chooseDates) {
-                                DateRangePicker(selection: app.report.selection, today: app.report.today) { dates in
-                                    app.selection.selectPeriod(.custom(dates))
-                                    chooseDates = false
-                                }
-                            }
                         Button("导出 CSV", systemImage: "square.and.arrow.up") { export() }
                             .disabled(
                                 app.isScanning || app.scanError != nil || app.snapshot.scannedAt == nil
@@ -165,6 +157,7 @@ struct Dashboard: View {
                 }
             }
         }
+        .scrollIndicators(.never)
         .onAppear { app.openWindow = openWindow }
         .sheet(isPresented: Bindable(app).showSystemSettings) { MonitorSettings().environment(app) }
         .sheet(isPresented: Bindable(app).showUsageSources) { UsageSources().environment(app) }
@@ -176,7 +169,9 @@ struct Dashboard: View {
     }
 
     @ViewBuilder private var usage: some View {
-        if app.snapshot.days.isEmpty && app.selection.client == nil {
+        if app.snapshot.days.isEmpty
+            && (app.selection.client == nil || app.scanError != nil || app.snapshot.incomplete || app.isScanning)
+        {
             empty
         } else {
             ScrollViewReader { reader in
@@ -185,6 +180,9 @@ struct Dashboard: View {
                         if app.snapshot.scannedAt == nil && app.isScanning {
                             ProgressView("正在整理本机历史，当前显示最近的记录。", value: app.scanProgress)
                         }
+                        if app.scanError != nil || app.snapshot.incomplete {
+                            scanIssueBanner
+                        }
                         Overview(report: app.report)
                     }
                     .frame(maxWidth: Layout.maxDetail)
@@ -192,6 +190,7 @@ struct Dashboard: View {
                     .frame(maxWidth: .infinity)
                     .id("summary")
                 }
+                .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .onChange(of: app.selection.period) {
                     reader.scrollTo("summary", anchor: .top)
@@ -204,6 +203,48 @@ struct Dashboard: View {
                 }
             }
         }
+    }
+
+    private var scanIssueBanner: some View {
+        let affected = Agent.allCases.filter { app.snapshot.sources[$0]?.incomplete == true }.map(\.title)
+        let message: String = {
+            if let error = app.scanError { return error }
+            if !affected.isEmpty {
+                return "\(affected.joined(separator: "、")) 的部分记录未能完整读取，已保留上次统计。"
+            }
+            return "部分记录未能完整读取，已保留上次统计。"
+        }()
+        return HStack(spacing: Layout.medium) {
+            Image(systemName: "folder.badge.questionmark")
+                .foregroundStyle(Color(.inkLow))
+                .accessibilityHidden(true)
+            Text(message)
+                .font(Layout.label)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Layout.small)
+            Button("查看来源") { app.showUsageSources = true }
+                .buttonStyle(.borderless)
+                .font(Layout.label)
+                .foregroundStyle(Color(.inkLow))
+                .frame(minHeight: 24)
+            Button("重试") { app.refresh() }
+                .buttonStyle(.borderless)
+                .font(Layout.label)
+                .foregroundStyle(Color.accentColor)
+                .disabled(app.isScanning)
+                .frame(minHeight: 24)
+        }
+        .padding(.horizontal, Layout.regular)
+        .padding(.vertical, Layout.medium)
+        .background(Color(.inkAmber).opacity(0.10), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
+        .overlay {
+            RoundedRectangle(cornerRadius: Layout.tileCorner)
+                .strokeBorder(
+                    Color(.inkAmber).opacity(contrast == .increased ? 0.65 : 0.30),
+                    lineWidth: contrast == .increased ? 1.0 : 0.8)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -261,40 +302,6 @@ struct Dashboard: View {
     }
 }
 
-private struct DateRangePicker: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var start: Date
-    @State private var end: Date
-    let today: Date
-    let apply: (ClosedRange<Date>) -> Void
-
-    init(selection: ClosedRange<Date>, today: Date, apply: @escaping (ClosedRange<Date>) -> Void) {
-        _start = State(initialValue: selection.lowerBound)
-        _end = State(initialValue: selection.upperBound)
-        self.today = today
-        self.apply = apply
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Layout.regular) {
-            Text("自定日期").font(.headline)
-            DatePicker("从", selection: $start, in: ...today, displayedComponents: .date)
-                .onChange(of: start) { if end < start { end = start } }
-            DatePicker("至", selection: $end, in: ...today, displayedComponents: .date)
-                .onChange(of: end) { if start > end { start = end } }
-            HStack {
-                Button("本月") {
-                    start = Calendar.current.dateInterval(of: .month, for: today)!.start
-                    end = today
-                }
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("应用") { apply(min(start, end)...max(start, end)) }.keyboardShortcut(.defaultAction)
-            }
-        }.datePickerStyle(.compact).padding(Layout.large).frame(width: 280)
-    }
-}
-
 struct ScanStatus: View {
     @Environment(AppModel.self) private var app
     var compact = false
@@ -303,21 +310,22 @@ struct ScanStatus: View {
         VStack(alignment: .leading, spacing: Layout.small) {
             if let fraction = app.scanProgress, app.isScanning, app.snapshot.scannedAt == nil {
                 ProgressView(value: fraction).controlSize(.small)
-                Text("正在整理记录  \(Format.percent(fraction))")
+                Text("正在整理记录 \(Format.percent(fraction))").monospacedDigit()
             } else if let error = app.scanError {
                 Label(error, systemImage: "folder.badge.questionmark")
             } else if app.snapshot.incomplete {
                 Label("部分来源未能完整读取", systemImage: "folder.badge.questionmark")
             } else if let date = app.snapshot.scannedAt {
-                Label("扫描于 \(Format.clock(date))", systemImage: "checkmark.circle")
+                Label("扫描于 \(Format.clock(date))", systemImage: "checkmark.circle").monospacedDigit()
                 if !compact, let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
-                    Text("最近用量 " + Format.observed(latest, now: app.now)).lineLimit(1).minimumScaleFactor(0.9)
+                    Text("最近用量 " + Format.observed(latest, now: app.now)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.9)
                 }
             } else {
-                Text("正在查找本地记录…")
+                Text("正在查找本机记录…")
             }
         }
-        .font(Layout.detail).foregroundStyle(.secondary)
+        .font(Layout.detail).foregroundStyle(Color(.muted))
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

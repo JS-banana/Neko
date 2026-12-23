@@ -1,8 +1,19 @@
 import Foundation
+import os
 
-// USD per million tokens at standard rates. See docs/SOURCES.md for the dated pricing basis.
-nonisolated struct RateCard: Equatable, Sendable {
-    static let revision = "2026-12-20.1"
+// USD per million tokens at standard rates. Remote PricingCatalog takes precedence;
+// built-in entries serve as offline fallback. See docs/SOURCES.md.
+nonisolated struct RateCard: Codable, Equatable, Sendable {
+    static let builtinRevision = "2026-12-23.1"
+    private static let catalogLock = OSAllocatedUnfairLock<PricingCatalog?>(initialState: nil)
+    static var activeCatalog: PricingCatalog? {
+        get { catalogLock.withLock { $0 } }
+        set { catalogLock.withLock { $0 = newValue } }
+    }
+    static func revision(for catalog: PricingCatalog? = activeCatalog) -> String {
+        catalog.map { "\(builtinRevision)+\($0.revision)" } ?? builtinRevision
+    }
+    static var revision: String { revision(for: activeCatalog) }
     static let geminiFlashChange = Date(timeIntervalSince1970: 1_798_761_600)  // 2027-01-01 UTC
     let input: Double
     let output: Double
@@ -18,7 +29,16 @@ nonisolated struct RateCard: Equatable, Sendable {
         self.hourWrite = hour ?? self.write
     }
 
-    static func lookup(_ model: String, prompt: Int, at date: Date) -> RateCard? {
+    static func lookup(
+        _ model: String, prompt: Int, at date: Date, catalog: PricingCatalog? = activeCatalog
+    ) -> RateCard? {
+        if let remote = catalog?.lookup(model, prompt: prompt, at: date) {
+            return remote
+        }
+        return builtinLookup(model, prompt: prompt, at: date)
+    }
+
+    private static func builtinLookup(_ model: String, prompt: Int, at date: Date) -> RateCard? {
         var name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
         if name.hasPrefix("antigravity-") { name.removeFirst("antigravity-".count) }
         if name.hasPrefix("claude-") {
@@ -31,11 +51,20 @@ nonisolated struct RateCard: Equatable, Sendable {
                 name.removeLast(9)
             }
         }
+        if name.hasPrefix("gemini-") {
+            for suffix in [
+                "-tiered-xhigh", "-tiered-high", "-tiered-medium", "-tiered-low", "-tiered-minimal",
+                "-xhigh", "-high", "-medium", "-low", "-minimal", "-preview",
+            ] where name.hasSuffix(suffix) {
+                name.removeLast(suffix.count)
+                break
+            }
+        }
         let rate: RateCard
-        let long = prompt > contextThreshold(name)
+        let long = prompt > builtinContextThreshold(name)
         switch name {
-        case "claude-opus-5-5": rate = RateCard(4, 20, 0.20, write: 5, hour: 8)
-        case "claude-sonnet-5-5": rate = RateCard(2, 10, 0.10, write: 2.5, hour: 4)
+        case "claude-opus-5-6", "claude-opus-5-5": rate = RateCard(4, 20, 0.20, write: 5, hour: 8)
+        case "claude-sonnet-5-6", "claude-sonnet-5-5": rate = RateCard(2, 10, 0.10, write: 2.5, hour: 4)
         case "claude-haiku-5-5":
             rate =
                 long
@@ -80,10 +109,9 @@ nonisolated struct RateCard: Equatable, Sendable {
         case "gpt-4o": rate = RateCard(2.50, 10, 1.25)
         case "gpt-4o-mini": rate = RateCard(0.15, 0.60, 0.075)
         case "gemini-3-flash", "gemini-3-flash-preview": rate = RateCard(0.50, 3, 0.05)
-        case "gemini-3.7-flash", "gemini-3.7-flash-high", "gemini-3.7-flash-low",
-            "gemini-3.8-flash", "gemini-3.8-flash-high", "gemini-3.8-flash-n":
+        case "gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.8-flash-n":
             rate = date >= geminiFlashChange ? RateCard(1.5, 7.5, 0.15) : RateCard(0.75, 3.75, 0.075)
-        case "gemini-4-hydrogen", "gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-tiered-xhigh":
+        case "gemini-helium", "gemini-4-helium", "gemini-4-hydrogen":
             rate = RateCard(1.5, 7.5, 0.075)
         case "gemini-4-carbon": rate = RateCard(4, 20, 0.20)
         case "gemini-4-neon": rate = RateCard(3, 15, 0.15)
@@ -98,7 +126,7 @@ nonisolated struct RateCard: Equatable, Sendable {
         case "minimax-m4": rate = RateCard(0.8, 3.1, 0.05)
         case "hy4-preview", "hy4": rate = RateCard(0.834, 2.501, 0.042)
         default:
-            guard let rates = timeRates(name) else { return nil }
+            guard let rates = builtinTimeRates(name) else { return nil }
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = .gmt
             let hour = utc.component(.hour, from: date)
@@ -110,11 +138,22 @@ nonisolated struct RateCard: Equatable, Sendable {
         return rate
     }
 
-    static func contextThreshold(_ model: String) -> Int {
+    static func contextThreshold(_ model: String, catalog: PricingCatalog? = activeCatalog) -> Int {
+        catalog?.contextThreshold(model) ?? builtinContextThreshold(model)
+    }
+
+    private static func builtinContextThreshold(_ model: String) -> Int {
         model.lowercased().contains("claude-haiku") ? 100_000 : 272_000
     }
 
-    static func timeRates(_ model: String) -> (peak: RateCard, offPeak: RateCard)? {
+    static func timeRates(
+        _ model: String, catalog: PricingCatalog? = activeCatalog
+    ) -> (peak: RateCard, offPeak: RateCard)? {
+        if let remote = catalog?.timeRates(model) { return remote }
+        return builtinTimeRates(model)
+    }
+
+    private static func builtinTimeRates(_ model: String) -> (peak: RateCard, offPeak: RateCard)? {
         switch model.lowercased().split(separator: "/").last {
         case "deepseek-v4-pro": (RateCard(1.32, 3.96, 0.044), RateCard(0.66, 1.98, 0.022))
         case "deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1214":
@@ -140,13 +179,16 @@ nonisolated struct RateCard: Equatable, Sendable {
     // Both ingestion and repricing use the event time and the full prompt
     // of one request. A different logged amount cannot be broken down.
     static func quote(
-        _ model: String, at date: Date, tokens: Tokens, hourWrites: Int, matching loggedUSD: Double?
+        _ model: String, at date: Date, tokens: Tokens, hourWrites: Int, matching loggedUSD: Double?,
+        catalog: PricingCatalog? = activeCatalog
     ) -> Quote? {
-        guard let rate = lookup(model, prompt: tokens.prompt, at: date) else { return nil }
+        guard let rate = lookup(model, prompt: tokens.prompt, at: date, catalog: catalog) else { return nil }
         let cost = rate.cost(tokens, hourWrites: hourWrites)
         if let loggedUSD, abs(cost - loggedUSD) >= 0.000_000_000_5 { return nil }
         var surcharge: Double?
-        if tokens.prompt > contextThreshold(model), let base = lookup(model, prompt: 0, at: date), rate != base {
+        if tokens.prompt > contextThreshold(model, catalog: catalog),
+            let base = lookup(model, prompt: 0, at: date, catalog: catalog), rate != base
+        {
             surcharge = cost - base.cost(tokens, hourWrites: hourWrites)
         }
         return Quote(

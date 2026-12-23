@@ -18,88 +18,108 @@ struct ConnectService: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: Layout.medium), count: 3)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Layout.section) {
-            if let provider {
-                APIEditor(provider: provider, back: { self.provider = nil })
-            } else if let local {
-                HStack {
-                    backButton
-                    MarkTile(agent: local.agent)
-                    Text(local.title).font(Layout.heading)
-                    Spacer()
-                    closeButton
-                }
-                let current = app.connections.first { $0.id == local.id }
-                if current?.canRefresh == true {
-                    Label("已连接", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(Color(.inkTeal))
-                } else if local.canQuery {
-                    let found = discovery.local.contains(local)
-                    Label(
-                        found ? "已找到本机客户端" : "连接时检查本机客户端",
-                        systemImage: found ? "checkmark.circle.fill" : "desktopcomputer"
-                    )
-                    .foregroundStyle(found ? Color(.inkTeal) : Color(.muted))
-                    Text(
-                        local == .agy
-                            ? "使用 Antigravity CLI 当前登录的账号向 Google 查询额度。无需配置状态栏。"
-                            : "使用 Codex 官方客户端向 OpenAI 查询当前 ChatGPT 账号的额度。")
-                    Text("连接后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
-                        .font(Layout.label).foregroundStyle(Color(.muted))
-                } else {
-                    LocalSetup(service: local)
-                }
-                HStack {
-                    if local.canQuery && current?.canRefresh != true {
-                        Button("仅使用本机快照") { connect(local, online: false) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: Layout.section) {
+                if let provider {
+                    APIEditor(provider: provider, back: { self.provider = nil })
+                } else if let local {
+                    HStack {
+                        backButton
+                        MarkTile(agent: local.agent)
+                        Text(local.title).font(Layout.heading)
+                        Spacer()
+                        closeButton
                     }
-                    Spacer()
-                    if current?.canRefresh == true || (!local.canQuery && current != nil && current?.paused == false) {
-                        Button("查看账户") {
-                            app.selectedAccount = local.id; dismiss()
-                        }
-                        .keyboardShortcut(.defaultAction)
+                    let current = app.connections.first { $0.id == local.id }
+                    if current?.canRefresh == true {
+                        Label("已连接", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Color(.inkTeal))
+                    } else if local.canQuery {
+                        let found = discovery.local.contains(local)
+                        Label(
+                            found ? "已找到本机客户端" : "连接时检查本机客户端",
+                            systemImage: found ? "checkmark.circle.fill" : "desktopcomputer"
+                        )
+                        .foregroundStyle(found ? Color(.inkTeal) : Color(.muted))
+                        Text(
+                            local == .agy
+                                ? "使用 Antigravity CLI 当前登录的账号向 Google 查询额度。无需配置状态栏。"
+                                : "使用 Codex 官方客户端向 OpenAI 查询当前 ChatGPT 账号的额度。")
+                        Text("连接后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
+                            .font(Layout.label).foregroundStyle(Color(.muted))
                     } else {
-                        Button(local.canQuery ? "连接并查询" : "连接") { connect(local, online: local.canQuery) }
+                        LocalSetup(service: local)
+                    }
+                    HStack {
+                        if local.canQuery && current?.canRefresh != true {
+                            Button("仅使用本机快照") { connect(local, online: false) }
+                        }
+                        Spacer()
+                        if current?.canRefresh == true
+                            || (!local.canQuery && current != nil && current?.paused == false)
+                        {
+                            Button("查看账户") {
+                                app.selectedAccount = local.id; dismiss()
+                            }
                             .keyboardShortcut(.defaultAction)
+                        } else {
+                            Button(local.canQuery ? "连接并查询" : "连接") { connect(local, online: local.canQuery) }
+                                .keyboardShortcut(.defaultAction)
+                        }
+                    }
+                } else {
+                    HStack(spacing: Layout.regular) {
+                        Text("连接服务").font(Layout.heading)
+                        Spacer()
+                        HStack(spacing: Layout.small) {
+                            Image(systemName: "magnifyingglass").foregroundStyle(Color(.muted))
+                            TextField("搜索", text: $search)
+                                .textFieldStyle(.plain).focused($searching).accessibilityLabel("搜索服务")
+                            if !search.isEmpty {
+                                Button {
+                                    search = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(Color(.muted))
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("清除")
+                                .help("清除搜索")
+                            }
+                        }.padding(.leading, Layout.medium)
+                            .padding(.trailing, search.isEmpty ? Layout.medium : Layout.tiny)
+                            .frame(width: 202, height: Layout.buttonSize)
+                            .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
+                        closeButton
+                    }
+                    let sources = LocalService.allCases.filter { service in
+                        (service != .hud || app.accounts.display[service.id].removed
+                            || app.connections.contains { $0.local == .hud })
+                            && matches(
+                                service.title + " " + service.id + " 本机 快照" + (service == .claude ? " Claude HUD" : ""))
+                    }
+                    let services = [Provider.deepSeek, .bigModel, .compatible].filter { item in
+                        matches(
+                            item.title + " API Key API 密钥 " + (item == .bigModel ? " 智谱 Coding Plan" : "")
+                                + agentNames(item))
+                    }
+                    group("本机已发现", sources: sources.filter(isLocal), services: services.filter(isDetected))
+                    group(
+                        "其他服务", sources: sources.filter { !isLocal($0) }, services: services.filter { !isDetected($0) })
+                    if sources.isEmpty && services.isEmpty {
+                        ContentUnavailableView(
+                            "没有匹配的服务", systemImage: "magnifyingglass", description: Text("试试服务名称或接入方式。"))
                     }
                 }
-            } else {
-                HStack(spacing: Layout.regular) {
-                    Text("连接服务").font(Layout.heading)
-                    Spacer()
-                    HStack(spacing: Layout.small) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(Color(.muted))
-                        TextField("搜索", text: $search)
-                            .textFieldStyle(.plain).focused($searching).accessibilityLabel("搜索服务")
-                        if !search.isEmpty {
-                            Button("清除", systemImage: "xmark.circle.fill") { search = "" }
-                                .buttonStyle(.plain).labelStyle(.iconOnly)
-                        }
-                    }.padding(.horizontal, Layout.medium)
-                        .frame(width: 202, height: Layout.buttonSize)
-                        .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
-                    closeButton
-                }
-                let sources = LocalService.allCases.filter { service in
-                    (service != .hud || app.accounts.display[service.id].removed
-                        || app.connections.contains { $0.local == .hud })
-                        && matches(
-                            service.title + " " + service.id + " 本机 快照" + (service == .claude ? " Claude HUD" : ""))
-                }
-                let services = [Provider.deepSeek, .bigModel, .compatible].filter { item in
-                    matches(item.title + " API 密钥 " + (item == .bigModel ? " 智谱 Coding Plan" : "") + agentNames(item))
-                }
-                group("本机已发现", sources: sources.filter(isLocal), services: services.filter(isDetected))
-                group("其他服务", sources: sources.filter { !isLocal($0) }, services: services.filter { !isDetected($0) })
-                if sources.isEmpty && services.isEmpty {
-                    ContentUnavailableView("没有匹配的服务", systemImage: "magnifyingglass", description: Text("试试服务名称或接入方式。"))
-                }
-                Spacer(minLength: 0)
             }
+            .padding(Layout.section)
         }
-        .padding(Layout.section).frame(width: 588)
-        .frame(minHeight: 336, alignment: .top)
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 588)
+        .frame(minHeight: 336, maxHeight: 560, alignment: .top)
         .background(Color(.canvas))
         .onAppear { searching = true }
         .task {
@@ -155,9 +175,10 @@ struct ConnectService: View {
                         let detail =
                             !item.availableVariables.isEmpty
                             ? "可用环境变量"
-                            : count > 1 ? "\(count) 个客户端" : agents.isEmpty ? "API Key" : agents
+                            : count > 1 ? "\(count) 个客户端" : agents.isEmpty ? "API 密钥" : agents
                         tile(
                             name, detail: detail, agent: item == .deepSeek ? .dsh : nil,
+                            resource: item == .bigModel ? .zhipu : nil,
                             symbol: item == .compatible ? "link" : "key.horizontal"
                         ) { provider = item }
                     }
@@ -171,13 +192,25 @@ struct ConnectService: View {
     }
 
     private func tile(
-        _ name: String, detail: String, agent: Agent?, symbol: String = "key.horizontal",
+        _ name: String, detail: String, agent: Agent?, resource: ImageResource? = nil,
+        symbol: String = "key.horizontal",
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Surface(inset: Layout.medium) {
                 HStack(spacing: Layout.small) {
-                    MarkTile(agent: agent, size: 30, fallback: symbol)
+                    if let resource {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: Layout.tileCorner).fill(Color(.inset))
+                            Image(resource).resizable().renderingMode(.template).scaledToFit()
+                                .frame(width: 30 * 0.65, height: 30 * 0.65)
+                                .foregroundStyle(Color(.muted))
+                        }
+                        .frame(width: 30, height: 30)
+                        .accessibilityHidden(true)
+                    } else {
+                        MarkTile(agent: agent, size: 30, fallback: symbol)
+                    }
                     VStack(alignment: .leading, spacing: Layout.tiny) {
                         Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.88)
                         Text(detail).font(Layout.detail).foregroundStyle(Color(.muted)).lineLimit(1)
@@ -192,14 +225,28 @@ struct ConnectService: View {
     }
 
     private var backButton: some View {
-        Button("返回", systemImage: "chevron.backward") { local = nil }
-            .buttonStyle(.borderless).labelStyle(.iconOnly).help("返回服务列表")
+        Button {
+            local = nil
+        } label: {
+            Image(systemName: "chevron.backward")
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressFeedback())
+        .keyboardShortcut(.cancelAction)
+        .accessibilityLabel("返回")
+        .help("返回服务列表 · Esc")
     }
 
-    private var closeButton: some View {
-        Button("关闭", systemImage: "xmark") { dismiss() }
+    @ViewBuilder private var closeButton: some View {
+        let button = Button("关闭", systemImage: "xmark") { dismiss() }
             .labelStyle(.iconOnly).buttonBorderShape(.circle)
-            .keyboardShortcut(.cancelAction).help("关闭  Esc")
+            .help(local == nil && provider == nil ? "关闭 · Esc" : "关闭")
+        if local == nil && provider == nil {
+            button.keyboardShortcut(.cancelAction)
+        } else {
+            button
+        }
     }
 }
 
@@ -214,14 +261,14 @@ struct LocalSetup: View {
                 Text("从本机 Codex 会话读取最近的额度快照。快照不能证明当前登录身份。")
                 Text("确认连接后通过官方 Codex 查询当前 ChatGPT 账号。Neko 不读取登录凭证，也不切换账号。")
             case .hud:
-                Text("读取 Claude HUD 已配置的本地用量快照，不登录 Claude。请在 Claude HUD 中设置外部用量文件。")
+                Text("读取 Claude HUD 已配置的本机用量快照，不登录 Claude。请在 Claude HUD 中设置外部用量文件。")
             case .claude, .agy:
                 if service == .claude {
                     Text("订阅账号请在 Claude Code 中登录。配置状态栏后，等 Claude Code 回复一次，再回到 Neko 重读本机额度。已有 Claude HUD 快照也可直接读取。")
                 } else {
                     Text("默认通过 agy usage --json 查询。也可以选择只接收状态栏快照。")
                 }
-                Text("将命令填入客户端的 statusLine.command。已有状态栏时，把管道前缀放在原命令前，只搭配可信的本地命令使用。")
+                Text("将命令填入客户端的 statusLine.command。已有状态栏时，把管道前缀放在原命令前，只搭配可信的本机命令使用。")
                 HStack {
                     Button(copied == false ? "已复制命令" : "复制命令") { copy(pipe: false) }
                     Button(copied == true ? "已复制前缀" : "复制管道前缀") { copy(pipe: true) }
@@ -279,8 +326,15 @@ struct APIEditor: View {
         return VStack(alignment: .leading, spacing: Layout.large) {
             HStack {
                 if let back {
-                    Button("返回", systemImage: "chevron.backward", action: back)
-                        .labelStyle(.iconOnly).buttonStyle(.borderless).help("返回服务列表")
+                    Button(action: back) {
+                        Image(systemName: "chevron.backward")
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressFeedback())
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("返回")
+                    .help("返回服务列表 · Esc")
                 }
                 Text(previous == nil ? "连接 API 服务" : "编辑 API 账户").font(Layout.heading)
                 Spacer()
@@ -310,7 +364,7 @@ struct APIEditor: View {
                     }
                 }
                 if variable == nil {
-                    SecureField("API Key", text: $key, prompt: Text(changed ? "填写此服务的密钥" : "留空则保留原密钥"))
+                    SecureField("API 密钥", text: $key, prompt: Text(changed ? "填写此服务的密钥" : "留空则保留原密钥"))
                 }
             }
             if let url = entry.url {
@@ -318,7 +372,7 @@ struct APIEditor: View {
                 Text(url.absoluteString).font(Layout.detail.monospaced()).foregroundStyle(Color(.muted))
                     .textSelection(.enabled).lineLimit(3).truncationMode(.middle)
             } else {
-                Text("只支持 HTTPS GET 与 Bearer 密钥。请填写完整地址，不含账号、查询参数或片段。")
+                Text("仅支持 HTTPS GET 请求与 Bearer 令牌。请填写完整地址，不含账号或查询参数。")
             }
             if previous == nil {
                 Text("保存后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
@@ -336,7 +390,11 @@ struct APIEditor: View {
             }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                if back == nil {
+                    Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                } else {
+                    Button("取消") { dismiss() }
+                }
                 Button(previous == nil ? "保存并查询" : "保存") {
                     saving = true
                     Task {

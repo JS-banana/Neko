@@ -137,13 +137,15 @@ final class Accounts {
     }
 
     // An opening is a one-shot deadline, never a second polling interval.
-    func deadline(_ row: Connection, minutes: Int, menu: MenuMode, panelOpened: Date?, limitsOpened: Date?) -> Date? {
+    func deadline(_ row: Connection, minutes: Int, menuAccountID: String?, panelOpened: Date?, limitsOpened: Date?)
+        -> Date?
+    {
         guard let due = nextQuery(row, minutes: minutes) else { return nil }
         let opened = [limitsOpened, row.wantsPopoverQuota ? panelOpened : nil].compactMap { $0 }.max()
         if let opened, let onOpen = nextQuery(row, minutes: 1), onOpen <= opened {
             return onOpen
         }
-        return row.feedsMenu(menu) ? due : nil
+        return row.feedsMenu(accountID: menuAccountID) ? due : nil
     }
 
     // The server's observation time and reset date share one deadline with the global cadence.
@@ -213,6 +215,7 @@ final class Accounts {
                     settings.hiddenPeriods = []
                     settings.hasSelectedPeriod = nil
                     settings.order = []
+                    settings.menuPeriods = nil
                     settings.alias = nil
                 }
                 settings.owner = identity
