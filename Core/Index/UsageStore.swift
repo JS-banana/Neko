@@ -24,8 +24,9 @@ nonisolated final class UsageStore {
     private let saveEvent: SQLite.Statement
     private let removeFile: SQLite.Statement
     let revisionsChanged: Bool
+    let rateCardRevision: String
 
-    init(folder: URL, catalog: PricingCatalog? = RateCard.activeCatalog) throws {
+    init(folder: URL, catalog: PricingCatalog? = RateCard.activeCatalog, repriceOnly: Bool = false) throws {
         self.catalog = catalog
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
@@ -67,10 +68,12 @@ nonisolated final class UsageStore {
                 > (events.output+events.reasoning, events.input+events.read+events.write, events.cost IS NOT NULL, events.price_source<>0)
             """)
 
-        let revision = RateCard.revision(for: catalog)
+        rateCardRevision = RateCard.revision(for: catalog)
         let versions = try db.prepare("SELECT parser,rate_card FROM revisions WHERE rowid=1")
         let parserMatches = try versions.step() && versions.int(0) == LogParser.revision
-        revisionsChanged = !parserMatches || versions.text(1) != revision
+        // Only a real scan can rebuild obsolete cursors and their events.
+        if repriceOnly && !parserMatches { throw CocoaError(.fileReadCorruptFile) }
+        revisionsChanged = !parserMatches || versions.text(1) != rateCardRevision
         if revisionsChanged {
             try db.write {
                 if parserMatches {
@@ -82,7 +85,8 @@ nonisolated final class UsageStore {
                 }
                 try db.execute("PRAGMA user_version=4")
                 let save = try db.prepare("INSERT OR REPLACE INTO revisions(rowid,parser,rate_card) VALUES(1,?,?)")
-                try save.bind(.int(LogParser.revision), .text(revision))
+                try Task.checkCancellation()
+                try save.bind(.int(LogParser.revision), .text(rateCardRevision))
                 try save.step()
             }
         }

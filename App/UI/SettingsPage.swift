@@ -489,7 +489,9 @@ struct UsageSources: View {
 
                 Section("统计口径") {
                     Text("总 Token = 非缓存输入 + 普通输出 + 缓存读取 + 缓存写入 + 推理。推理已从输出中扣除。")
-                    Text("费用优先采用日志中记录的美元金额，否则优先按远程动态价目表（OpenRouter 与 models.dev）估算，离线时回退内置公开单价。订阅费用和服务商账单请以官方记录为准。")
+                    Text(
+                        "费用优先采用日志金额。其余按本机缓存的价目表（OpenRouter 与 models.dev）估算，缺价时使用内置单价。更新价目表只重算已收录的记录。订阅费用和服务商账单请以官方记录为准。"
+                    )
                     LabeledContent("模型价目表") {
                         HStack(spacing: Layout.medium) {
                             if let catalog = app.pricingCatalog {

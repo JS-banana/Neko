@@ -103,7 +103,7 @@ struct NekoApp: App {
                     delegate.model.refreshPage()
                 }
                 .keyboardShortcut("r")
-                .disabled(delegate.model.isScanning)
+                .disabled(delegate.model.isRefreshing)
                 Button("菜单栏概览") { delegate.togglePopover() }.keyboardShortcut("m", modifiers: [.command, .shift])
                 Divider()
                 ForEach(Page.main) { page in
@@ -230,7 +230,9 @@ final class AppModel {
     var menuMetric = Metric.tokens
     var connecting = false
     var selectedAccount: String?
-    var report: Report { selection.report(in: snapshot.days, now: now) }
+    var report: Report {
+        selection.report(in: snapshot.days, now: now, rateCardRevision: snapshot.rateCardRevision)
+    }
     var availableClients: [Agent] {
         let present = Set(snapshot.days.map(\.agent))
         return Agent.allCases.filter { present.contains($0) || $0 == selection.client }
@@ -244,6 +246,7 @@ final class AppModel {
     var snapshot = Snapshot()
     var pricingCatalog: PricingCatalog?
     var isSyncingPricing = false
+    private var isRepricing = false
     var pricingSyncError: String?
     var isScanning = false
     var scanProgress: Double?
@@ -254,9 +257,10 @@ final class AppModel {
     var now = Date()
     @ObservationIgnored var openWindow: OpenWindowAction?
     @ObservationIgnored private let index: UsageIndex
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Bool, Never>?
     @ObservationIgnored private var pricingSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingManualRefresh = false
+    private var manualRefreshTask: Task<Void, Never>?
+    var isRefreshing: Bool { isScanning || isRepricing || manualRefreshTask != nil }
     @ObservationIgnored private var usageTimeZone = TimeZone.current
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var watcher: UsageWatcher?
@@ -354,20 +358,39 @@ final class AppModel {
             defer {
                 isSyncingPricing = false
                 pricingSyncTask = nil
+                isRepricing = false
+                flushPendingChanges()
+                // A fast unlock may have happened before the cancelled request unwound.
+                if Task.isCancelled && !suspended { syncPricingCatalog(force: force) }
             }
             do {
                 let fetched = try await PricingCatalog.fetch()
-                let previousRevision = pricingCatalog?.revision
-                try? fetched.save(to: pricingCacheURL)
+                try Task.checkCancellation()
+                guard !suspended else { return }
+                // Do not switch the catalog while parsers are quoting incoming events.
+                // New log notifications wait until the SQLite rollup has finished.
+                var repriced: Snapshot?
+                if pricingCatalog?.revision != fetched.revision {
+                    while let scan = refreshTask {
+                        _ = await scan.value
+                        try Task.checkCancellation()
+                    }
+                    isRepricing = true
+                    let zone = usageTimeZone
+                    repriced = try await index.reprice(snapshot, using: fetched)
+                    // A time zone change already queued a full regrouping.
+                    if zone != usageTimeZone { repriced = nil }
+                }
+                try Task.checkCancellation()
+                guard !suspended else { return }
+                try fetched.save(to: pricingCacheURL)
                 RateCard.activeCatalog = fetched
                 pricingCatalog = fetched
+                if let repriced { snapshot = repriced }
                 pricingSyncError = nil
-                if previousRevision != fetched.revision {
-                    refresh()
-                }
             } catch {
-                if force {
-                    pricingSyncError = "暂时无法获取远程价目表，继续使用本地缓存。"
+                if !Task.isCancelled && !suspended {
+                    pricingSyncError = "价目表更新失败，继续使用上次的价格。"
                 }
             }
         }
@@ -379,18 +402,25 @@ final class AppModel {
     }
 
     func refreshPage() {
-        guard !suspended else { return }
-        if popoverVisible || page == .limits {
-            for row in connections where row.canRefresh && (!popoverVisible || row.wantsPopoverQuota) {
-                queryNow(row.id)
-            }
-        }
+        guard !Launcher.preview, !suspended, !isRefreshing else { return }
+        let rows =
+            popoverVisible || page == .limits
+            ? connections.filter { $0.canRefresh && (!popoverVisible || $0.wantsPopoverQuota) } : []
         if page == .overview {
             let stale = pricingCatalog.map { Date.now.timeIntervalSince($0.fetchedAt) > 300 } ?? true
             syncPricingCatalog(force: stale)
         }
-        pendingManualRefresh = true
         refresh()
+        guard let scan = refreshTask else { return }
+        manualRefreshTask = Task {
+            defer { manualRefreshTask = nil }
+            let accepted = await accounts.refresh(rows)
+            if !rows.isEmpty { updateClock() }
+            let scanned = await scan.value
+            if accepted && scanned && !Task.isCancelled && !suspended {
+                manualRefreshToken += 1
+            }
+        }
     }
 
     func authorizeAndQuery(_ id: String) {
@@ -471,6 +501,8 @@ final class AppModel {
         guard started, !Launcher.preview else { return }
         if interval != -1 || asleep { schedule() }
         if asleep {
+            pricingSyncTask?.cancel()
+            manualRefreshTask?.cancel()
             displayTimer?.invalidate()
             scheduleQuotas()
         } else {
@@ -484,9 +516,10 @@ final class AppModel {
 
     func importCursor(_ url: URL) async throws -> Int {
         let count = try await index.importCursor(url)
-        await refreshTask?.value
+        if isRepricing { await pricingSyncTask?.value }
+        _ = await refreshTask?.value
         refresh()
-        await refreshTask?.value
+        _ = await refreshTask?.value
         return count
     }
 
@@ -528,13 +561,18 @@ final class AppModel {
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self else { return }
             self.batch = nil
-            if !self.isScanning && !self.pendingChanges.isEmpty { self.refresh(changes: self.pendingChanges) }
+            self.flushPendingChanges()
         }
+    }
+
+    private func flushPendingChanges() {
+        guard !suspended, !isScanning, !isRepricing, batch == nil, !pendingChanges.isEmpty else { return }
+        refresh(changes: pendingChanges)
     }
 
     func refresh(changes: UsageChanges = UsageChanges(full: true)) {
         guard !Launcher.preview, !suspended else { return }
-        if isScanning {
+        if isScanning || isRepricing {
             pendingChanges.merge(changes)
             return
         }
@@ -550,9 +588,7 @@ final class AppModel {
                 isScanning = false
                 scanProgress = nil
                 refreshTask = nil
-                if !suspended && !pendingChanges.isEmpty && batch == nil {
-                    refresh(changes: pendingChanges)
-                }
+                flushPendingChanges()
             }
             do {
                 if Launcher.migrates && !UserDefaults.standard.bool(forKey: LegacyMigration.filesKey) {
@@ -577,7 +613,7 @@ final class AppModel {
                         scanProgress = Double(done) / Double(total)
                         if let preview, snapshot.scannedAt == nil { snapshot = preview }
                     }
-                    if suspended { return }
+                    if suspended { return false }
                     if watcher != nil {
                         let logs = await index.recentLogs
                         watcher?.follow(logs)
@@ -591,17 +627,13 @@ final class AppModel {
                     snapshot = next
                     scanError = nil
                     lastScan = ContinuousClock.now - start
-                    if pendingManualRefresh {
-                        pendingManualRefresh = false
-                        manualRefreshToken += 1
-                    }
                     updateClock()
-                    break
+                    return true
                 }
             } catch {
-                pendingManualRefresh = false
                 scanError = "无法更新本机索引，请检查磁盘空间和文件权限后重试。"
             }
+            return false
         }
     }
 }

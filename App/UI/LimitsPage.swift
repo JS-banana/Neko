@@ -464,7 +464,7 @@ private struct AccountDetail: View {
                     }
                     if !windows.isEmpty {
                         Divider()
-                        if isPinnedToMenu && windows.count >= 2 {
+                        if isPinnedToMenu && (windows.count >= 2 || selectedMenuIDs.isEmpty) {
                             VStack(alignment: .leading, spacing: Layout.small) {
                                 HStack(spacing: Layout.small) {
                                     Text("周期显示").font(Layout.label).foregroundStyle(Color(.muted))

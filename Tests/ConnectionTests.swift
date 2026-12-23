@@ -586,6 +586,31 @@ extension ConnectionTests {
         #expect(try reopened().wantsPopoverQuota)
     }
 
+    @Test func explicitMenuChoiceWaitsForItsOwnReading() throws {
+        let reset = now.addingTimeInterval(60)
+        let short = try quota(duration: 300, reset: reset).windows[0]
+        let weekly = try quota()
+        var row = Connection(id: "codex", quota: weekly, options: .init(menuPeriods: [short.id]))
+        #expect(row.menuWindows(at: now).isEmpty)
+        row.quota?.windows.append(short)
+        #expect(row.menuWindows(at: now) == [short])
+        #expect(row.menuWindows(at: reset).isEmpty)
+        #expect(row.options.menuPeriods == [short.id])
+        row.options.menuPeriods = nil
+        #expect(row.menuWindows(at: reset) == weekly.windows)
+    }
+
+    @Test func claudeOverallWeekPrecedesSpecializedPools() throws {
+        let names = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_oauth_apps"]
+        let limits = Dictionary(uniqueKeysWithValues: names.map { ($0, ["used_percentage": 12]) })
+        let snapshot = try #require(
+            SnapshotReader.parse(
+                limits, id: "claude", title: "Claude", source: "test", fallbackDate: now))
+        let row = Connection(id: "claude", quota: snapshot, options: .init())
+        #expect(row.windows(at: now).count == 5)
+        #expect(row.menuWindows(at: now).map(\.name) == ["5 小时", "每周"])
+    }
+
     @Test func menuPeriodsEnforceBoundsAndShortLabelsAndResetOnIdentityChange() async throws {
         let buckets = ["3p-weekly", "gemini-weekly", "3p-5h", "gemini-5h"]
         let local = Dictionary(uniqueKeysWithValues: buckets.map { ($0, ["remaining_fraction": 0.5]) })
@@ -710,9 +735,11 @@ extension ConnectionTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(await client.queries == 1)
-        await store.query(row, mode: .refresh)
+        let manual = Task { await store.refresh([row]) }
+        await Task.yield()
         store.setSuspended(true)
-        await query.value
+        #expect(await !query.value)
+        #expect(await !manual.value)
         #expect(await client.cancellations == 1)
         #expect(store.latest.isEmpty && store.errors.isEmpty && store.loading.isEmpty)
         #expect(store.nextQuery(row, minutes: 3) == nil)
@@ -722,9 +749,12 @@ extension ConnectionTests {
         #expect(store.deadline(row, minutes: 3, menuAccountID: nil, panelOpened: nil, limitsOpened: nil) == nil)
         #expect(store.nextQuery(row, minutes: 3) == .distantPast)
         await client.delayResponses(false)
-        await store.query(row, mode: .scheduled)
+        #expect(await store.refresh([row]))
         #expect(await client.queries == 2)
         #expect(store.latest[wallet.id] != nil)
+        await client.lock(true)
+        #expect(await !store.refresh([row]))
+        #expect(store.errors[wallet.id] != nil && store.latest[wallet.id] != nil)
     }
 
     @Test func refreshRespectsResetManualModeBackoffAndAccessFailures() async throws {

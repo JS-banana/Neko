@@ -223,6 +223,34 @@ extension UsageTests {
         #expect(retry.days.totalUsage.requests == 2)
     }
 
+    @Test func priceOnlyRefreshKeepsUnscannedLogsAndReportRevisionsSeparate() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let row =
+            #"{"type":"message","id":"one","timestamp":"2026-12-20T10:00:00Z","message":{"role":"assistant","model":"new-model","usage":{"input":1000000}}}"#
+        let file = try log(row, in: home, path: ".pi/agent/sessions/test.jsonl")
+        let first = try await index.refresh()
+        #expect(first.days.totalUsage.unpriced == 1)
+        let extra = row.replacingOccurrences(of: "one", with: "two")
+        try Data((row + "\n" + extra).utf8).write(to: file)
+        let catalog = PricingCatalog.merge(
+            openRouter: ["new-model": RemoteRate(base: RateCard(2, 3, 1))], modelsDev: [:])
+        let priced = try await index.reprice(first, using: catalog)
+        #expect(priced.days.totalUsage.cost == 2 && priced.days.totalUsage.requests == 1)
+        #expect(priced.scannedAt == first.scannedAt && priced.sources == first.sources && priced.quotas == first.quotas)
+        #expect(priced.rateCardRevision == RateCard.revision(for: catalog))
+        #expect(try !UsageStore(folder: folder, catalog: catalog).revisionsChanged)
+        let day = try #require(priced.days.first?.day)
+        let report = UsageSelection().report(in: priced.days, now: day, rateCardRevision: priced.rateCardRevision)
+        let next = try await index.refresh()
+        #expect(next.days.totalUsage.requests == 2 && next.days.totalUsage.unpriced == 2)
+        #expect(report.csv.hasSuffix(",\(priced.rateCardRevision)\r\n"))
+        #expect(report.csv.contains(",2.00000000,"))
+        #expect(next.rateCardRevision != report.rateCardRevision)
+    }
+
     @Test func revisionChangesRepriceByEventTimeAndProtectOriginalAmounts() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -259,16 +287,21 @@ extension UsageTests {
             CREATE TRIGGER no_reparse BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'unexpected reparse'); END;
             CREATE TRIGGER stop_reprice BEFORE INSERT ON revisions BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
             """)
-        await #expect(throws: SQLite.Failure.self) { try await index.refresh() }
+        let catalog = PricingCatalog.merge(
+            openRouter: ["gemini-3.8-flash": RemoteRate(base: RateCard(1.5, 7.5, 0.15))], modelsDev: [:])
+        await #expect(throws: SQLite.Failure.self) { try await index.reprice(first, using: catalog) }
         let previous = try db.prepare("SELECT rate_card, (SELECT COUNT(*) FROM events WHERE cost=50) FROM revisions")
         #expect(try previous.step())
         #expect(previous.text(0) == "outdated" && previous.int(1) == 4)
         #expect(try !previous.step())
         try db.execute("DROP TRIGGER stop_reprice")
+        #expect(try await index.reprice(first, using: catalog).days == first.days)
         #expect(try await index.refresh().days == first.days)
         #expect(try !UsageStore(folder: folder).revisionsChanged)
 
         try db.execute("DROP TRIGGER no_reparse; UPDATE revisions SET parser=0; UPDATE files SET cursor='obsolete'")
+        await #expect(throws: CocoaError.self) { try await index.reprice(first, using: catalog) }
+        #expect(try db.prepare("SELECT 1 FROM events").step())
         #expect(try await index.refresh().days == first.days)
         #expect(try await index.importCursor(csv) == 1)
         #expect(try await index.refresh().days == first.days)

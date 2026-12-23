@@ -59,10 +59,8 @@ nonisolated struct AccountOptions: Codable, Equatable, Sendable {
 
     func selectedMenuPeriods(in windows: [Quota.Window]) -> [String] {
         let orderedWindows = ordered(windows)
-        let activeIDs = Set(orderedWindows.map(\.id))
         if let menuPeriods {
-            let matched = orderedWindows.map(\.id).filter { menuPeriods.contains($0) && activeIDs.contains($0) }
-            if !matched.isEmpty { return Array(matched.prefix(2)) }
+            return Array(orderedWindows.map(\.id).filter { menuPeriods.contains($0) }.prefix(2))
         }
         let visible = orderedWindows.filter { !hiddenPeriods.contains($0.id) }
         let source = visible.isEmpty ? orderedWindows : visible
@@ -90,8 +88,9 @@ nonisolated struct AccountOptions: Codable, Equatable, Sendable {
             let group = window.name.range(of: " · ").map { String(window.name[..<$0.lowerBound]) } ?? ""
             let priority = group.isEmpty || group == "Gemini" ? 0 : 1
             let short = window.minutes == 300 || window.name == "5 小时" || window.name.hasSuffix(" · 5 小时")
-            let weekly = window.minutes == 10_080 || window.name.hasSuffix("每周")
-            return (priority, group, short ? 0 : weekly ? 1 : 2, window.id)
+            let weekly = window.minutes == 10_080 || window.name == "每周" || window.name.hasSuffix(" · 每周")
+            let period = short ? 0 : weekly ? 1 : window.name.hasSuffix("每周") ? 2 : 3
+            return (priority, group, period, window.id)
         }
         return windows.sorted { rank($0) < rank($1) }
     }

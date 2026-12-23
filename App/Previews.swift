@@ -155,9 +155,15 @@
                 model.selection.selectPeriod(.all)
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "all-\(theme).png"))
+                window.setContentSize(minimum)
+                let start = Calendar.current.date(byAdding: .day, value: -43, to: model.report.today)!
+                let end = Calendar.current.date(byAdding: .day, value: 10, to: start)!
+                model.selection.selectPeriod(.custom(start...end))
+                await settle()
+                guard model.report.selection == start...end, !model.report.rows.isEmpty else { exit(68) }
+                await capture(content, window: window, at: directory.appending(path: "custom-dates-\(theme).png"))
                 model.selection.selectPeriod(.today)
                 model.selection.metric = .tokens
-                window.setContentSize(minimum)
                 model.snapshot.sources[.agy]?.failed = 2
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "narrow-scan-issue-\(theme).png"))

@@ -85,6 +85,10 @@ struct ReportTests {
         let report = Report(days: [todayRow, yesterday], period: .today, agent: nil, focus: nil, now: today)
         #expect(report.relativeChange(.tokens) == -0.5)
         #expect(report.relativeChange(.cost) == nil)
+        #expect(report.total.costPerMillion == nil)
+        let priced = Usage(tokens: Tokens(input: 1_000_000), requests: 1, cost: 10)
+        #expect(priced.costPerMillion == 10)
+        #expect((priced + Usage(tokens: Tokens(input: 1_000_000), requests: 1, unpriced: 1)).costPerMillion == nil)
         #expect(report.csv.contains("0.00010000,1,3,0,0,1,0,1,1,0.00005000,0.00004000,0.00036000"))
     }
 

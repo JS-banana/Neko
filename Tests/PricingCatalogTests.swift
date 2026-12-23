@@ -263,3 +263,138 @@ struct PricingCatalogTests {
         #expect(abs(after.cost - 12.0) < 1e-9)
     }
 }
+
+extension PricingCatalogTests {
+    @Test func remoteQuotesRespectHistoricalAndScheduledPricesInEitherOrder() throws {
+        let plain = """
+            {"id":"deepseek/deepseek-v4-pro","pricing":{"prompt":"0.00000066","completion":"0.00000198"}}
+            """
+        let timed = """
+            {"id":"deepseek/deepseek-v4-pro-0813","pricing":{"prompt":"0.00000132","completion":"0.00000396",
+              "overrides":[{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.00000132"},
+                           {"utc_days":["monday"],"utc_start":1000,"utc_end":0,"prompt":"0.00000066"}]}}
+            """
+        let models = Data(
+            """
+            {"deepseek":{"models":{
+              "deepseek-v4-pro":{"cost":{"input":0.66,"output":1.98}},
+              "deepseek-flash":{"cost":{"input":0.15,"output":0.6,"cache_read":0.003}}}},
+             "google":{"models":{"gemini-3.8-flash":{"cost":{"input":1.5,"output":7.5,"cache_read":0.15}}}}}
+            """.utf8)
+        let peak = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
+        let off = try #require(Timestamp.parse("2026-12-14T12:00:00Z"))
+        let change = RateCard.geminiFlashChange
+        var revisions = Set<String>()
+        for items in [[plain, timed], [timed, plain]] {
+            let data = Data(#"{"data":[\#(items.joined(separator: ","))]}"#.utf8)
+            let catalog = try PricingCatalog.parse(openRouter: data, modelsDev: models)
+            revisions.insert(catalog.revision)
+            #expect(catalog.entries["deepseek-v4-pro"]?.schedule.count == 2)
+            for (name, high, low) in [("deepseek-v4-pro", 1.32, 0.66), ("deepseek-flash", 0.30, 0.15)] {
+                #expect(RateCard.lookup(name, prompt: 0, at: peak, catalog: catalog)?.input == high)
+                #expect(RateCard.lookup(name, prompt: 0, at: off, catalog: catalog)?.input == low)
+                #expect(RateCard.timeRates(name, catalog: catalog)?.peak.input == high)
+            }
+            let model = "google/antigravity-gemini-3.8-flash-high"
+            #expect(catalog.lookup(model, prompt: 1, at: change.addingTimeInterval(-1)) == RateCard(0.75, 3.75, 0.075))
+            #expect(catalog.lookup(model, prompt: 1, at: change) == RateCard(1.5, 7.5, 0.15))
+        }
+        #expect(revisions.count == 1)
+    }
+
+    @Test func allContextTiersUseStrictRequestBoundariesAndChangeRevision() throws {
+        let name = "qwen3-coder-flash"
+        let router = Data(
+            """
+            {"data":[{"id":"qwen/qwen3-coder-flash","pricing":{"prompt":"0.0000003","completion":"0.0000015",
+              "overrides":[{"min_prompt_tokens":128000,"prompt":"0.0000008"},
+                           {"min_prompt_tokens":32000,"prompt":"0.0000004"}]}}]}
+            """.utf8)
+        let models = """
+            {"alibaba":{"models":{"qwen3-coder-flash":{"cost":{"input":0.3,"output":1.5,
+              "tiers":[{"tier":{"type":"context","size":256000},"input":1.6},
+                       {"tier":{"type":"context","size":32000},"input":0.5}]}}}}}
+            """
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: Data(models.utf8))
+        #expect(catalog.contextThreshold(name) == 32_000)
+        for (prompt, input) in [
+            (32_000, 0.3), (32_001, 0.5), (128_000, 0.5), (128_001, 0.8), (256_000, 0.8), (260_000, 1.6),
+        ] {
+            #expect(catalog.lookup(name, prompt: prompt, at: .now)?.input == input)
+        }
+        let quote = try #require(
+            RateCard.quote(
+                name, at: .now, tokens: Tokens(input: 100_000, read: 160_000), hourWrites: 0, matching: nil,
+                catalog: catalog))
+        #expect(abs((quote.surcharge ?? 0) - 0.13) < 1e-9)
+        let changed = models.replacingOccurrences(of: "0.5", with: "0.55")
+        #expect(
+            try PricingCatalog.parse(openRouter: router, modelsDev: Data(changed.utf8)).revision != catalog.revision)
+    }
+
+    @Test func cacheRatesRespectModelAliasesAndMissingProPrices() throws {
+        let router = Data(
+            """
+            {"data":[{"id":"openai/gpt-5.4-pro","pricing":{"prompt":"0.00003","completion":"0.00018"}},
+             {"id":"anthropic/claude-opus-4.5","pricing":{"prompt":"0.000005","completion":"0.000025",
+              "input_cache_write":"0.00000625","input_cache_write_1h":"0.00001"}}]}
+            """.utf8)
+        let models = Data(
+            """
+            {"openai":{"models":{"gpt-5.5-pro":{"cost":{"input":30,"output":180}}}},
+             "anthropic":{"models":{"claude-opus-4-5-20251101":{"cost":{"input":5,"output":25,"cache_write":6.25}}}}}
+            """.utf8)
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: models)
+        for model in ["gpt-5.4-pro", "gpt-5.5-pro"] {
+            #expect(RateCard.lookup(model, prompt: 300_000, at: .now, catalog: catalog) == nil)
+        }
+        for model in ["claude-opus-4-5", "claude-opus-4-5-20251101"] {
+            let rate = try #require(catalog.lookup(model, prompt: 1, at: .now))
+            #expect(rate.write == 6.25 && rate.hourWrite == 10)
+        }
+    }
+
+    @Test func invalidRemoteNumbersCannotBecomeTiersOrTimes() throws {
+        for invalid in ["1e20", "1.5", "true", "-5"] {
+            let router = Data(
+                """
+                {"data":[{"id":"sample","pricing":{"prompt":"0.000001","completion":"0.000002","overrides":[
+                  {"min_prompt_tokens":\(invalid)},{"utc_days":["monday"],"utc_start":\(invalid)},
+                  {"utc_days":["monday"],"utc_end":\(invalid)},{"utc_days":["sunday"],"utc_end":1260},
+                  {"utc_days":["sunday"],"utc_start":2400},{"min_prompt_tokens":32000}]}}]}
+                """.utf8)
+            let models = Data(
+                """
+                {"google":{"models":{"sample":{"cost":{"input":1,"output":2,"tiers":[
+                  {"tier":{"type":"context","size":\(invalid)}},{"tier":{"type":"context","size":128000}}]}}}}}
+                """.utf8)
+            let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: models)
+            let entry = try #require(catalog.entries["sample"])
+            #expect(entry.tiers.keys.sorted() == [32_000, 128_000])
+            #expect(entry.schedule.isEmpty)
+        }
+    }
+
+    @Test func incompleteResponsesAndLegacySingleTierCacheAreNotActivated() throws {
+        let router = Data(openRouterFixture.utf8)
+        let models = Data(modelsDevFixture.utf8)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "pricing-catalog.json")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = """
+            {"schemaVersion":1,"revision":"r-v1","fetchedAt":1,"sources":["openrouter","models.dev"],
+            "entries":{"gpt-5.4-pro":{"base":{"input":30,"output":180,"read":30,"write":30,"hourWrite":30},"schedule":[]}}}
+            """
+        try Data(old.utf8).write(to: url)
+        #expect(PricingCatalog.load(from: url) == nil)
+        let full = try PricingCatalog.parse(openRouter: router, modelsDev: models)
+        try full.save(to: url)
+        for (or, md) in [(router, Data("{}".utf8)), (Data(#"{"data":[]}"#.utf8), models), (Data(), models)] {
+            #expect(throws: (any Error).self) {
+                try PricingCatalog.parse(openRouter: or, modelsDev: md).save(to: url)
+            }
+            #expect(PricingCatalog.load(from: url) == full)
+        }
+    }
+}

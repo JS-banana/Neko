@@ -3,7 +3,7 @@ import Observation
 
 @MainActor @Observable
 final class Accounts {
-    @ObservationIgnored private var requests: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var requests: [String: Task<Bool, Never>] = [:]
     private(set) var suspended = false
 
     func setSuspended(_ value: Bool) {
@@ -169,23 +169,41 @@ final class Accounts {
         case once, refresh, scheduled
     }
 
-    func query(_ connection: Connection, mode: Query) async {
+    // A manual refresh shares any in-flight request and succeeds only when
+    // every requested reading was actually accepted.
+    func refresh(_ connections: [Connection]) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            for row in connections {
+                if let pending = requests[row.id] {
+                    group.addTask { await pending.value }
+                } else {
+                    group.addTask { await self.query(row, mode: .refresh) }
+                }
+            }
+            var success = true
+            for await accepted in group where !accepted { success = false }
+            return success
+        }
+    }
+
+    @discardableResult
+    func query(_ connection: Connection, mode: Query) async -> Bool {
         let id = connection.id
         guard defaults != nil, !suspended, !Task.isCancelled, requests[id] == nil,
             !loadFailed, !loading.contains(id), !display[id].disabled,
             connection.canQuery, mode == .once || (connection.canRefresh && display[id].queryApproved == true)
-        else { return }
-        if let api = connection.api, !saved.contains(api) { return }
+        else { return false }
+        if let api = connection.api, !saved.contains(api) { return false }
         let task = Task { @MainActor in
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             if connection.local == .agy {
                 guard self.agyNextCheck <= .now else {
                     self.errors[id] = "刚刚查询过，请至少间隔一分钟。"
-                    return
+                    return false
                 }
                 self.agyNextCheck = Date.now.addingTimeInterval(60)
             }
-            await self.read(id) {
+            return await self.read(id) {
                 if let api = connection.api {
                     return try await self.client.query(api, background: mode == .scheduled)
                 }
@@ -195,20 +213,21 @@ final class Accounts {
         }
         requests[id] = task
         defer { requests[id] = nil }
-        await withTaskCancellationHandler {
+        return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
             task.cancel()
         }
     }
 
-    func read(_ id: String, operation: () async throws -> Quota) async {
-        guard !suspended, !Task.isCancelled, !display[id].disabled, loading.insert(id).inserted else { return }
+    @discardableResult
+    func read(_ id: String, operation: () async throws -> Quota) async -> Bool {
+        guard !suspended, !Task.isCancelled, !display[id].disabled, loading.insert(id).inserted else { return false }
         defer { loading.remove(id) }
         do {
             let value = try await operation()
             guard value.id == id, value.hasData else { throw QuotaError.schema }
-            guard !Task.isCancelled, !suspended, !display[id].disabled else { return }
+            guard !Task.isCancelled, !suspended, !display[id].disabled else { return false }
             if let identity = value.accountFingerprint {
                 var settings = display[id]
                 if let old = settings.owner, identity != old {
@@ -226,8 +245,9 @@ final class Accounts {
             latest[id] = value
             completed[id] = .now
             retries[id] = nil
+            return true
         } catch {
-            guard !Task.isCancelled, !suspended, !display[id].disabled else { return }
+            guard !Task.isCancelled, !suspended, !display[id].disabled else { return false }
             let count = min(6, (retries[id]?.count ?? 0) + 1)
             let delay = min(1800, 60 * (1 << (count - 1)))
             var retry = Date.now.addingTimeInterval(TimeInterval(delay))
@@ -242,6 +262,7 @@ final class Accounts {
             errors[id] =
                 (error as? CodexAccount.Failure)?.localizedDescription
                 ?? (error as? QuotaError ?? .network).localizedDescription
+            return false
         }
     }
 

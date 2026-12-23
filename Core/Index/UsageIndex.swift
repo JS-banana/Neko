@@ -28,6 +28,19 @@ actor UsageIndex {
         try CursorUsage.store(url, in: folder.appending(path: "Cursor"))
     }
 
+    // Keep the scan time, source status and quotas of the last observation.
+    // Opening the store updates prices and its revision in a single transaction.
+    func reprice(_ snapshot: Snapshot, using catalog: PricingCatalog) throws -> Snapshot {
+        try Task.checkCancellation()
+        cachedDays = nil
+        let store = try UsageStore(folder: folder, catalog: catalog, repriceOnly: true)
+        var result = snapshot
+        result.days = try store.days()
+        result.rateCardRevision = store.rateCardRevision
+        cachedDays = result.days
+        return result
+    }
+
     private struct Work: Sendable {
         let file: SourceFile
         let cursor: FileCursor?
@@ -138,7 +151,8 @@ actor UsageIndex {
             cachedDays = previewDays
             return Snapshot(
                 days: previewDays, sources: cached.sources,
-                quotas: [cached.codexQuota].compactMap { $0 } + local, scannedAt: .now)
+                quotas: [cached.codexQuota].compactMap { $0 } + local, scannedAt: .now,
+                rateCardRevision: store.rateCardRevision)
         }
         var previewQuota: Quota?
         if !work.isEmpty, progress != nil, useCodex {
@@ -152,7 +166,8 @@ actor UsageIndex {
         if previewDays == nil && !entries.isEmpty { previewDays = try store.days() }
         if !work.isEmpty, let progress {
             let preview = Snapshot(
-                days: previewDays ?? [], sources: initial, quotas: [previewQuota].compactMap { $0 } + local)
+                days: previewDays ?? [], sources: initial, quotas: [previewQuota].compactMap { $0 } + local,
+                rateCardRevision: store.rateCardRevision)
             await progress(0, work.count, preview)
         }
 
@@ -232,7 +247,7 @@ actor UsageIndex {
                     if firstRun && completed < work.count {
                         preview = Snapshot(
                             days: try store.days(in: recent ..< .distantFuture), sources: sources,
-                            quotas: [previewQuota].compactMap { $0 } + local
+                            quotas: [previewQuota].compactMap { $0 } + local, rateCardRevision: store.rateCardRevision
                         )
                     }
                     await progress(completed, work.count, preview)
@@ -269,7 +284,8 @@ actor UsageIndex {
         let elapsed = String(describing: ContinuousClock.now - start)
         logger.info("Read \(work.count) of \(files.count) sources in \(elapsed, privacy: .public)")
         return Snapshot(
-            days: days, sources: sources, quotas: [quota].compactMap { $0 } + local, scannedAt: .now
+            days: days, sources: sources, quotas: [quota].compactMap { $0 } + local, scannedAt: .now,
+            rateCardRevision: store.rateCardRevision
         )
     }
 }

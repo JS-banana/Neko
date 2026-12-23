@@ -123,6 +123,10 @@ nonisolated struct Usage: Equatable, Sendable {
 
     var hasPrice: Bool { requests > unpriced }
     var partial: Bool { hasPrice && unpriced > 0 }
+    var costPerMillion: Double? {
+        guard unpriced == 0, tokens.total > 0, cost > 0 else { return nil }
+        return cost * 1_000_000 / Double(tokens.total)
+    }
 
     static func + (lhs: Self, rhs: Self) -> Self {
         Usage(
@@ -212,6 +216,7 @@ nonisolated struct Snapshot: Sendable {
     var sources: [Agent: SourceStatus] = [:]
     var quotas: [Quota] = []
     var scannedAt: Date?
+    var rateCardRevision = RateCard.revision
     var incomplete: Bool { sources.values.contains(where: \.incomplete) }
 }
 

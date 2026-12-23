@@ -57,6 +57,7 @@ extension Connection {
                 labelWidth: labelWidth, valueWidth: valueWidth)
         }
         let windows = menuWindows(at: now)
+        if windows.isEmpty && options.menuPeriods != nil { return .none }
         if windows.count == 1, let first = windows.first {
             return singleRow(
                 label: Self.shortMenuLabel(first.name),

@@ -3,6 +3,7 @@ import SwiftUI
 struct Overview: View {
     @Environment(AppModel.self) private var app
     let report: Report
+    @State private var chooseDates = false
 
     var body: some View {
         @Bindable var app = app
@@ -179,6 +180,8 @@ struct Overview: View {
                         }
                     }
                 }
+                Divider()
+                Button("自定日期…", systemImage: "calendar") { chooseDates = true }
             } label: {
                 Text(
                     app.selection.focus != nil ? (dates.lowerBound == report.today ? "今天" : "当日") : report.period.title
@@ -187,6 +190,12 @@ struct Overview: View {
             }
             .menuStyle(.borderlessButton).fixedSize()
             .help("选择总览、用量明细和导出的日期范围")
+            .popover(isPresented: $chooseDates) {
+                DateRangePicker(selection: dates, today: report.today) { range in
+                    app.selection.selectPeriod(.custom(range))
+                    chooseDates = false
+                }
+            }
             Text(single ? Format.date(dates.lowerBound, year: true) : Format.range(dates))
                 .font(Layout.label).foregroundStyle(Color(.muted)).lineLimit(1)
         }
@@ -337,5 +346,39 @@ struct TokenComposition: View {
         .fixedSize()
         .help("\(title) · \(count.formatted()) · 占全部 Token \(Format.percent(ratio))")
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct DateRangePicker: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var start: Date
+    @State private var end: Date
+    let today: Date
+    let apply: (ClosedRange<Date>) -> Void
+
+    init(selection: ClosedRange<Date>, today: Date, apply: @escaping (ClosedRange<Date>) -> Void) {
+        _start = State(initialValue: selection.lowerBound)
+        _end = State(initialValue: selection.upperBound)
+        self.today = today
+        self.apply = apply
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Layout.regular) {
+            Text("自定日期").font(.headline)
+            DatePicker("从", selection: $start, in: ...today, displayedComponents: .date)
+                .onChange(of: start) { if end < start { end = start } }
+            DatePicker("至", selection: $end, in: ...today, displayedComponents: .date)
+                .onChange(of: end) { if start > end { start = end } }
+            HStack {
+                Button("本月") {
+                    start = Calendar.current.dateInterval(of: .month, for: today)!.start
+                    end = today
+                }
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("应用") { apply(min(start, end)...max(start, end)) }.keyboardShortcut(.defaultAction)
+            }
+        }.datePickerStyle(.compact).padding(Layout.large).frame(width: 280)
     }
 }

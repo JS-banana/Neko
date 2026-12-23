@@ -4,7 +4,7 @@ import os
 // USD per million tokens at standard rates. Remote PricingCatalog takes precedence;
 // built-in entries serve as offline fallback. See docs/SOURCES.md.
 nonisolated struct RateCard: Codable, Equatable, Sendable {
-    static let builtinRevision = "2026-12-23.1"
+    static let builtinRevision = "2026-12-23.2"
     private static let catalogLock = OSAllocatedUnfairLock<PricingCatalog?>(initialState: nil)
     static var activeCatalog: PricingCatalog? {
         get { catalogLock.withLock { $0 } }
@@ -15,6 +15,8 @@ nonisolated struct RateCard: Codable, Equatable, Sendable {
     }
     static var revision: String { revision(for: activeCatalog) }
     static let geminiFlashChange = Date(timeIntervalSince1970: 1_798_761_600)  // 2027-01-01 UTC
+    static let geminiFlashModels: Set<String> = ["gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.8-flash-n"]
+    static let originalFlashRate = RateCard(0.75, 3.75, 0.075)
     let input: Double
     let output: Double
     let read: Double
@@ -109,8 +111,8 @@ nonisolated struct RateCard: Codable, Equatable, Sendable {
         case "gpt-4o": rate = RateCard(2.50, 10, 1.25)
         case "gpt-4o-mini": rate = RateCard(0.15, 0.60, 0.075)
         case "gemini-3-flash", "gemini-3-flash-preview": rate = RateCard(0.50, 3, 0.05)
-        case "gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.8-flash-n":
-            rate = date >= geminiFlashChange ? RateCard(1.5, 7.5, 0.15) : RateCard(0.75, 3.75, 0.075)
+        case _ where geminiFlashModels.contains(name):
+            rate = date >= geminiFlashChange ? RateCard(1.5, 7.5, 0.15) : originalFlashRate
         case "gemini-helium", "gemini-4-helium", "gemini-4-hydrogen":
             rate = RateCard(1.5, 7.5, 0.075)
         case "gemini-4-carbon": rate = RateCard(4, 20, 0.20)
@@ -125,17 +127,31 @@ nonisolated struct RateCard: Codable, Equatable, Sendable {
         case "kimi-k3.1-pro-highspeed", "k3.1-pro-highspeed": rate = RateCard(4, 20, 0.20, hour: 8)
         case "minimax-m4": rate = RateCard(0.8, 3.1, 0.05)
         case "hy4-preview", "hy4": rate = RateCard(0.834, 2.501, 0.042)
-        default:
-            guard let rates = builtinTimeRates(name) else { return nil }
-            var utc = Calendar(identifier: .gregorian)
-            utc.timeZone = .gmt
-            let hour = utc.component(.hour, from: date)
-            let peak =
-                (2...6).contains(utc.component(.weekday, from: date))
-                && ((1..<4).contains(hour) || (6..<10).contains(hour))
-            rate = peak ? rates.peak : rates.offPeak
+        default: return scheduledRate(name, at: date)
         }
         return rate
+    }
+
+    static func scheduledRate(_ model: String, at date: Date) -> RateCard? {
+        guard let rates = builtinTimeRates(model) else { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = .gmt
+        let hour = utc.component(.hour, from: date)
+        let peak =
+            (2...6).contains(utc.component(.weekday, from: date))
+            && ((1..<4).contains(hour) || (6..<10).contains(hour))
+        return peak ? rates.peak : rates.offPeak
+    }
+
+    static func contextTiers(
+        _ model: String, at date: Date, catalog: PricingCatalog? = activeCatalog
+    ) -> [Int: RateCard] {
+        if let remote = catalog?.contextTiers(model) { return remote }
+        let threshold = builtinContextThreshold(model)
+        guard let long = builtinLookup(model, prompt: threshold + 1, at: date),
+            long != builtinLookup(model, prompt: 0, at: date)
+        else { return [:] }
+        return [threshold: long]
     }
 
     static func contextThreshold(_ model: String, catalog: PricingCatalog? = activeCatalog) -> Int {
@@ -150,7 +166,10 @@ nonisolated struct RateCard: Codable, Equatable, Sendable {
         _ model: String, catalog: PricingCatalog? = activeCatalog
     ) -> (peak: RateCard, offPeak: RateCard)? {
         if let remote = catalog?.timeRates(model) { return remote }
-        return builtinTimeRates(model)
+        for key in PricingCatalog.candidates(for: model) {
+            if let rates = builtinTimeRates(key) { return rates }
+        }
+        return nil
     }
 
     private static func builtinTimeRates(_ model: String) -> (peak: RateCard, offPeak: RateCard)? {

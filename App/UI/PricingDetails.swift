@@ -30,7 +30,7 @@ private struct PricingDetails: View {
     var body: some View {
         let usage = rows.totalUsage
         let p = usage.pricing
-        let builtin = usage.requests - usage.unpriced - p.free - p.reported - p.clientEstimated
+        let estimated = usage.requests - usage.unpriced - p.free - p.reported - p.clientEstimated
         let model = Set(rows.map(\.model)).count == 1 ? rows.first?.model : nil
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.medium) {
@@ -47,12 +47,12 @@ private struct PricingDetails: View {
                     }
                 }
                 VStack(spacing: Layout.small) {
-                    if builtin > 0 { item("动态价目表估算", "\(builtin.formatted()) 次") }
+                    if estimated > 0 { item("价目表估算", "\(estimated.formatted()) 次") }
                     if p.clientEstimated > 0 { item("客户端估算", "\(p.clientEstimated.formatted()) 条") }
                     if p.reported > 0 { item("日志金额", "\(p.reported.formatted()) 条") }
                     if p.free > 0 { item("明确免费", "\(p.free.formatted()) 次") }
-                    if usage.tokens.total > 0 && usage.cost > 0 {
-                        item("每百万 Token", Format.dollars(usage.cost * 1_000_000 / Double(usage.tokens.total)))
+                    if let average = usage.costPerMillion {
+                        item("每百万 Token", Format.dollars(average))
                     }
                 }
                 if p.explained > 0 {
@@ -69,7 +69,7 @@ private struct PricingDetails: View {
                         Divider()
                     }
                     if p.explained != usage.requests {
-                        Text("缓存与加价拆分仅覆盖与内置单价一致的 \(p.explained.formatted()) 条记录。")
+                        Text("缓存与加价拆分仅覆盖与价目表单价一致的 \(p.explained.formatted()) 条记录。")
                             .font(Layout.detail).foregroundStyle(Color(.muted))
                     }
                     VStack(spacing: Layout.small) {
@@ -79,7 +79,7 @@ private struct PricingDetails: View {
                     Text("缓存读写已计入总价。节省额按同档普通输入与缓存读取的差价估算。")
                         .font(Layout.detail).foregroundStyle(Color(.muted))
                     if let model, let date = rows.first?.day, let rate = RateCard.lookup(model, prompt: 0, at: date) {
-                        let tier = RateCard.lookup(model, prompt: 1_000_000, at: date)
+                        let tiers = RateCard.contextTiers(model, at: date)
                         Divider()
                         let timed = RateCard.timeRates(model)
                         let changes = rows.contains { row in
@@ -103,7 +103,9 @@ private struct PricingDetails: View {
                                     priceRow("高峰", timed.peak)
                                 } else {
                                     priceRow("普通", rate)
-                                    if let tier, tier != rate { priceRow("长上下文", tier) }
+                                    ForEach(tiers.keys.sorted(), id: \.self) { limit in
+                                        if let tier = tiers[limit] { priceRow("超过 \(limit.formatted())", tier) }
+                                    }
                                 }
                             }.font(Layout.detail).monospacedDigit()
                         }
@@ -112,9 +114,8 @@ private struct PricingDetails: View {
                                 Text("高峰按周一至周五 UTC 01:00–04:00、06:00–10:00 估算，未校正法定节假日。")
                             } else if changes {
                                 Text("所选日期跨越调价时间，已按每次请求的发生时间分别计算。")
-                            } else if tier != rate {
-                                let limit = RateCard.contextThreshold(model).formatted()
-                                Text("单次输入含缓存超过 \(limit) Token 时，整次请求采用长上下文单价。")
+                            } else if !tiers.isEmpty {
+                                Text("单次输入含缓存。超过多个门槛时，整次请求按其中最高一档计价。")
                             }
                             if rate.hourWrite != rate.write {
                                 Text("缓存写入列为短时单价，1 小时写入为 \(rate.hourWrite.formatted()) 美元 / 百万 Token。")

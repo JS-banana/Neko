@@ -10,16 +10,12 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
     }
 
     let base: RateCard
-    let contextThreshold: Int?
-    let longContext: RateCard?
+    let tiers: [Int: RateCard]
     let schedule: [TimeRule]
 
-    init(
-        base: RateCard, contextThreshold: Int? = nil, longContext: RateCard? = nil, schedule: [TimeRule] = []
-    ) {
+    init(base: RateCard, tiers: [Int: RateCard] = [:], schedule: [TimeRule] = []) {
         self.base = base
-        self.contextThreshold = contextThreshold
-        self.longContext = longContext
+        self.tiers = tiers
         self.schedule = schedule
     }
 
@@ -36,17 +32,13 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
                     : (hhmm >= rule.startHHMM || hhmm < rule.endHHMM)
                 if matches { return rule.rate }
             }
-            return base
         }
-        if let contextThreshold, let longContext, prompt > contextThreshold {
-            return longContext
-        }
-        return base
+        return tiers.lazy.filter { prompt > $0.key }.max { $0.key < $1.key }?.value ?? base
     }
 
     func timeRates() -> (peak: RateCard, offPeak: RateCard)? {
-        guard schedule.count >= 2 else { return nil }
-        let rates = schedule.map(\.rate)
+        guard !schedule.isEmpty else { return nil }
+        let rates = [base] + schedule.map(\.rate)
         guard let peak = rates.max(by: { $0.input < $1.input }),
             let offPeak = rates.min(by: { $0.input < $1.input }),
             peak != offPeak
@@ -56,7 +48,7 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
 }
 
 nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
     static let openRouterURL = URL(string: "https://openrouter.ai/api/v1/models")!
     static let modelsDevURL = URL(string: "https://models.dev/api.json")!
     static let canonicalModelsDevProviders = [
@@ -192,23 +184,37 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         return result
     }
 
-    private func entry(for model: String) -> RemoteRate? {
-        for key in Self.candidates(for: model) {
-            if let match = entries[key] { return match }
-        }
-        return nil
+    private func entry(for keys: [String]) -> RemoteRate? {
+        let matches = keys.lazy.compactMap { entries[$0] }
+        // A plain alias must not mask the schedule on its canonical model.
+        return matches.first { !$0.schedule.isEmpty } ?? matches.first
     }
 
     func lookup(_ model: String, prompt: Int, at date: Date) -> RateCard? {
-        entry(for: model)?.resolve(prompt: prompt, at: date)
+        let keys = Self.candidates(for: model)
+        // Current quotes have no effective date. They cannot reprice the earlier period.
+        if date < RateCard.geminiFlashChange, keys.contains(where: RateCard.geminiFlashModels.contains) {
+            return RateCard.originalFlashRate
+        }
+        guard let entry = entry(for: keys) else { return nil }
+        if entry.schedule.isEmpty, keys.first?.hasPrefix("deepseek-") == true {
+            for key in keys {
+                if let rate = RateCard.scheduledRate(key, at: date) { return rate }
+            }
+        }
+        return entry.resolve(prompt: prompt, at: date)
     }
 
     func contextThreshold(_ model: String) -> Int? {
-        entry(for: model)?.contextThreshold
+        contextTiers(model)?.keys.min()
+    }
+
+    func contextTiers(_ model: String) -> [Int: RateCard]? {
+        entry(for: Self.candidates(for: model))?.tiers
     }
 
     func timeRates(_ model: String) -> (peak: RateCard, offPeak: RateCard)? {
-        entry(for: model)?.timeRates()
+        entry(for: Self.candidates(for: model))?.timeRates()
     }
 
     // MARK: - Parsers
@@ -218,34 +224,31 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         "thursday": 5, "friday": 6, "saturday": 7,
     ]
 
-    private static func perTokenToPerMillion(_ raw: Any?) -> Double? {
-        let value: Double?
-        if let text = raw as? String {
-            value = Double(text.trimmingCharacters(in: .whitespaces))
-        } else if let number = raw as? Double {
-            value = number
-        } else if let number = raw as? Int {
-            value = Double(number)
-        } else {
-            value = nil
-        }
-        guard let value, value.isFinite, value >= 0 else { return nil }
-        return (value * 1_000_000_000_000).rounded() / 1_000_000
+    private static func rate(_ raw: Any?, perToken: Bool = false) -> Double? {
+        let value = (raw as? String).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) } ?? quotaNumber(raw)
+        guard let value, value >= 0 else { return nil }
+        let scaled = value * (perToken ? 1_000_000_000_000 : 1_000_000)
+        return scaled.isFinite ? scaled.rounded() / 1_000_000 : nil
     }
 
-    private static func positiveMillionRate(_ raw: Any?) -> Double? {
-        let value: Double?
-        if let number = raw as? Double {
-            value = number
-        } else if let number = raw as? Int {
-            value = Double(number)
-        } else if let text = raw as? String {
-            value = Double(text.trimmingCharacters(in: .whitespaces))
-        } else {
-            value = nil
-        }
-        guard let value, value.isFinite, value >= 0 else { return nil }
-        return (value * 1_000_000).rounded() / 1_000_000
+    private static func contextSize(_ raw: Any?) -> Int? {
+        guard let value = quotaNumber(raw), let size = Int(exactly: value), validCount(size) > 0 else { return nil }
+        return size
+    }
+
+    private static func utcTime(_ raw: Any?, end: Bool) -> Int? {
+        guard let raw else { return end ? 2400 : 0 }
+        guard let value = quotaNumber(raw), let time = Int(exactly: value) else { return nil }
+        if end && (time == 0 || time == 2400) { return 2400 }
+        guard (0..<2400).contains(time), time % 100 < 60 else { return nil }
+        return time
+    }
+
+    private static func cacheRead(_ value: Double?, input: Double, key: String) -> Double? {
+        if let value { return value }
+        // GPT Pro has no published cache rate. A missing rate is not a full-price read.
+        if key.hasPrefix("gpt-"), candidates(for: key).contains(where: { $0.hasSuffix("-pro") }) { return nil }
+        return input
     }
 
     static func parseOpenRouter(_ data: Data) throws -> [String: RemoteRate] {
@@ -255,6 +258,7 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             throw CocoaError(.fileReadCorruptFile)
         }
         var result: [String: RemoteRate] = [:]
+        func perTokenToPerMillion(_ raw: Any?) -> Double? { rate(raw, perToken: true) }
         var canonicalKeys = Set<String>()
         for item in items {
             guard let id = item["id"] as? String, !id.contains(":"),
@@ -269,15 +273,15 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             guard !key.isEmpty else { continue }
             if isAlias && canonicalKeys.contains(key) { continue }
 
-            let read = perTokenToPerMillion(pricing["input_cache_read"]) ?? input
+            guard let read = cacheRead(perTokenToPerMillion(pricing["input_cache_read"]), input: input, key: key)
+            else { continue }
             let rawWrite = perTokenToPerMillion(pricing["input_cache_write"])
             let write = (rawWrite ?? 0) > 0 ? rawWrite! : input
             let rawHour = perTokenToPerMillion(pricing["input_cache_write_1h"])
             let hour = (rawHour ?? 0) > 0 ? rawHour! : write
             let base = RateCard(input, output, read, write: write, hour: hour)
 
-            var threshold: Int?
-            var longRate: RateCard?
+            var tiers: [Int: RateCard] = [:]
             var schedule: [RemoteRate.TimeRule] = []
             if let overrides = pricing["overrides"] as? [[String: Any]] {
                 for override in overrides {
@@ -291,34 +295,28 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                         (rawOHour ?? 0) > 0 ? rawOHour! : (rawOWrite != nil && rawOWrite! > 0 ? oWrite : base.hourWrite)
                     let card = RateCard(oInput, oOutput, oRead, write: oWrite, hour: oHour)
 
-                    if let minPrompt = override["min_prompt_tokens"] as? Int, minPrompt > 0 {
-                        threshold = minPrompt
-                        longRate = card
-                    } else if let minPrompt = override["min_prompt_tokens"] as? Double, minPrompt > 0 {
-                        threshold = Int(minPrompt)
-                        longRate = card
-                    }
                     if let dayNames = override["utc_days"] as? [String] {
                         let weekdays = dayNames.compactMap { weekdayMap[$0.lowercased()] }
-                        guard !weekdays.isEmpty else { continue }
-                        let start =
-                            (override["utc_start"] as? Int) ?? (override["utc_start"] as? Double).map(Int.init) ?? 0
-                        let rawEnd = (override["utc_end"] as? Int) ?? (override["utc_end"] as? Double).map(Int.init)
-                        let end = (rawEnd == nil || rawEnd == 0) ? 2400 : rawEnd!
+                        guard !weekdays.isEmpty, weekdays.count == dayNames.count,
+                            let start = utcTime(override["utc_start"], end: false),
+                            let end = utcTime(override["utc_end"], end: true), start != end
+                        else { continue }
                         schedule.append(
                             RemoteRate.TimeRule(weekdays: weekdays, startHHMM: start, endHHMM: end, rate: card))
+                    } else if let size = contextSize(override["min_prompt_tokens"]) {
+                        tiers[size] = card
                     }
                 }
             }
-            let entry = RemoteRate(
-                base: base, contextThreshold: threshold, longContext: longRate, schedule: schedule)
-            result[key] = entry
+            result[key] = RemoteRate(base: base, tiers: tiers, schedule: schedule)
             if !isAlias { canonicalKeys.insert(key) }
-            if let dateless = stripDateSuffix(key), !dateless.isEmpty {
-                if result[dateless] == nil || (result[dateless]?.schedule.isEmpty == true && !schedule.isEmpty) {
-                    result[dateless] = entry
-                    if !isAlias { canonicalKeys.insert(dateless) }
-                }
+        }
+        // Resolve dated aliases after reading all exact keys. A scheduled
+        // variant beats a flat quote regardless of response order.
+        for key in result.keys.sorted(by: >) {
+            guard let dateless = stripDateSuffix(key), let entry = result[key] else { continue }
+            if result[dateless] == nil || (result[dateless]?.schedule.isEmpty == true && !entry.schedule.isEmpty) {
+                result[dateless] = entry
             }
         }
         return result
@@ -336,37 +334,32 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             for (modelID, rawModel) in models {
                 guard let info = rawModel as? [String: Any],
                     let cost = info["cost"] as? [String: Any],
-                    let input = positiveMillionRate(cost["input"]),
-                    let output = positiveMillionRate(cost["output"]),
+                    let input = rate(cost["input"]),
+                    let output = rate(cost["output"]),
                     input > 0 || output > 0
                 else { continue }
                 let key = normalizeKey(modelID)
                 guard !key.isEmpty, result[key] == nil else { continue }
-                let read = positiveMillionRate(cost["cache_read"]) ?? input
-                let rawWrite = positiveMillionRate(cost["cache_write"])
+                guard let read = cacheRead(rate(cost["cache_read"]), input: input, key: key) else { continue }
+                let rawWrite = rate(cost["cache_write"])
                 let write = (rawWrite ?? 0) > 0 ? rawWrite! : input
                 let base = RateCard(input, output, read, write: write)
 
-                var threshold: Int?
-                var longRate: RateCard?
-                if let tiers = cost["tiers"] as? [[String: Any]] {
-                    for tier in tiers {
+                var tiers: [Int: RateCard] = [:]
+                if let prices = cost["tiers"] as? [[String: Any]] {
+                    for tier in prices {
                         guard let meta = tier["tier"] as? [String: Any],
-                            (meta["type"] as? String) == "context"
+                            (meta["type"] as? String) == "context", let size = contextSize(meta["size"])
                         else { continue }
-                        let size = (meta["size"] as? Int) ?? (meta["size"] as? Double).map(Int.init) ?? 0
-                        guard size > 0 else { continue }
-                        let tInput = positiveMillionRate(tier["input"]) ?? base.input
-                        let tOutput = positiveMillionRate(tier["output"]) ?? base.output
-                        let tRead = positiveMillionRate(tier["cache_read"]) ?? base.read
-                        let rawTWrite = positiveMillionRate(tier["cache_write"])
+                        let tInput = rate(tier["input"]) ?? base.input
+                        let tOutput = rate(tier["output"]) ?? base.output
+                        let tRead = rate(tier["cache_read"]) ?? base.read
+                        let rawTWrite = rate(tier["cache_write"])
                         let tWrite = (rawTWrite ?? 0) > 0 ? rawTWrite! : base.write
-                        threshold = size
-                        longRate = RateCard(tInput, tOutput, tRead, write: tWrite)
-                        break
+                        tiers[size] = RateCard(tInput, tOutput, tRead, write: tWrite)
                     }
                 }
-                result[key] = RemoteRate(base: base, contextThreshold: threshold, longContext: longRate)
+                result[key] = RemoteRate(base: base, tiers: tiers)
             }
         }
         return result
@@ -376,34 +369,25 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         openRouter: [String: RemoteRate], modelsDev: [String: RemoteRate],
         sources: [String]? = nil, fetchedAt: Date = .now
     ) -> PricingCatalog {
+        func supplement(_ card: RateCard, from other: RateCard?) -> RateCard {
+            guard card.hourWrite == card.write, let other else { return card }
+            return RateCard(card.input, card.output, card.read, write: card.write, hour: other.hourWrite)
+        }
+
         var merged = openRouter
         for (key, md) in modelsDev {
-            if let or = merged[key] {
-                if !or.schedule.isEmpty && md.schedule.isEmpty {
-                    continue
-                }
-                let hourWrite =
-                    or.base.hourWrite != or.base.write && md.base.hourWrite == md.base.write
-                    ? or.base.hourWrite : md.base.hourWrite
-                let base = RateCard(
-                    md.base.input, md.base.output, md.base.read, write: md.base.write, hour: hourWrite)
-                let threshold = md.contextThreshold ?? or.contextThreshold
-                let longContext: RateCard?
-                if let mdLong = md.longContext {
-                    let longHour =
-                        (or.longContext.map { $0.hourWrite != $0.write } == true
-                            && mdLong.hourWrite == mdLong.write)
-                        ? or.longContext!.hourWrite : mdLong.hourWrite
-                    longContext = RateCard(
-                        mdLong.input, mdLong.output, mdLong.read, write: mdLong.write, hour: longHour)
-                } else {
-                    longContext = or.longContext
-                }
-                merged[key] = RemoteRate(
-                    base: base, contextThreshold: threshold, longContext: longContext, schedule: or.schedule)
-            } else {
-                merged[key] = md
+            let matches = candidates(for: key).compactMap { openRouter[$0] }
+            if let timed = matches.first(where: { !$0.schedule.isEmpty }) {
+                merged[key] = timed
+                continue
             }
+            let base = supplement(md.base, from: matches.map(\.base).first { $0.hourWrite != $0.write })
+            var tiers = matches.first?.tiers ?? [:]
+            for (size, card) in md.tiers {
+                let other = matches.compactMap { $0.tiers[size] }.first { $0.hourWrite != $0.write }
+                tiers[size] = supplement(card, from: other)
+            }
+            merged[key] = RemoteRate(base: base, tiers: tiers, schedule: md.schedule)
         }
         let usedSources =
             sources
@@ -425,9 +409,9 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             let entry = entries[key]!
             feed(key + "=")
             feedCard(entry.base)
-            if let threshold = entry.contextThreshold, let long = entry.longContext {
+            for threshold in entry.tiers.keys.sorted() {
                 feed("ctx\(threshold):")
-                feedCard(long)
+                feedCard(entry.tiers[threshold]!)
             }
             for rule in entry.schedule {
                 feed("sch\(rule.weekdays),\(rule.startHHMM)-\(rule.endHHMM):")
@@ -480,22 +464,18 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         return data
     }
 
-    static func fetch(session: URLSession = makeSession()) async throws -> PricingCatalog {
-        async let openRouterTask: [String: RemoteRate]? = {
-            guard let data = try? await download(openRouterURL, session: session) else { return nil }
-            return try? parseOpenRouter(data)
-        }()
-        async let modelsDevTask: [String: RemoteRate]? = {
-            guard let data = try? await download(modelsDevURL, session: session) else { return nil }
-            return try? parseModelsDev(data)
-        }()
-        let (openRouter, modelsDev) = await (openRouterTask, modelsDevTask)
-        guard let orEntries = openRouter ?? (modelsDev != nil ? [:] : nil),
-            let mdEntries = modelsDev ?? (openRouter != nil ? [:] : nil),
-            !orEntries.isEmpty || !mdEntries.isEmpty
-        else {
-            throw URLError(.cannotLoadFromNetwork)
-        }
+    @concurrent static func fetch(session: URLSession = makeSession()) async throws -> PricingCatalog {
+        async let openRouter = download(openRouterURL, session: session)
+        async let modelsDev = download(modelsDevURL, session: session)
+        let data = try await (openRouter, modelsDev)
+        try Task.checkCancellation()
+        return try parse(openRouter: data.0, modelsDev: data.1)
+    }
+
+    static func parse(openRouter: Data, modelsDev: Data) throws -> PricingCatalog {
+        let orEntries = try parseOpenRouter(openRouter)
+        let mdEntries = try parseModelsDev(modelsDev)
+        guard !orEntries.isEmpty, !mdEntries.isEmpty else { throw URLError(.badServerResponse) }
         return merge(openRouter: orEntries, modelsDev: mdEntries, fetchedAt: .now)
     }
 }

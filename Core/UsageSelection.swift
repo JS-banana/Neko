@@ -106,8 +106,8 @@ nonisolated struct UsageSelection {
         selectDay(day)
     }
 
-    func report(in days: [DailyUsage], now: Date) -> Report {
-        Report(days: days, period: period, agent: client, focus: focus, now: now)
+    func report(in days: [DailyUsage], now: Date, rateCardRevision: String = RateCard.revision) -> Report {
+        Report(days: days, period: period, agent: client, focus: focus, now: now, rateCardRevision: rateCardRevision)
     }
 
     func activity(in days: [DailyUsage], now: Date) -> [Date: Usage] {

@@ -376,12 +376,12 @@ struct ScanButton: View {
                 return
             }
             app.refreshPage()
-            completed = true
         } label: {
             ZStack {
                 Image(
                     systemName: problem
-                        ? "folder.badge.questionmark" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
+                        ? "folder.badge.questionmark"
+                        : (completed && !app.isRefreshing ? "checkmark" : "arrow.clockwise")
                 )
                 .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting && !problem ? 0 : 1)
                 if waiting && !problem { ProgressView().controlSize(.small) }
@@ -389,21 +389,24 @@ struct ScanButton: View {
             .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
-        .disabled(app.isScanning && !problem)
+        .disabled(app.isRefreshing && !problem)
         .help(help)
         .accessibilityLabel(title)
-        .accessibilityValue(app.isScanning && !problem ? "正在扫描" : help)
-        .task(id: app.isScanning) {
-            if app.isScanning {
+        .accessibilityValue(app.isRefreshing && !problem ? "正在刷新" : help)
+        .task(id: app.isRefreshing) {
+            if app.isRefreshing {
+                completed = false
                 try? await Task.sleep(for: Layout.loadingDelay)
                 if !Task.isCancelled { waiting = true }
             } else {
                 waiting = false
-                if completed {
-                    try? await Task.sleep(for: .milliseconds(850))
-                    if !Task.isCancelled { completed = false }
-                }
             }
+        }
+        .onChange(of: app.manualRefreshToken) { completed = true }
+        .task(id: completed) {
+            guard completed else { return }
+            try? await Task.sleep(for: .milliseconds(850))
+            if !Task.isCancelled { completed = false }
         }
     }
 }
