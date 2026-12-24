@@ -1,5 +1,16 @@
 # Neko changelog
 
+## 0.5.0
+
+- Click the menu bar cat to see today's usage and a seven-day trend. Switch between tokens and cost, then click a day to see which tools and models you used.
+- Choose a service and up to two quota periods to keep in the menu bar. Other quotas refresh on demand when you open the popover or the Quotas page. A one-time check grants no background access.
+- Track Gemini CLI usage offline. Neko reads local session files with a bundled parser. No extra installation or sign-in is needed.
+- Neko now updates its price list from OpenRouter and models.dev. If a refresh fails or a pricing tier is incomplete, Neko keeps the last compatible list. Built-in rates are available offline.
+- Open cost details to check context tiers, cache charges, and how writes with unknown durations were estimated. Missing prices appear as a dash, free requests show $0.00, and partial totals include only known costs. CSV exports include the pricing revision.
+- Neko counts individual Codex responses more accurately, avoids duplicate Cursor events, and retries interrupted Antigravity scans.
+
+Upgrading from 0.4.0? The first refresh rebuilds the usage index from logs and imports still on this Mac. Neko keeps the previous index and your Cursor imports. If you have deleted logs, older requests may be missing from the new totals. More precise cache counts and pricing rules can also change past estimates.
+
 ## 0.4.0
 
 - Install Neko from a universal disk image. Open `Neko-0.4.0-macOS-universal.dmg` and drag `Neko.app` to Applications. The same installer runs natively on Apple silicon and Intel Macs. ZIP downloads and in-app updates remain available.

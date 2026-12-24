@@ -554,7 +554,8 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
 
     private static func download(_ url: URL, session: URLSession) async throws -> Data {
         var request = URLRequest(url: url)
-        request.setValue("Neko/0.4.0", forHTTPHeaderField: "User-Agent")
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        request.setValue("Neko/\(version)", forHTTPHeaderField: "User-Agent")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), !data.isEmpty else {
