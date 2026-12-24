@@ -40,7 +40,7 @@ nonisolated enum AgentDatabase {
                 result.append(
                     Generation(
                         id: "request:" + query.text(0), date: date, model: query.text(1).lowercased(),
-                        tokens: tokens, failed: failed))
+                        tokens: tokens, rawModel: query.text(1), failed: failed))
             }
         }
 
@@ -60,7 +60,8 @@ nonisolated enum AgentDatabase {
                     json_extract(data,'$.tokens.input'),json_extract(data,'$.tokens.output'),
                     json_extract(data,'$.tokens.cache.read'),json_extract(data,'$.tokens.cache.write'),
                     json_extract(data,'$.tokens.reasoning'),json_extract(data,'$.tokens.total'),
-                    json_extract(data,'$.cost'),json_type(data,'$.error')='object'
+                    json_extract(data,'$.cost'),json_type(data,'$.error')='object',
+                    COALESCE(json_extract(data,'$.model.providerID'),json_extract(data,'$.providerID'))
                 FROM \(table)
                 WHERE CASE WHEN json_valid(data) THEN \(role) IN ('assistant','compaction') ELSE 0 END
                 """)
@@ -86,7 +87,8 @@ nonisolated enum AgentDatabase {
                 let source = PriceSource.client(model: model, amount: query.number(10))
                 result.append(
                     Generation(
-                        id: key, date: date, model: model, tokens: tokens, reportedUSD: query.number(10),
+                        id: key, date: date, model: model, tokens: tokens, rawModel: query.text(3),
+                        provider: query.text(12), reportedUSD: query.number(10),
                         priceSource: source, failed: failed))
             }
         }
@@ -115,7 +117,7 @@ nonisolated enum AgentDatabase {
             let last = detail && columns.contains("last_seen") ? "NULLIF(u.last_seen,0)," : ""
             let fields = [
                 "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens",
-                "actual_cost_usd", "estimated_cost_usd",
+                "actual_cost_usd", "estimated_cost_usd", "billing_provider",
             ].map { columns.contains($0) ? prefix + $0 : "0" }.joined(separator: ",")
             let query = try db.prepare(
                 """
@@ -145,7 +147,7 @@ nonisolated enum AgentDatabase {
                 result.append(
                     Generation(
                         id: key, date: date, model: model, tokens: tokens,
-                        reportedUSD: actual > 0 ? actual : query.number(9),
+                        provider: query.text(10), reportedUSD: actual > 0 ? actual : query.number(9),
                         priceSource: actual > 0 ? .reported : .clientEstimate,
                         aggregate: true))
             }

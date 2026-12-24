@@ -196,6 +196,7 @@ struct UsageTests {
         #expect(total.tokens == Tokens(input: 15, output: 16, reasoning: 2))
         #expect(total.unpriced == 1)
         #expect(snapshot.days.filter { $0.model == "gpt-5.5" }.totalUsage.tokens.total == 18)
+        try saveReplay("steps", file: file, index: home.appending(path: "idx"))
     }
 
     @Test func crossDayReplayMatchesColdRebuild() async throws {

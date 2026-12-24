@@ -9,7 +9,7 @@ PRODUCTS := $(DATA)/Build/Products
 DIST ?= dist/Neko
 ARCHIVE = $(DIST)/$(shell python3 -B scripts/updates.py archive-name)
 
-.PHONY: debug run test release package feed test-updates previews motion measure prices lint format check
+.PHONY: debug run test release package feed test-updates test-pricing previews motion measure prices lint format check
 
 debug:
 	$(LOCAL) build
@@ -67,5 +67,9 @@ lint:
 format:
 	xcrun swift-format format --in-place --recursive App Core Tests
 
-check: lint test package
+test-pricing:
+	python3 -B scripts/pricing.py --check
+	python3 -B scripts/test_pricing.py
+
+check: lint test-pricing test package
 	$(MAKE) test-updates

@@ -717,6 +717,27 @@ extension ConnectionTests {
         #expect(due(opening) == nil)
     }
 
+    @Test func manualRefreshJoinsAScheduledQueryQueuedOnTheSameTurn() async throws {
+        let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = LockedAccounts()
+        await client.lock(false)
+        let store = Accounts(client: client, defaults: defaults)
+        let wallet = APIAccount(provider: .deepSeek, name: "Demo")
+        try await store.save(wallet, key: "fixture")
+        store.display[wallet.id].queryApproved = true
+        let row = Connection(id: wallet.id, api: wallet, options: store.display[wallet.id])
+        await client.delayResponses(true)
+        // Do not yield before refresh. Neither caller has registered a request yet.
+        let scheduled = Task { await store.query(row, mode: .scheduled) }
+        let manual = await store.refresh([row])
+        #expect(manual)
+        #expect(await scheduled.value)
+        #expect(await client.queries == 1)
+        #expect(store.latest[row.id] != nil)
+    }
+
     @Test func suspensionCancelsInFlightAndBlocksAllQueryModes() async throws {
         let suite = LegacyMigration.releaseID + ".tests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

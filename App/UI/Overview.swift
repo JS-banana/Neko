@@ -94,7 +94,7 @@ struct Overview: View {
                     }
                 }
                 if usage.requests > 0 {
-                    Breakdown(rows: report.rows, metric: app.selection.metric, client: app.selection.client)
+                    Breakdown(report: report, metric: app.selection.metric, client: app.selection.client)
                 } else {
                     ContentUnavailableView {
                         Label(usage.failures > 0 ? "只有零用量失败记录" : "这段时间没有用量记录", systemImage: "calendar")
@@ -207,14 +207,15 @@ struct Overview: View {
         let usage = report.total
         let token = Format.tokenReading(usage.tokens.total)
         if app.selection.metric == .cost {
-            PricingButton(rows: report.rows, corner: Layout.tileCorner) {
+            PricingButton(report: report, rows: report.rows, corner: Layout.tileCorner) {
                 HStack(alignment: .firstTextBaseline, spacing: Layout.small) {
                     Text(Format.cost(usage)).font(Layout.hero)
-                    Text("USD").font(Layout.heroUnit)
+                    if usage.hasPrice { Text("USD").font(Layout.heroUnit) }
                 }
                 .padding(.horizontal, Layout.small)
                 .padding(.vertical, 2)
                 .lineLimit(1).minimumScaleFactor(0.56)
+                .accessibilityLabel(Format.cost(usage, missing: "暂无报价"))
             }
             .padding(.leading, -Layout.small)
         } else {
@@ -241,7 +242,7 @@ struct Overview: View {
     @ViewBuilder private var secondaryReading: some View {
         let usage = report.total
         if app.selection.metric == .tokens {
-            PricingButton(rows: report.rows, corner: 6) {
+            PricingButton(report: report, rows: report.rows, corner: 6) {
                 stat(Format.costTitle(usage), Format.cost(usage))
                     .padding(.horizontal, Layout.small)
                     .frame(minHeight: 24)

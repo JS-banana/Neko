@@ -23,7 +23,7 @@ Codex 的 `cached_input_tokens` 和 `cache_read_input_tokens` 表示同一计数
 
 DeepSeek Harness 对消息和压缩摘要分别去重。结合 ID、事件时间、服务商、模型和五项 Token 区分复用同一 ID 的调用。缺少 ID 时优先用事件序号，再回退到文件和偏移量。分支中原样复制的记录只计一次，仍兼容 ISO 时间和 `data.model`。
 
-JSONL 末行已解码时，解析状态和读取位置一起前进。只写了一半的记录等下次追加后再解析。升级到解析版本 6 后，首次刷新会从本机现有来源重建索引，应用各客户端的去重和缓存规则。历史总量和预估费用可能变化。
+JSONL 末行已解码时，解析状态和读取位置一起前进。只写了一半的记录等下次追加后再解析。解析版本 7 首次刷新从现有日志和导入文件重建 v5 索引，保留 v4 文件。旧文件里无法还原的请求不会凭空补齐。WorkBuddy 和 ZCode 原始用量含 Responses 明细时，按含缓存的输入总数扣除读和写，推理从输出中单列。
 
 回归用合成样本对照[增量与冷启动](ARCHITECTURE.md#索引一致性)。候选核心的实测差异和接入条件见[本地统计实施计划](LOCAL_USAGE.md)。上游格式参考 [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/schema/src/token-usage.ts)、[Hermes](https://github.com/NousResearch/hermes-agent/blob/main/persistence/sqlite/_schema_ddl.py)、[Kimi](https://github.com/MoonshotAI/kimi-code/blob/main/docs/en/guides/sessions.md)、[DeepSeek](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md)。
 
@@ -46,13 +46,28 @@ JSONL 末行已解码时，解析状态和读取位置一起前进。只写了�
 
 ## 费用估算
 
-优先日志正数美元金额，区分实报和客户端估算。明确免费保留零费用，其余逐请求优先按远程[动态价目表](../Core/PricingCatalog.swift)（OpenRouter 与 models.dev，本机缓存于 `pricing-catalog.json`）估算，两份来源都成功解析且非空才更新缓存和同步时间。同步失败继续使用已有缓存，未命中时回退[内置价目表](../Core/RateCard.swift)。启动和唤醒时检查 6 小时有效期。总览手动刷新时，距上次同步超过 5 分钟就重新获取。也可在「本机用量」立即更新，只重算已收录的事件。界面展示标准美元数值，不加「≥」「<」前缀。不含订阅月费、套餐倍率、折扣、加速模式、工具费和税费。
+优先采用日志中的正数美元金额，区分实报和客户端估算，明确免费保留零费用。其余逐请求查询本机缓存的[动态价目表](../Core/PricingCatalog.swift)，未命中时回退[内置价目表](../Core/RateCard.swift)。内置表优先匹配完整型号，Claude、Gemini、DeepSeek 再按动态表的规则识别日期和客户端后缀。两边都缺价的请求保留用量。全部缺价时总览、明细和菜单栏显示「—」，CSV 金额留空。明确免费和完成扫描后当天无请求仍显示 $0.00。部分缺价时只合计已知金额，费用明细列出缺价条数。不含订阅月费、套餐倍率、折扣、加速模式、工具费和税费。
 
-长上下文按**每次请求的含缓存输入**选档。合并两份价目表的全部门槛，遇到相同门槛优先采用 models.dev 的报价。整次请求采用输入量严格超过的最高一档，刚好等于门槛时仍按前一档计价。例：`gpt-6.3-astra` 普通输入 10,000、缓存读取 290,000、输出 1,000，一次请求为 $0.452，均分两次为 $0.236，差额 $0.216。缓存费已含在总价中，节省额只比较同档价格。[可复核样例](../Tests/UsageRegressionTests.swift)
+启动和唤醒时检查缓存是否已满 6 小时。在总览手动刷新时，距上次同步超过 5 分钟就重新获取。「本机用量」可立即更新。弹层刷新和日志变化均不触发价目下载。OpenRouter 和 models.dev 都成功解析、非空且通过来源和合并规则校验后才更新缓存和同步时间。来源缺型号、已知档位或缓存报价意外消失时，保留上次兼容缓存。同步只重算已收录的事件，见[索引一致性](ARCHITECTURE.md#索引一致性)。
 
-动态报价没有历史生效时间时，Gemini Flash 在已知调价点前沿用旧价。DeepSeek 分时规则优先于普通报价，远程缺少分时规则时沿用内置时段。Claude 日期版本从等价型号补齐同档的 1 小时写入价。调价保留旧价、生效时间与历史分界两侧的测试。按原事件时间、单次用量和 1 小时写入量重算；保留实报、客户端估算和免费记录，失败整笔回滚。单价单位为美元/百万 Token。
+长上下文按**每次请求的含缓存输入**选档。合并基础报价相符的门槛，同一门槛优先采用 models.dev 原厂报价。整次请求采用输入量严格超过的最高一档，刚好等于门槛时仍按前一档计价。例：`gpt-6.3-astra` 普通输入 10,000、缓存读取 290,000、输出 1,000，一次请求为 $0.452，均分两次为 $0.236，差额 $0.216。缓存费已含在总价中，节省额只比较同档价格。[可复核样例](../Tests/UsageRegressionTests.swift)
 
-- `make prices` 分别用内置表和新下载的双源合并表核对 [OpenAI](https://developers.openai.com/api/docs/pricing/) 和 [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) 的公开标准价、缓存和适用门槛，并检查合并表里的 Gemini 调价、DeepSeek 分时、Claude 日期型号和 Qwen 多档计价，不改价。没有可用缓存价的 GPT Pro 暂不估算，缺少写入时长时按短时价。
+按事件时间、单次用量和已知写入时长重算，保留实报、客户端估算和免费记录。下面的本地规则只用于标准 API 等价估算，单价为美元／百万 Token。上游提供同渠道、同档位和有效期的完整报价后，按[固定样本](../Tests/PricingCatalogTests.swift)和[历史重算](../Tests/UsageRegressionTests.swift)对账，一致后撤除对应补充规则。
+
+| 适用范围 | 估算依据与边界 |
+| --- | --- |
+| OpenAI 写入 | [Responses API](https://developers.openai.com/api/docs/guides/prompt-caching) 的 `input_tokens_details.cache_write_tokens_details` 中，`ttl_30m_tokens` 与 `ttl_12h_tokens` 都有效且合计等于该次写入量时才分开计价。只在已核对型号、同档共同报价一致时使用独立的 12h 价。[当前核对的 Codex 版本](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/protocol/src/protocol.rs#L2626-L2660)只有写入总数，不能反推 12h |
+| Claude 写入 | [cache_creation 明细](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)中的 5m 和 1h 属于写入总量。超出总数时舍弃时长细分。未注明时长的部分按短时价估算 |
+| Qwen3 Coder Flash | [Alibaba 标准文本价](https://github.com/anomalyco/models.dev/blob/911b3e8a9c1d636476e63f36a7e88446e9aaf02c/providers/alibaba/models/qwen3-coder-flash.toml)的 32,000、128,000、256,000 三道门槛均支持离线匹配。缓存读沿用公开默认价，写入使用显式写价 |
+| Google | [Gemini 3.6、3.7、3.8 Flash](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.6-flash) 至 2026-12-31 UTC 的输入、输出、缓存读为 0.75 / 3.75 / 0.075。2027-01-01 起用标准价 1.50 / 7.50 / 0.15 或原厂新报价。日期切换按 UTC，报表归日仍按本地时区 |
+| Google 历史路由 | [2.5 Pro](https://aistudio.google.com/docs/deprecations#gemini-2.5-pro-models) 自 2026-12-01 转向 3.8 Flash，之前按[旧价](https://github.com/anomalyco/models.dev/blob/0e7c973457ed9f642f7c5c734d0a11728328f487/providers/google/models/gemini-2.5-pro.toml)执行 20 万分档。[3.5 Flash](https://aistudio.google.com/docs/changelog#10-08-2026) 在 2026-10-08 前按[旧价](https://github.com/anomalyco/models.dev/blob/79c6f2c4a37b287be78bc93f22fff5646dafb953/providers/google/models/gemini-3.5-flash.toml) 1.5 / 9 / 0.15。仅有日期的边界取 UTC 零点。`gemini-flash-latest` 仅从[可确认的观察日](https://github.com/anomalyco/models.dev/blob/911b3e8a9c1d636476e63f36a7e88446e9aaf02c/providers/google/models/gemini-flash-latest.toml) 2026-11-23 起估算，实际切换时刻未知，更早记录保留缺价 |
+| Moonshot | [Kimi](https://platform.kimi.ai/docs/pricing/chat) K3、K3.1 Pro、K3.1 Pro Highspeed 的 5 分钟 / 1 小时写入分别为 3 / 6、2 / 4、4 / 8。写入 100 万，其中 25 万为 1 小时，Pro 缓存费为 $2.50。日志不明时长按短时计算。按[原厂](https://github.com/anomalyco/models.dev/blob/911b3e8a9c1d636476e63f36a7e88446e9aaf02c/providers/moonshotai/models/kimi-k3.1-pro.toml)标准价折算，不用 Alibaba 的 1.837 覆盖原厂输入价 2。渠道前缀不证明实付金额 |
+| GPT、DeepSeek、GLM | GPT 已知内置型号优先原厂价，单独的中转报价不能替代原厂标准价。GPT 有明确写价时采用本档写价，未单列写价的旧型号、DeepSeek 分时档及 GLM-5.3/5.4 按本档普通输入价估算。ZCode 已从普通输入扣除了缓存创建量，按未命中输入计回一次，[Z.ai 缓存存储](https://docs.z.ai/guides/capabilities/cache)不另收费。DeepSeek 分时优先，缺分时规则时沿用内置时段，未校正中国法定节假日 |
+
+公开旧格式的缓存字段缺失或零占位不视作免费。补价须匹配型号、输入、输出和已有缓存字段，不跨档借价。缺少适用读写价且该请求使用了相应计数时保留缺价。明确免费记录仍为零。没有单独 1 小时价时按已知短时写价估算。有明确的 12h 用量却没有匹配的同档报价时保留缺价。日志中的已知渠道仅用于核对，主金额不推测实际结算渠道。
+
+- 断网时可用[生成的标准价](../Core/StandardRates.swift)与[本地历史和补充规则](../Core/RateCard.swift)。取价范围和更新步骤见[离线快照](UPSTREAM.md#c2-生成离线快照)。
+- `make prices` 分别用内置表和新下载的双源合并表核对 [OpenAI](https://developers.openai.com/api/docs/pricing/) 和 [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) 的公开标准价、缓存和适用门槛，并检查合并表里的 Gemini 调价、DeepSeek 分时、Claude 日期型号、Kimi 缓存时长和 Qwen 多档计价，不改价。没有可用缓存价的 GPT Pro 暂不估算，缺少写入时长时按短时价。
 - 其他供应商和历史价格人工核对：[Gemini](https://ai.google.dev/gemini-api/docs/pricing)、[Google Cloud](https://cloud.google.com/model-garden/pricing)、[DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/)（按 UTC 工作日，不校正法定节假日）、[Z.ai](https://docs.z.ai/guides/overview/pricing)、[Kimi](https://www.kimi.ai/help/kimi-api/api-pricing)、[MiniMax](https://www.minimax.io/blog/m4)、[腾讯云](https://indonesia.tencentcloud.com/document/product/1300/78937)。部分历史价参考 [LiteLLM](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json)。
 
 ## 账户及周期

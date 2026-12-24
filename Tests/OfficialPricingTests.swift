@@ -27,37 +27,76 @@ struct OfficialPricingTests {
     @Test func builtinRates() throws {
         try openAIStandardTextRates(catalog: nil)
         try claudeTextAndCacheRates(catalog: nil)
+        try standardEstimates(catalog: nil)
     }
 
-    @Test func mergedRates() throws {
+    @Test func mergedRates() async throws {
         let folder = try #require(ProcessInfo.processInfo.environment["NEKO_PRICE_TABLES"])
         let url = URL(filePath: folder)
-        let catalog = try PricingCatalog.parse(
-            openRouter: Data(contentsOf: url.appending(path: "openrouter.json")),
-            modelsDev: Data(contentsOf: url.appending(path: "models-dev.json")))
+        let router = try Data(contentsOf: url.appending(path: "openrouter.json"))
+        let dev = try Data(contentsOf: url.appending(path: "models-dev.json"))
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: dev)
+        print(
+            "OpenRouter \(catalog.routerModels.count), models.dev \(catalog.devModels.count), merged \(catalog.entries.count) · \(catalog.revision)"
+        )
+        let refreshed = try PricingCatalog.parse(openRouter: router, modelsDev: dev, replacing: catalog)
+        #expect(refreshed.revision == catalog.revision)
+        try await UsageTests().checkHistoricalRepricing(using: refreshed)
         try openAIStandardTextRates(catalog: catalog)
         try claudeTextAndCacheRates(catalog: catalog)
 
-        // Check effective prices on the downloaded data as well as the small offline fixtures.
-        let change = RateCard.geminiFlashChange
-        let monday = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
-        for (model, dates) in [
-            ("gemini-3.8-flash", [change.addingTimeInterval(-1), change]),
-            ("deepseek-v4-pro", [monday, monday.addingTimeInterval(36_000)]),
-            ("deepseek-flash", [monday, monday.addingTimeInterval(36_000)]),
+        try standardEstimates(catalog: catalog)
+        // models.dev, Alibaba Global. Check the complete request on each side of every boundary.
+        let model = "qwen3-coder-flash"
+        #expect(catalog.contextTiers(model)?.keys.sorted() == [32_000, 128_000, 256_000])
+        for (size, input, output, read) in [
+            (32_000, 0.3, 1.5, 0.06), (32_001, 0.5, 2.5, 0.1), (128_000, 0.5, 2.5, 0.1),
+            (128_001, 0.8, 4, 0.16), (256_000, 0.8, 4, 0.16), (256_001, 1.6, 9.6, 0.32),
         ] {
-            for date in dates {
-                let expected = try #require(RateCard.lookup(model, prompt: 1, at: date, catalog: nil))
-                #expect(catalog.lookup(model, prompt: 1, at: date)?.input == expected.input, "\(model) at \(date)")
+            let tokens = Tokens(input: size - 1, output: 1, read: 1)
+            let quote = try #require(
+                RateCard.quote(model, at: .now, tokens: tokens, hourWrites: 0, matching: nil, catalog: catalog))
+            #expect(abs(quote.cost - (Double(size - 1) * input + output + read) / 1_000_000) < 1e-12)
+        }
+    }
+
+    // Independent expectations from the supplier references in SOURCES.md.
+    // The legacy feeds lack effective dates and some TTLs. Exercise the resolved
+    // standard estimate and require a model in the downloaded inputs as well.
+    private func standardEstimates(catalog: PricingCatalog?) throws {
+        let change = try #require(Timestamp.parse("2027-01-01T00:00:00Z"))
+        let monday = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
+        func rate(_ model: String, _ date: Date) throws -> RateCard {
+            if let catalog {
+                try #require(PricingCatalog.candidates(for: model).contains { catalog.entries[$0] != nil }, "\(model)")
+                return try #require(catalog.lookup(model, prompt: 1, at: date))
+            }
+            return try #require(RateCard.lookup(model, prompt: 1, at: date, catalog: nil))
+        }
+        for name in ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"] {
+            for (date, expected) in [
+                (change.addingTimeInterval(-1), [0.75, 3.75, 0.075]), (change, [1.5, 7.5, 0.15]),
+            ] {
+                let card = try rate(name, date)
+                #expect([card.input, card.output, card.quotedRead] == expected, "\(name) at \(date)")
             }
         }
-        for model in ["claude-opus-4-5-20251101", "claude-haiku-4-5-20251001"] {
-            let expected = try #require(RateCard.lookup(model, prompt: 1, at: monday, catalog: nil))
-            #expect(catalog.lookup(model, prompt: 1, at: monday)?.hourWrite == expected.hourWrite, "\(model) 1h")
+        for (model, peak, offPeak) in [
+            ("deepseek-v4-pro", [1.32, 3.96, 0.044], [0.66, 1.98, 0.022]),
+            ("deepseek-flash", [0.3, 1.2, 0.006], [0.15, 0.6, 0.003]),
+        ] {
+            for (date, expected) in [(monday, peak), (monday.addingTimeInterval(36_000), offPeak)] {
+                let card = try rate(model, date)
+                #expect([card.input, card.output, card.quotedRead] == expected, "\(model) at \(date)")
+            }
         }
-        let tiers = try #require(catalog.contextTiers("qwen3-coder-flash"))
-        #expect(tiers.keys.sorted() == [32_000, 128_000, 256_000])
-        #expect(catalog.lookup("qwen3-coder-flash", prompt: 260_000, at: monday) == tiers[256_000])
+        for (model, short, hour) in [
+            ("claude-opus-4-5-20251101", 6.25, 10.0), ("claude-haiku-4-5-20251001", 1.25, 2),
+            ("kimi-k3", 3, 6), ("kimi-k3.1-pro", 2, 4), ("kimi-k3.1-pro-highspeed", 4, 8),
+        ] {
+            let card = try rate(model, monday)
+            #expect(card.quotedWrite == short && card.quotedHour == hour, "\(model) cache TTL")
+        }
     }
 
     private func openAIStandardTextRates(catalog: PricingCatalog?) throws {
@@ -86,6 +125,12 @@ struct OfficialPricingTests {
                 if row.count == 11 && row[start + 3] != "-" {
                     let write = try price(row[start + 3])
                     #expect(rate.write == write, "\(model) 30m write at \(prompt)")
+                    let twelve = try price(row[start + 4])
+                    #expect(
+                        rate.twelveHourPrice(for: model, above: start == 1 ? nil : limit) == twelve,
+                        "\(model) 12h at \(prompt)")
+                } else if row.count == 11 {
+                    #expect(rate.write == rate.input && rate.hourWrite == rate.input, "\(model) fallback at \(prompt)")
                 }
             }
             verified.insert(model)

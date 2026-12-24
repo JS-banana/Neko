@@ -20,6 +20,10 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
     }
 
     func resolve(prompt: Int, at date: Date) -> RateCard {
+        rule("", prompt: prompt, at: date, source: .builtin).rate
+    }
+
+    func rule(_ key: String, prompt: Int, at date: Date, source: RateCard.Rule.Source) -> RateCard.Rule {
         if !schedule.isEmpty {
             var utc = Calendar(identifier: .gregorian)
             utc.timeZone = .gmt
@@ -30,10 +34,11 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
                     rule.startHHMM <= rule.endHHMM
                     ? (hhmm >= rule.startHHMM && hhmm < rule.endHHMM)
                     : (hhmm >= rule.startHHMM || hhmm < rule.endHHMM)
-                if matches { return rule.rate }
+                if matches { return RateCard.Rule(key: key, source: source, rate: rule.rate) }
             }
         }
-        return tiers.lazy.filter { prompt > $0.key }.max { $0.key < $1.key }?.value ?? base
+        let limit = tiers.keys.lazy.filter { prompt > $0 }.max()
+        return RateCard.Rule(key: key, source: source, rate: limit.flatMap { tiers[$0] } ?? base, above: limit)
     }
 
     func timeRates() -> (peak: RateCard, offPeak: RateCard)? {
@@ -48,7 +53,8 @@ nonisolated struct RemoteRate: Codable, Equatable, Sendable {
 }
 
 nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 2
+    // v3 did not retain which models each source actually returned.
+    static let currentSchemaVersion = 4
     static let openRouterURL = URL(string: "https://openrouter.ai/api/v1/models")!
     static let modelsDevURL = URL(string: "https://models.dev/api.json")!
     static let canonicalModelsDevProviders = [
@@ -60,18 +66,22 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
     let schemaVersion: Int
     let revision: String
     let fetchedAt: Date
-    let sources: [String]
+    let routerModels: [String]
+    let devModels: [String]
     let entries: [String: RemoteRate]
 
-    init(
-        schemaVersion: Int = currentSchemaVersion, revision: String, fetchedAt: Date,
-        sources: [String], entries: [String: RemoteRate]
-    ) {
-        self.schemaVersion = schemaVersion
-        self.revision = revision
-        self.fetchedAt = fetchedAt
-        self.sources = sources
-        self.entries = entries
+    enum Rejection: String, Error {
+        case source = "来源报价缺失"
+        case conflict = "同名报价冲突"
+        case rules = "计价规则缺失"
+        case invalid = "价目内容异常"
+    }
+
+    // Pin both sides of a reviewed change. A nil replacement means delisting:
+    // retain the last exact rate for previously indexed requests.
+    struct ReviewedChange {
+        let from: RemoteRate
+        let to: RemoteRate?
     }
 
     private static let trailingSuffixes = [
@@ -110,6 +120,7 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         var changed = true
         while changed {
             changed = false
+            if result == "gemini-flash-latest" { break }
             for suffix in trailingSuffixes where result.hasSuffix(suffix) {
                 result.removeLast(suffix.count)
                 changed = true
@@ -184,25 +195,40 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         return result
     }
 
-    private func entry(for keys: [String]) -> RemoteRate? {
-        let matches = keys.lazy.compactMap { entries[$0] }
+    private func entry(for keys: [String]) -> (key: String, price: RemoteRate)? {
+        let matches = keys.lazy.compactMap { key in entries[key].map { (key, $0) } }
         // A plain alias must not mask the schedule on its canonical model.
-        return matches.first { !$0.schedule.isEmpty } ?? matches.first
+        return matches.first { !$0.1.schedule.isEmpty } ?? matches.first
     }
 
     func lookup(_ model: String, prompt: Int, at date: Date) -> RateCard? {
+        match(model, prompt: prompt, at: date)?.rate
+    }
+
+    func match(_ model: String, prompt: Int, at date: Date) -> RateCard.Rule? {
         let keys = Self.candidates(for: model)
-        // Current quotes have no effective date. They cannot reprice the earlier period.
-        if date < RateCard.geminiFlashChange, keys.contains(where: RateCard.geminiFlashModels.contains) {
-            return RateCard.originalFlashRate
-        }
-        guard let entry = entry(for: keys) else { return nil }
-        if entry.schedule.isEmpty, keys.first?.hasPrefix("deepseek-") == true {
+        if keys.first?.hasPrefix("gemini-") == true {
             for key in keys {
-                if let rate = RateCard.scheduledRate(key, at: date) { return rate }
+                if key == "gemini-flash-latest", date < RateCard.latestFlashObservation { return nil }
+                if let rate = RateCard.googleRate(key, at: date) {
+                    if date >= RateCard.geminiFlashChange, let current = entries[key],
+                        current.base != RateCard.promotionalFlash
+                    {
+                        return current.rule(key, prompt: prompt, at: date, source: .catalog)
+                    }
+                    return rate.rule(key, prompt: prompt, at: date, source: .builtin)
+                }
             }
         }
-        return entry.resolve(prompt: prompt, at: date)
+        guard let (key, entry) = entry(for: keys) else { return nil }
+        if entry.schedule.isEmpty, keys.first?.hasPrefix("deepseek-") == true {
+            for name in keys {
+                if let rate = RateCard.scheduledRate(name, at: date) {
+                    return RateCard.Rule(key: name, source: .builtin, rate: rate)
+                }
+            }
+        }
+        return entry.rule(key, prompt: prompt, at: date, source: .catalog)
     }
 
     func contextThreshold(_ model: String) -> Int? {
@@ -210,11 +236,11 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
     }
 
     func contextTiers(_ model: String) -> [Int: RateCard]? {
-        entry(for: Self.candidates(for: model))?.tiers
+        entry(for: Self.candidates(for: model))?.price.tiers
     }
 
     func timeRates(_ model: String) -> (peak: RateCard, offPeak: RateCard)? {
-        entry(for: Self.candidates(for: model))?.timeRates()
+        entry(for: Self.candidates(for: model))?.price.timeRates()
     }
 
     // MARK: - Parsers
@@ -244,11 +270,31 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         return time
     }
 
-    private static func cacheRead(_ value: Double?, input: Double, key: String) -> Double? {
-        if let value { return value }
-        // GPT Pro has no published cache rate. A missing rate is not a full-price read.
-        if key.hasPrefix("gpt-"), candidates(for: key).contains(where: { $0.hasSuffix("-pro") }) { return nil }
-        return input
+    private static func missingProRate(_ key: String, read: Double?) -> Bool {
+        read == nil && key.hasPrefix("gpt-") && candidates(for: key).contains { $0.hasSuffix("-pro") }
+    }
+
+    // The legacy feeds use zero as a placeholder. Explicitly free logged
+    // requests bypass this parser. Keep an absent price absent through merge.
+    private static func cacheRate(_ raw: Any?, perToken: Bool = false) -> Double? {
+        guard let price = rate(raw, perToken: perToken), price > 0 else { return nil }
+        return price
+    }
+
+    // Keep the channel until we have decided whether it can quote the
+    // manufacturer's tariff. A reseller prefix on a log is not a billing mode.
+    private static func accepts(_ key: String, provider: String) -> Bool {
+        switch key {
+        case _ where key.hasPrefix("kimi-") || RateCard.kimiRate(key) != nil: provider == "moonshotai"
+        case _ where key.hasPrefix("gpt-"): provider == "openai"
+        case _ where key.hasPrefix("claude-"): provider == "anthropic"
+        case _ where key.hasPrefix("gemini-"): provider == "google"
+        case _ where key.hasPrefix("deepseek-"): provider == "deepseek"
+        case _ where key.hasPrefix("glm-"): provider == "zai" || provider == "z-ai"
+        case _ where key.hasPrefix("minimax-"): provider == "minimax"
+        case _ where key.hasPrefix("qwen"): provider == "qwen" || provider == "alibaba"
+        default: true
+        }
     }
 
     static func parseOpenRouter(_ data: Data) throws -> [String: RemoteRate] {
@@ -259,6 +305,17 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         }
         var result: [String: RemoteRate] = [:]
         func perTokenToPerMillion(_ raw: Any?) -> Double? { rate(raw, perToken: true) }
+        // Inheriting a missing price from the base would hide a truncated
+        // tier from both the merge and the previous-catalog comparison.
+        func overrideRate(_ fields: [String: Any]) throws -> RateCard {
+            guard let input = perTokenToPerMillion(fields["prompt"]),
+                let output = perTokenToPerMillion(fields["completion"])
+            else { throw Rejection.rules }
+            return RateCard(
+                input, output, cacheRate(fields["input_cache_read"], perToken: true),
+                write: cacheRate(fields["input_cache_write"], perToken: true),
+                hour: cacheRate(fields["input_cache_write_1h"], perToken: true))
+        }
         var canonicalKeys = Set<String>()
         for item in items {
             guard let id = item["id"] as? String, !id.contains(":"),
@@ -271,30 +328,21 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             let rawID = isAlias ? String(id.dropFirst()) : id
             let key = normalizeKey(rawID)
             guard !key.isEmpty else { continue }
+            if let slash = rawID.firstIndex(of: "/"), !accepts(key, provider: rawID[..<slash].lowercased()) {
+                continue
+            }
             if isAlias && canonicalKeys.contains(key) { continue }
 
-            guard let read = cacheRead(perTokenToPerMillion(pricing["input_cache_read"]), input: input, key: key)
-            else { continue }
-            let rawWrite = perTokenToPerMillion(pricing["input_cache_write"])
-            let write = (rawWrite ?? 0) > 0 ? rawWrite! : input
-            let rawHour = perTokenToPerMillion(pricing["input_cache_write_1h"])
-            let hour = (rawHour ?? 0) > 0 ? rawHour! : write
-            let base = RateCard(input, output, read, write: write, hour: hour)
+            let read = cacheRate(pricing["input_cache_read"], perToken: true)
+            guard !missingProRate(key, read: read) else { continue }
+            let base = RateCard(
+                input, output, read, write: cacheRate(pricing["input_cache_write"], perToken: true),
+                hour: cacheRate(pricing["input_cache_write_1h"], perToken: true))
 
             var tiers: [Int: RateCard] = [:]
             var schedule: [RemoteRate.TimeRule] = []
             if let overrides = pricing["overrides"] as? [[String: Any]] {
                 for override in overrides {
-                    let oInput = perTokenToPerMillion(override["prompt"]) ?? base.input
-                    let oOutput = perTokenToPerMillion(override["completion"]) ?? base.output
-                    let oRead = perTokenToPerMillion(override["input_cache_read"]) ?? base.read
-                    let rawOWrite = perTokenToPerMillion(override["input_cache_write"])
-                    let oWrite = (rawOWrite ?? 0) > 0 ? rawOWrite! : base.write
-                    let rawOHour = perTokenToPerMillion(override["input_cache_write_1h"])
-                    let oHour =
-                        (rawOHour ?? 0) > 0 ? rawOHour! : (rawOWrite != nil && rawOWrite! > 0 ? oWrite : base.hourWrite)
-                    let card = RateCard(oInput, oOutput, oRead, write: oWrite, hour: oHour)
-
                     if let dayNames = override["utc_days"] as? [String] {
                         let weekdays = dayNames.compactMap { weekdayMap[$0.lowercased()] }
                         guard !weekdays.isEmpty, weekdays.count == dayNames.count,
@@ -302,13 +350,18 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                             let end = utcTime(override["utc_end"], end: true), start != end
                         else { continue }
                         schedule.append(
-                            RemoteRate.TimeRule(weekdays: weekdays, startHHMM: start, endHHMM: end, rate: card))
+                            RemoteRate.TimeRule(
+                                weekdays: weekdays, startHHMM: start, endHHMM: end, rate: try overrideRate(override)))
                     } else if let size = contextSize(override["min_prompt_tokens"]) {
-                        tiers[size] = card
+                        tiers[size] = try overrideRate(override)
                     }
                 }
             }
-            result[key] = RemoteRate(base: base, tiers: tiers, schedule: schedule)
+            let entry = RemoteRate(base: base, tiers: tiers, schedule: schedule)
+            if let prior = result[key], canonicalKeys.contains(key) == !isAlias, prior != entry {
+                throw Rejection.conflict
+            }
+            result[key] = entry
             if !isAlias { canonicalKeys.insert(key) }
         }
         // Resolve dated aliases after reading all exact keys. A scheduled
@@ -339,11 +392,12 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                     input > 0 || output > 0
                 else { continue }
                 let key = normalizeKey(modelID)
-                guard !key.isEmpty, result[key] == nil else { continue }
-                guard let read = cacheRead(rate(cost["cache_read"]), input: input, key: key) else { continue }
-                let rawWrite = rate(cost["cache_write"])
-                let write = (rawWrite ?? 0) > 0 ? rawWrite! : input
-                let base = RateCard(input, output, read, write: write)
+                guard !key.isEmpty, accepts(key, provider: provider) else { continue }
+                let read = cacheRate(cost["cache_read"])
+                guard !missingProRate(key, read: read) else { continue }
+                let base = RateCard(
+                    input, output, read, write: cacheRate(cost["cache_write"]),
+                    hour: cacheRate(cost["cache_write_1h"]))
 
                 var tiers: [Int: RateCard] = [:]
                 if let prices = cost["tiers"] as? [[String: Any]] {
@@ -351,15 +405,18 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                         guard let meta = tier["tier"] as? [String: Any],
                             (meta["type"] as? String) == "context", let size = contextSize(meta["size"])
                         else { continue }
-                        let tInput = rate(tier["input"]) ?? base.input
-                        let tOutput = rate(tier["output"]) ?? base.output
-                        let tRead = rate(tier["cache_read"]) ?? base.read
-                        let rawTWrite = rate(tier["cache_write"])
-                        let tWrite = (rawTWrite ?? 0) > 0 ? rawTWrite! : base.write
-                        tiers[size] = RateCard(tInput, tOutput, tRead, write: tWrite)
+                        guard let tInput = rate(tier["input"]), let tOutput = rate(tier["output"]) else {
+                            throw Rejection.rules
+                        }
+                        let tRead = cacheRate(tier["cache_read"])
+                        tiers[size] = RateCard(
+                            tInput, tOutput, tRead, write: cacheRate(tier["cache_write"]),
+                            hour: cacheRate(tier["cache_write_1h"]))
                     }
                 }
-                result[key] = RemoteRate(base: base, tiers: tiers)
+                let entry = RemoteRate(base: base, tiers: tiers)
+                if let prior = result[key], prior != entry { throw Rejection.conflict }
+                result[key] = entry
             }
         }
         return result
@@ -367,11 +424,24 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
 
     static func merge(
         openRouter: [String: RemoteRate], modelsDev: [String: RemoteRate],
-        sources: [String]? = nil, fetchedAt: Date = .now
+        fetchedAt: Date = .now, retained: [String: RemoteRate] = [:]
     ) -> PricingCatalog {
-        func supplement(_ card: RateCard, from other: RateCard?) -> RateCard {
-            guard card.hourWrite == card.write, let other else { return card }
-            return RateCard(card.input, card.output, card.read, write: card.write, hour: other.hourWrite)
+        func agrees(_ card: RateCard, _ other: RateCard) -> Bool {
+            guard card.input == other.input, card.output == other.output else { return false }
+            if let read = card.quotedRead, let alternate = other.quotedRead, read != alternate { return false }
+            if let write = card.quotedWrite, let alternate = other.quotedWrite, write != alternate { return false }
+            if let hour = card.quotedHour, let alternate = other.quotedHour, hour != alternate { return false }
+            return true
+        }
+
+        func supplement(_ card: RateCard, from others: [RateCard]) -> RateCard {
+            var result = card
+            for other in others where agrees(result, other) {
+                result = RateCard(
+                    card.input, card.output, result.quotedRead ?? other.quotedRead,
+                    write: result.quotedWrite ?? other.quotedWrite, hour: result.quotedHour ?? other.quotedHour)
+            }
+            return result
         }
 
         var merged = openRouter
@@ -381,29 +451,52 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                 merged[key] = timed
                 continue
             }
-            let base = supplement(md.base, from: matches.map(\.base).first { $0.hourWrite != $0.write })
-            var tiers = matches.first?.tiers ?? [:]
+            let builtin = RateCard.lookup(key, prompt: 0, at: RateCard.geminiFlashChange, catalog: nil)
+            let base = supplement(md.base, from: [builtin].compactMap { $0 } + matches.map(\.base))
+            let compatible = matches.filter { agrees(base, $0.base) && $0.base.quotedRead == base.quotedRead }
+            var tiers = compatible.first?.tiers ?? [:]
+            let knownTiers = RateCard.contextTiers(key, at: RateCard.geminiFlashChange, catalog: nil)
             for (size, card) in md.tiers {
-                let other = matches.compactMap { $0.tiers[size] }.first { $0.hourWrite != $0.write }
-                tiers[size] = supplement(card, from: other)
+                let alternatives = [knownTiers[size]] + compatible.map { $0.tiers[size] }
+                tiers[size] = supplement(card, from: alternatives.compactMap { $0 })
             }
             merged[key] = RemoteRate(base: base, tiers: tiers, schedule: md.schedule)
         }
-        let usedSources =
-            sources
-            ?? [
-                openRouter.isEmpty ? nil : "openrouter",
-                modelsDev.isEmpty ? nil : "models.dev",
-            ].compactMap { $0 }
+        for key in openRouter.keys where modelsDev[key] == nil {
+            if let kimi = RateCard.kimiRate(key) {
+                merged[key] = RemoteRate(base: kimi)
+            } else if let standard = RateCard.googleRate(key, at: RateCard.geminiFlashChange) {
+                merged[key] = standard
+            } else if let remote = openRouter[key], remote.schedule.isEmpty,
+                let base = RateCard.lookup(key, prompt: 0, at: RateCard.geminiFlashChange, catalog: nil)
+            {
+                // A relay markup (e.g. GPT-5.6 Sol) is not the standard price.
+                // Never manufacture a missing tier. Validation must see the loss.
+                let tiers = RateCard.contextTiers(key, at: RateCard.geminiFlashChange, catalog: nil)
+                func resolve(_ card: RateCard, _ builtin: RateCard) -> RateCard {
+                    if key.hasPrefix("gpt-") { return builtin }
+                    return supplement(card, from: [builtin])
+                }
+                var resolved = remote.tiers
+                for (size, card) in remote.tiers {
+                    if let known = tiers[size] { resolved[size] = resolve(card, known) }
+                }
+                merged[key] = RemoteRate(base: resolve(remote.base, base), tiers: resolved)
+            }
+        }
+        merged.merge(retained) { current, _ in current }
         return PricingCatalog(
-            revision: computeRevision(merged), fetchedAt: fetchedAt, sources: usedSources, entries: merged)
+            schemaVersion: currentSchemaVersion, revision: computeRevision(merged), fetchedAt: fetchedAt,
+            routerModels: openRouter.keys.sorted(), devModels: modelsDev.keys.sorted(), entries: merged)
     }
 
     private static func computeRevision(_ entries: [String: RemoteRate]) -> String {
         var hasher = SHA256()
         func feed(_ text: String) { hasher.update(data: Data(text.utf8)) }
         func feedCard(_ card: RateCard) {
-            feed("\(card.input),\(card.output),\(card.read),\(card.write),\(card.hourWrite);")
+            feed(
+                "\(card.input),\(card.output),\(card.quotedRead ?? -1),\(card.quotedWrite ?? -1),\(card.quotedHour ?? -1);"
+            )
         }
         for key in entries.keys.sorted() {
             let entry = entries[key]!
@@ -429,7 +522,13 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         guard let data = try? Data(contentsOf: url),
             let catalog = try? JSONDecoder().decode(PricingCatalog.self, from: data),
             catalog.schemaVersion == currentSchemaVersion,
-            !catalog.entries.isEmpty
+            catalog.fetchedAt <= Date.now.addingTimeInterval(300),
+            catalog.revision == computeRevision(catalog.entries),
+            !catalog.routerModels.isEmpty, !catalog.devModels.isEmpty,
+            catalog.routerModels == Set(catalog.routerModels).sorted(),
+            catalog.devModels == Set(catalog.devModels).sorted(),
+            Set(catalog.routerModels + catalog.devModels).isSubset(of: catalog.entries.keys),
+            (try? catalog.validateRules()) != nil
         else { return nil }
         return catalog
     }
@@ -464,18 +563,102 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         return data
     }
 
-    @concurrent static func fetch(session: URLSession = makeSession()) async throws -> PricingCatalog {
-        async let openRouter = download(openRouterURL, session: session)
-        async let modelsDev = download(modelsDevURL, session: session)
-        let data = try await (openRouter, modelsDev)
-        try Task.checkCancellation()
-        return try parse(openRouter: data.0, modelsDev: data.1)
+    @concurrent static func fetch(
+        replacing previous: PricingCatalog?, session: URLSession = makeSession()
+    ) async throws -> PricingCatalog {
+        try await fetch(replacing: previous) { url in try await download(url, session: session) }
     }
 
-    static func parse(openRouter: Data, modelsDev: Data) throws -> PricingCatalog {
-        let orEntries = try parseOpenRouter(openRouter)
-        let mdEntries = try parseModelsDev(modelsDev)
-        guard !orEntries.isEmpty, !mdEntries.isEmpty else { throw URLError(.badServerResponse) }
-        return merge(openRouter: orEntries, modelsDev: mdEntries, fetchedAt: .now)
+    @concurrent static func fetch(
+        replacing previous: PricingCatalog?, load: @Sendable (URL) async throws -> Data
+    ) async throws -> PricingCatalog {
+        async let openRouter = load(openRouterURL)
+        async let modelsDev = load(modelsDevURL)
+        let data = try await (openRouter, modelsDev)
+        try Task.checkCancellation()
+        return try parse(openRouter: data.0, modelsDev: data.1, replacing: previous)
+    }
+
+    static func parse(
+        openRouter: Data, modelsDev: Data, replacing previous: PricingCatalog? = nil,
+        reviewed: [String: ReviewedChange] = [:], fetchedAt: Date = .now
+    ) throws -> PricingCatalog {
+        let router = try parseOpenRouter(openRouter)
+        let dev = try parseModelsDev(modelsDev)
+        guard !router.isEmpty, !dev.isEmpty else { throw Rejection.source }
+        // Preserve delisted rates across subsequent syncs. The first disappearance
+        // must still be reviewed, even if the other source supplies the same price.
+        let retained = previous?.entries.filter { router[$0.key] == nil && dev[$0.key] == nil } ?? [:]
+        let candidate = merge(openRouter: router, modelsDev: dev, fetchedAt: fetchedAt, retained: retained)
+        try candidate.validateRules()
+        if let previous {
+            let removed = Set(previous.routerModels).subtracting(router.keys)
+                .union(Set(previous.devModels).subtracting(dev.keys))
+            for key in removed {
+                let replacement = retained[key] == nil ? candidate.entries[key] : nil
+                guard let change = reviewed[key], change.from == previous.entries[key], change.to == replacement
+                else { throw Rejection.source }
+            }
+            for (key, old) in previous.entries {
+                guard let next = candidate.entries[key] else { throw Rejection.source }
+                if let change = reviewed[key], change.from == old, change.to == next { continue }
+                guard next.preserves(old) else { throw Rejection.rules }
+            }
+        }
+        return candidate
+    }
+
+    private func validateRules() throws {
+        for (key, entry) in entries {
+            guard !key.isEmpty, key == Self.normalizeKey(key), entry.valid else { throw Rejection.invalid }
+            // Check the exact key as well as any canonical model it can mask.
+            for name in Self.candidates(for: key) {
+                let tiers = RateCard.contextTiers(name, at: RateCard.geminiFlashChange, catalog: nil)
+                guard tiers.keys.allSatisfy({ entry.tiers[$0] != nil }) else { throw Rejection.rules }
+                // A dated model can have a different tariff. Only protect fields
+                // the offline lookup would actually use for this exact identifier.
+                if name == key, entry.schedule.isEmpty, RateCard.timeRates(name, catalog: nil) == nil,
+                    let builtin = RateCard.lookup(key, prompt: 0, at: RateCard.geminiFlashChange, catalog: nil),
+                    !entry.preserves(RemoteRate(base: builtin, tiers: tiers))
+                {
+                    throw Rejection.rules
+                }
+            }
+        }
+    }
+}
+
+nonisolated extension RemoteRate {
+    fileprivate var valid: Bool {
+        func validTime(_ time: Int) -> Bool { (0..<2400).contains(time) && time % 100 < 60 }
+        func validRate(_ r: RateCard) -> Bool {
+            (r.input > 0 || r.output > 0)
+                && [r.input, r.output, r.read, r.write, r.hourWrite].allSatisfy { $0.isFinite && $0 >= 0 }
+        }
+        return validRate(base) && tiers.allSatisfy { validCount($0.key) > 0 && validRate($0.value) }
+            && schedule.allSatisfy { rule in
+                !rule.weekdays.isEmpty && rule.weekdays.allSatisfy { (1...7).contains($0) }
+                    && validTime(rule.startHHMM) && (rule.endHHMM == 2400 || validTime(rule.endHHMM))
+                    && rule.startHHMM != rule.endHHMM && validRate(rule.rate)
+            }
+    }
+
+    fileprivate func preserves(_ prior: RemoteRate) -> Bool {
+        func covers(_ old: RateCard, _ next: RateCard?) -> Bool {
+            guard let next else { return false }
+            return (old.input == 0 || next.input > 0) && (old.output == 0 || next.output > 0)
+                && (old.quotedHour == nil || next.quotedHour != nil)
+                && (old.quotedWrite == nil || next.quotedWrite != nil)
+                && (old.quotedRead == nil || next.quotedRead != nil)
+        }
+        guard covers(prior.base, base), prior.tiers.allSatisfy({ covers($0.value, tiers[$0.key]) }),
+            prior.timeRates() == nil || timeRates() != nil
+        else { return false }
+        return prior.schedule.allSatisfy { old in
+            schedule.contains {
+                $0.startHHMM == old.startHHMM && $0.endHHMM == old.endHHMM
+                    && Set($0.weekdays) == Set(old.weekdays) && covers(old.rate, $0.rate)
+            }
+        }
     }
 }

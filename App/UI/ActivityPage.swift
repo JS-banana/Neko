@@ -63,7 +63,8 @@ struct ActivityPage: View {
     }
 
     @ViewBuilder private var habits: some View {
-        let week = weekdayTotals(days)
+        let totals = weekdayTotals(days)
+        let week = totals.map { metric.value($0) }
         let peak = days.max { metric.value($0.value) < metric.value($1.value) }
         let bestWeekday = week.indices.max { week[$0] < week[$1] } ?? 0
         Surface {
@@ -84,8 +85,10 @@ struct ActivityPage: View {
                         )
                         .cornerRadius(5)
                         .annotation(position: .top) {
-                            Text(amount(week[i])).font(.caption.monospacedDigit())
-                                .foregroundStyle(Color(.muted)).lineLimit(1).minimumScaleFactor(0.75)
+                            Text(metric == .cost ? Format.cost(totals[i]) : amount(week[i])).font(
+                                .caption.monospacedDigit()
+                            )
+                            .foregroundStyle(Color(.muted)).lineLimit(1).minimumScaleFactor(0.75)
                         }
                     }
                     .chartXAxis {
@@ -96,6 +99,8 @@ struct ActivityPage: View {
                     .chartYAxis(.hidden)
                     .chartYScale(range: .plotDimension(startPadding: 0, endPadding: Layout.section))
                     .frame(height: Layout.chartHeight)
+                } else if metric == .cost && days.values.contains(where: { $0.unpriced > 0 }) {
+                    Text("所选范围内有记录缺少报价，切换为 Token 可查看用量。").foregroundStyle(Color(.muted))
                 } else {
                     Text(
                         metric == .cost && !days.isEmpty
@@ -110,11 +115,11 @@ struct ActivityPage: View {
 
     private let labels = ["一", "二", "三", "四", "五", "六", "日"]
 
-    private func weekdayTotals(_ days: [Date: Usage]) -> [Double] {
-        var week = [Double](repeating: 0, count: 7)
+    private func weekdayTotals(_ days: [Date: Usage]) -> [Usage] {
+        var week = [Usage](repeating: Usage(), count: 7)
         for (day, usage) in days {
             let i = (Calendar.current.component(.weekday, from: day) + 5) % 7
-            week[i] += metric.value(usage)
+            week[i] = week[i] + usage
         }
         return week
     }

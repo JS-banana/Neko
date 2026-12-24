@@ -3,6 +3,8 @@ import Foundation
 // Everything in this store can be rebuilt from the logs. There are no raw
 // session IDs, file paths, messages, API keys, or account identities here.
 nonisolated final class UsageStore {
+    static let filename = "usage-v5.sqlite"
+
     struct Entry {
         let agent: Agent
         let size: Int
@@ -22,17 +24,21 @@ nonisolated final class UsageStore {
     private let catalog: PricingCatalog?
     private let saveFile: SQLite.Statement
     private let saveEvent: SQLite.Statement
+    private var committedRules: [RateCard.Rule: Int] = [:]
     private let removeFile: SQLite.Statement
     let revisionsChanged: Bool
     let rateCardRevision: String
 
-    init(folder: URL, catalog: PricingCatalog? = RateCard.activeCatalog, repriceOnly: Bool = false) throws {
+    init(
+        folder: URL, catalog: PricingCatalog? = RateCard.activeCatalog,
+        onReprice: ((UsageStore) throws -> Void)? = nil
+    ) throws {
         self.catalog = catalog
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
         // Leave the older indexes untouched for rollback.
-        let url = folder.appending(path: "usage-v4.sqlite")
+        let url = folder.appending(path: Self.filename)
         db = try SQLite(url)
         try db.execute(
             """
@@ -41,11 +47,16 @@ nonisolated final class UsageStore {
                 id TEXT PRIMARY KEY, agent TEXT NOT NULL, size INTEGER, inode INTEGER,
                 modified REAL, cursor TEXT NOT NULL
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS price_rules (
+                id INTEGER PRIMARY KEY, rule TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS events (
                 file TEXT REFERENCES files(id) ON DELETE CASCADE, event TEXT, agent TEXT, model TEXT,
                 time INTEGER, input INTEGER, output INTEGER, read INTEGER, write INTEGER, reasoning INTEGER,
                 cost REAL,price_source INTEGER,aggregate_record INTEGER,surcharge REAL,cache_cost REAL,
-                cache_savings REAL,hour_writes INTEGER NOT NULL,PRIMARY KEY (file, event)
+                cache_savings REAL,hour_writes INTEGER NOT NULL,
+                raw_model TEXT,provider TEXT,write_5m INTEGER NOT NULL,write_30m INTEGER NOT NULL,
+                write_12h INTEGER NOT NULL,rule_id INTEGER REFERENCES price_rules(id),PRIMARY KEY (file, event)
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS events_time ON events(time);
             CREATE INDEX IF NOT EXISTS event_identity ON events(agent,event,time);
@@ -58,68 +69,102 @@ nonisolated final class UsageStore {
             """)
         saveEvent = try db.prepare(
             """
-            INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(file,event) DO UPDATE SET model=excluded.model, time=excluded.time,
                 input=excluded.input, output=excluded.output,hour_writes=excluded.hour_writes,
                 read=excluded.read, write=excluded.write, reasoning=excluded.reasoning, cost=excluded.cost,
                 price_source=excluded.price_source,aggregate_record=excluded.aggregate_record,
-                surcharge=excluded.surcharge,cache_cost=excluded.cache_cost,cache_savings=excluded.cache_savings
-            WHERE (excluded.output+excluded.reasoning, excluded.input+excluded.read+excluded.write, excluded.cost IS NOT NULL, excluded.price_source<>0)
-                > (events.output+events.reasoning, events.input+events.read+events.write, events.cost IS NOT NULL, events.price_source<>0)
+                surcharge=excluded.surcharge,cache_cost=excluded.cache_cost,cache_savings=excluded.cache_savings,
+                raw_model=excluded.raw_model,provider=excluded.provider,write_5m=excluded.write_5m,
+                write_30m=excluded.write_30m,write_12h=excluded.write_12h,rule_id=excluded.rule_id
+            WHERE (excluded.output+excluded.reasoning, excluded.input+excluded.read+excluded.write, excluded.cost IS NOT NULL, excluded.price_source<>0,
+                       excluded.write_5m+excluded.hour_writes+excluded.write_30m+excluded.write_12h)
+                > (events.output+events.reasoning, events.input+events.read+events.write, events.cost IS NOT NULL, events.price_source<>0,
+                   events.write_5m+events.hour_writes+events.write_30m+events.write_12h)
             """)
 
         rateCardRevision = RateCard.revision(for: catalog)
         let versions = try db.prepare("SELECT parser,rate_card FROM revisions WHERE rowid=1")
         let parserMatches = try versions.step() && versions.int(0) == LogParser.revision
         // Only a real scan can rebuild obsolete cursors and their events.
-        if repriceOnly && !parserMatches { throw CocoaError(.fileReadCorruptFile) }
+        if onReprice != nil && !parserMatches { throw CocoaError(.fileReadCorruptFile) }
         revisionsChanged = !parserMatches || versions.text(1) != rateCardRevision
         if revisionsChanged {
             try db.write {
                 if parserMatches {
-                    try reprice(url)
+                    try reprice(url, activating: onReprice != nil)
                 } else {
                     // Old cursors can no longer be decoded or resumed. Original
                     // logs and manual Cursor imports live outside this cache.
                     try db.execute("DELETE FROM files")
                 }
-                try db.execute("PRAGMA user_version=4")
+                try db.execute(
+                    "DELETE FROM price_rules WHERE id NOT IN (SELECT rule_id FROM events WHERE rule_id IS NOT NULL)")
+                try db.execute("PRAGMA user_version=5")
                 let save = try db.prepare("INSERT OR REPLACE INTO revisions(rowid,parser,rate_card) VALUES(1,?,?)")
                 try Task.checkCancellation()
                 try save.bind(.int(LogParser.revision), .text(rateCardRevision))
                 try save.step()
+                try onReprice?(self)
             }
+        } else {
+            try onReprice?(self)
         }
     }
 
-    private func reprice(_ url: URL) throws {
+    // Publish new IDs only after COMMIT. A rollback can invalidate all IDs
+    // inserted while reading a file, even when this store retries the next file.
+    private func ruleID(_ rule: RateCard.Rule?, ids: inout [RateCard.Rule: Int]) throws -> SQLite.Statement.Value {
+        guard let rule else { return .null }
+        if let id = ids[rule] { return .int(id) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let value = SQLite.Statement.Value.text(String(decoding: try encoder.encode(rule), as: UTF8.self))
+        let save = try db.prepare("INSERT OR IGNORE INTO price_rules(rule) VALUES(?)")
+        try save.bind(value)
+        try save.step()
+        let find = try db.prepare("SELECT id FROM price_rules WHERE rule=?")
+        try find.bind(value)
+        guard try find.step() else { throw CocoaError(.fileReadCorruptFile) }
+        let id = find.int(0)
+        ids[rule] = id
+        return .int(id)
+    }
+
+    private func reprice(_ url: URL, activating: Bool) throws {
+        var ids: [RateCard.Rule: Int] = [:]
         // Read the pre-update WAL snapshot through a second connection. Keep
         // logged prices intact and refresh only their matching breakdowns.
         let rows = try SQLite(url, readOnly: true).prepare(
             """
-            SELECT file,event,model,time,input,output,read,write,reasoning,hour_writes,price_source,cost
+            SELECT file,event,model,time,input,output,read,write,reasoning,hour_writes,price_source,cost,write_12h,rule_id IS NOT NULL AND cost IS NOT NULL
             FROM events WHERE aggregate_record=0 AND price_source<>\(PriceSource.free.rawValue)
                 AND input+output+read+write+reasoning>0
             """)
         let update = try db.prepare(
             """
-            UPDATE events SET cost=?1,surcharge=?2,cache_cost=?3,cache_savings=?4
-            WHERE file=?5 AND event=?6 AND (cost,surcharge,cache_cost,cache_savings) IS NOT (?1,?2,?3,?4)
+            UPDATE events SET cost=?1,surcharge=?2,cache_cost=?3,cache_savings=?4,rule_id=?7
+            WHERE file=?5 AND event=?6 AND (cost,surcharge,cache_cost,cache_savings,rule_id) IS NOT (?1,?2,?3,?4,?7)
             """)
         while try rows.step() {
             try Task.checkCancellation()
             let logged = rows.int(10) == PriceSource.rateCard.rawValue ? nil : rows.number(11)
             let tokens = Tokens(
                 input: rows.int(4), output: rows.int(5), read: rows.int(6), write: rows.int(7), reasoning: rows.int(8))
-            let quote = RateCard.quote(
+            let (rule, quote) = RateCard.assess(
                 rows.text(2), at: Date(timeIntervalSince1970: rows.number(3)), tokens: tokens,
-                hourWrites: rows.int(9), matching: logged, catalog: catalog)
+                hourWrites: rows.int(9), twelveHourWrites: rows.int(12), matching: logged, catalog: catalog)
+            // v1 feeds can still pass structural validation but make a
+            // previously matched rate unusable (e.g. conflicting 12h writes).
+            if activating, logged == nil, rows.int(13) != 0, quote == nil {
+                throw PricingCatalog.Rejection.rules
+            }
             try update.bind(
                 (logged ?? quote?.cost).map(SQLite.Statement.Value.number) ?? .null,
                 quote?.surcharge.map(SQLite.Statement.Value.number) ?? .null,
                 quote.map { .number($0.cacheCost) } ?? .null,
                 quote.map { .number($0.cacheSavings) } ?? .null,
-                .text(rows.text(0)), .text(rows.text(1)))
+                .text(rows.text(0)), .text(rows.text(1)), try ruleID(rule, ids: &ids))
             try update.step()
         }
     }
@@ -151,6 +196,7 @@ nonisolated final class UsageStore {
 
     func store(_ parsed: ParsedFile, file: SourceFile, replacing: Bool) throws {
         let cursor = String(decoding: try JSONEncoder().encode(parsed.cursor), as: UTF8.self)
+        var ids = committedRules
         try db.write {
             if replacing {
                 try removeFile.bind(.text(file.key))
@@ -170,11 +216,15 @@ nonisolated final class UsageStore {
                     event.cost.map(SQLite.Statement.Value.number) ?? .null, .int(event.source.rawValue),
                     .int(event.aggregate ? 1 : 0), event.surcharge.map(SQLite.Statement.Value.number) ?? .null,
                     event.cacheCost.map(SQLite.Statement.Value.number) ?? .null,
-                    event.cacheSavings.map(SQLite.Statement.Value.number) ?? .null, .int(event.hourWrites)
+                    event.cacheSavings.map(SQLite.Statement.Value.number) ?? .null, .int(event.hourWrites),
+                    event.rawModel.map(SQLite.Statement.Value.text) ?? .null,
+                    event.provider.map(SQLite.Statement.Value.text) ?? .null, .int(event.fiveMinuteWrites),
+                    .int(event.halfHourWrites), .int(event.twelveHourWrites), try ruleID(event.rule, ids: &ids)
                 )
                 try saveEvent.step()
             }
         }
+        committedRules = ids
     }
 
     // A stronger copy can move the winning event to an earlier or later day.
@@ -219,17 +269,20 @@ nonisolated final class UsageStore {
                 SUM(has_usage), SUM(cost), SUM(has_usage) - COUNT(cost), COUNT(*) - SUM(has_usage),
                 SUM(aggregate_record), SUM(price_source = \(PriceSource.reported.rawValue)),
                 SUM(price_source = \(PriceSource.clientEstimate.rawValue)), SUM(price_source = \(PriceSource.free.rawValue)),
-                COUNT(cache_cost), COUNT(surcharge), SUM(surcharge), SUM(cache_cost), SUM(cache_savings)
+                COUNT(cache_cost), COUNT(surcharge), SUM(surcharge), SUM(cache_cost), SUM(cache_savings),
+                SUM(write_12h), SUM(write-write_5m-hour_writes-write_30m-write_12h)
             FROM (
                 SELECT time,agent,model,input,output,read,write,reasoning,cost,price_source,aggregate_record,
-                    surcharge,cache_cost,cache_savings,(input+output+read+write+reasoning>0) AS has_usage
+                    surcharge,cache_cost,cache_savings,write_5m,hour_writes,write_30m,write_12h,(input+output+read+write+reasoning>0) AS has_usage
                 FROM events AS e
                 WHERE \(range == nil ? "" : "e.time >= ? AND e.time < ? AND ")NOT EXISTS (
                     SELECT 1 FROM events AS other
                     WHERE other.agent=e.agent AND other.event=e.event AND other.file<>e.file
                     AND (other.output+other.reasoning,other.input+other.read+other.write,
-                         other.cost IS NOT NULL,other.price_source<>0,-other.time,other.file)
-                      > (e.output+e.reasoning,e.input+e.read+e.write,e.cost IS NOT NULL,e.price_source<>0,-e.time,e.file)
+                         other.cost IS NOT NULL,other.price_source<>0,
+                         other.write_5m+other.hour_writes+other.write_30m+other.write_12h,-other.time,other.file)
+                      > (e.output+e.reasoning,e.input+e.read+e.write,e.cost IS NOT NULL,e.price_source<>0,
+                         e.write_5m+e.hour_writes+e.write_30m+e.write_12h,-e.time,e.file)
                 )
             ) GROUP BY day,agent,model ORDER BY day DESC,agent,model
             """)
@@ -253,7 +306,8 @@ nonisolated final class UsageStore {
                         pricing: Pricing(
                             reported: query.int(13), clientEstimated: query.int(14), free: query.int(15),
                             explained: query.int(16), longRequests: query.int(17), surcharge: query.number(18),
-                            cacheCost: query.number(19), cacheSavings: query.number(20))
+                            cacheCost: query.number(19), cacheSavings: query.number(20),
+                            twelveHourWrites: query.int(21), unknownWrites: query.int(22))
                     )
                 ))
         }

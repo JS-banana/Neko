@@ -28,15 +28,48 @@ actor UsageIndex {
         try CursorUsage.store(url, in: folder.appending(path: "Cursor"))
     }
 
-    // Keep the scan time, source status and quotas of the last observation.
-    // Opening the store updates prices and its revision in a single transaction.
+    nonisolated var pricingCacheURL: URL { folder.appending(path: "pricing-catalog.json") }
+
+    // A failed COMMIT can leave the disk too full to restore the old file.
+    // Keep the exact bytes for a local retry, independent of the download TTL.
+    nonisolated struct CacheRestore: Error {
+        let url: URL
+        let previous: Data?
+
+        func restore() throws {
+            if let previous {
+                try previous.write(to: url, options: .atomic)
+            } else if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    // Finish the rollup and replace the catalog before SQLite commits. If COMMIT
+    // fails, put the original bytes back. A crash between the two writes is
+    // reconciled from the catalog when the startup scan opens the index.
     func reprice(_ snapshot: Snapshot, using catalog: PricingCatalog) throws -> Snapshot {
         try Task.checkCancellation()
-        cachedDays = nil
-        let store = try UsageStore(folder: folder, catalog: catalog, repriceOnly: true)
+        let url = pricingCacheURL
+        let previous = FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil
         var result = snapshot
-        result.days = try store.days()
-        result.rateCardRevision = store.rateCardRevision
+        var replaced = false
+        do {
+            _ = try UsageStore(folder: folder, catalog: catalog) { store in
+                result.days = try store.days()
+                result.rateCardRevision = store.rateCardRevision
+                try Task.checkCancellation()
+                try catalog.save(to: url)
+                replaced = true
+                try Task.checkCancellation()
+            }
+        } catch {
+            if replaced {
+                let recovery = CacheRestore(url: url, previous: previous)
+                do { try recovery.restore() } catch { throw recovery }
+            }
+            throw error
+        }
         cachedDays = result.days
         return result
     }

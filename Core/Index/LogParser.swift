@@ -3,6 +3,7 @@ import Foundation
 nonisolated struct FileCursor: Codable, Sendable {
     var offset = 0
     var model: String?
+    var provider: String?
     var cumulative: CodexCounts?
     struct Response: Codable, Sendable {
         let tokens: Tokens
@@ -72,6 +73,14 @@ nonisolated struct CodexCounts: Codable, Equatable, Sendable {
     }
 }
 
+// Optional metadata must never invalidate a usage row.
+private nonisolated struct LoggedProvider: Decodable {
+    let id: String?
+    init(from decoder: Decoder) {
+        id = Generation.knownProvider(try? String(from: decoder))
+    }
+}
+
 private nonisolated struct CodexRow: Decodable {
     struct Payload: Decodable {
         // A change to the quota schema must not discard an otherwise valid usage event.
@@ -89,6 +98,7 @@ private nonisolated struct CodexRow: Decodable {
         let id: String?
         let forked_from_id: String?
         let thread_id, thread_source, response_id: String?
+        let model_provider: LoggedProvider?
         let usage, thread_token_usage: CodexCounts?
         let model: String?
         let info: Info?
@@ -103,7 +113,7 @@ private nonisolated struct MessageRow: Decodable {
     struct Message: Decodable {
         struct Counts: Decodable {
             struct OutputDetail: Decodable { let thinking_tokens: Int? }
-            struct Cache: Decodable { let ephemeral_1h_input_tokens: Int? }
+            struct Cache: Decodable { let ephemeral_5m_input_tokens, ephemeral_1h_input_tokens: Int? }
             struct Cost: Decodable { let total: Double?; let totalFromProvider: Bool? }
             let input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens: Int?
             let output_tokens_details: OutputDetail?
@@ -114,6 +124,7 @@ private nonisolated struct MessageRow: Decodable {
         let role: String?
         let id: String?
         let responseId, responseModel, model, stopReason: String?
+        let provider: LoggedProvider?
         let usage: Counts?
     }
     let type: String
@@ -133,7 +144,7 @@ nonisolated func validCount(_ value: Int?) -> Int {
 }
 
 nonisolated enum LogParser {
-    static let revision = 6
+    static let revision = 7
 
     static func parse(_ file: SourceFile, from initial: FileCursor, collectCodexQuota: Bool = true) throws -> ParsedFile
     {
@@ -205,6 +216,7 @@ nonisolated enum LogParser {
                     if row.type == "session_meta" {
                         // A fork can contain a second, copied parent header.
                         guard result.cursor.session == nil else { return }
+                        result.cursor.provider = payload.model_provider?.id
                         if let id = payload.id { result.cursor.session = fingerprint(id) }
                         if payload.forked_from_id != nil { result.cursor.forkStart = date }
                         result.cursor.awaitingTurn = payload.thread_source == "guardian_review"
@@ -240,7 +252,7 @@ nonisolated enum LogParser {
                         result.append(
                             Generation(
                                 id: "response:" + id, date: date, model: payload.model ?? result.cursor.model,
-                                tokens: tokens
+                                tokens: tokens, provider: result.cursor.provider
                             ))
                         return
                     }
@@ -287,7 +299,7 @@ nonisolated enum LogParser {
                     result.append(
                         Generation(
                             id: key, date: date, model: info.model ?? payload.model ?? result.cursor.model,
-                            tokens: tokens
+                            tokens: tokens, provider: result.cursor.provider
                         ))
                 case .claude, .pi:
                     let row = try decoder.decode(MessageRow.self, from: line)
@@ -310,6 +322,7 @@ nonisolated enum LogParser {
                         result.append(
                             Generation(
                                 id: id, date: date, model: message.model, tokens: tokens,
+                                fiveMinuteWrites: validCount(u.cache_creation?.ephemeral_5m_input_tokens),
                                 hourWrites: validCount(u.cache_creation?.ephemeral_1h_input_tokens),
                                 reportedUSD: row.costUSD
                             ))
@@ -344,7 +357,8 @@ nonisolated enum LogParser {
                         result.append(
                             Generation(
                                 id: key, date: date, model: name,
-                                tokens: tokens, reportedUSD: u.cost?.total, priceSource: source,
+                                tokens: tokens, rawModel: message.model, provider: message.provider?.id,
+                                reportedUSD: u.cost?.total, priceSource: source,
                                 failed: message.stopReason == "error"
                             ))
                     }

@@ -7,7 +7,7 @@
 | 现象 | 从这里查 | 回归测试 |
 | --- | --- | --- |
 | 追加、轮转后漏记或重复 | [发现](../Core/Index/SourceFile.swift) → [监听](../Core/Index/UsageWatcher.swift) → [索引](../Core/Index/UsageIndex.swift) → [入库](../Core/Index/UsageStore.swift) | [增量与轮转](../Tests/SmartRefreshTests.swift)、[跨日与重算](../Tests/UsageRegressionTests.swift) |
-| 客户端计数或金额不符 | [来源与口径](SOURCES.md#用量来源)、[计量](../Core/Usage.swift)、[动态价目表](../Core/PricingCatalog.swift)、[费率](../Core/RateCard.swift) | [来源](../Tests/AgentSourceTests.swift)、[用量](../Tests/UsageTests.swift)、[价目同步](../Tests/PricingCatalogTests.swift)、[公开价格](../Tests/OfficialPricingTests.swift) |
+| 客户端计数或金额不符 | [来源与口径](SOURCES.md#用量来源)、[计量](../Core/Usage.swift)、[动态价目表](../Core/PricingCatalog.swift)、[费率](../Core/RateCard.swift)和[生成表](../Core/StandardRates.swift) | [来源](../Tests/AgentSourceTests.swift)、[用量](../Tests/UsageTests.swift)、[价目同步](../Tests/PricingCatalogTests.swift)、[公开价格](../Tests/OfficialPricingTests.swift) |
 | 日期、下钻、导出不符 | [总览](../App/UI/Dashboard.swift) → [选择与返回](../Core/UsageSelection.swift) → [汇总与 CSV](../Core/Report.swift) | [筛选](../Tests/SelectionTests.swift)、[汇总](../Tests/ReportTests.swift) |
 | 发现、授权、额度过期 | [连接入口](../App/UI/ConnectService.swift)、[查询调度](../Core/Limits/Accounts.swift)、[身份与展示](../Core/Limits/Connection.swift) | [授权](../Tests/ConnectionTests.swift)、[Codex](../Tests/CodexAccountTests.swift)、[快照与钥匙串](../Tests/QuotaTests.swift) |
 | 菜单缺项、读数中断 | [采样需求](../Core/MonitorPreferences.swift)、[监控](../Core/SystemMonitor.swift)、[状态项](../App/Platform/StatusArtwork.swift)、[弹层](../App/UI/MenuPanel.swift) | [采样与布局](../Tests/MonitorTests.swift)、[计数器](../Tests/SystemCounterTests.swift) |
@@ -27,7 +27,8 @@
 - 新增来源同时核对全量发现和事件路由，包括 SQLite WAL。只清理本轮完整枚举且可访问的来源；文件未关闭时也要能增量更新。暂停额度不能中断计量，恢复时补读跳过的快照。
 - 同一份合成数据比较增量和冷启动，覆盖半行、轮转、跨午夜流式副本及中断恢复。事件和游标按文件一起提交；即使重试时没有新文件，也要看见上次已提交的结果。局部汇总仍需与日期范围外的副本去重。
 - 计量语义变化递增 `LogParser.revision`，不解码旧游标。内置或远程价目表修订变化时，`RateCard.revision` 随之更新，[按事件时间重算](SOURCES.md#费用估算)，不重读日志。仅变更价格不递增解析版本。是否需要换版须按变更内容判断。
-- [价目同步](../App/NekoApp.swift)等待正在进行的扫描结束后调用 `UsageIndex.reprice`，期间排队处理独立的日志变化。沿用 SQLite 事务，不枚举本机来源，不修改扫描时间、来源状态或额度快照。解析版本不匹配时只能由正常扫描重建。暂停时取消同步，恢复后重新检查有效期。用量快照携带索引的费率版本，导出沿用该版本。
+- [价目同步](../App/NekoApp.swift)等待正在进行的扫描结束后调用 [UsageIndex.reprice](../Core/Index/UsageIndex.swift)，期间排队处理独立的日志变化。不枚举本机来源，不修改扫描时间、来源状态或额度快照。解析版本不匹配时只能由正常扫描重建。用量快照携带索引的费率版本。报表保留同版价目供费用明细和导出使用。仅有历史汇总而找不到对应版本时，保留金额和版本，隐藏无法核对的单价。
+- 价格变更时，在 SQLite 事务内重算事件、更新版本、读取日汇总并原子替换 JSON。汇总或写盘失败时回滚数据库。替换后遇到取消或提交失败时恢复原缓存。若恢复也失败，保留原内容，在唤醒或下次同步检查有效期前先重试本地恢复。若进程在替换和提交之间退出，下次启动扫描按磁盘价目校准索引。两处写入均完成后才发布内存价目和快照。恰好在提交后暂停时，恢复使用后先发布已提交的结果，再检查有效期，手动模式无需补扫。
 - 切时区保留所选日历日期和返回路径，重新归日后再导出。区分扫描中、扫描失败和部分来源缺失；后者有警告，不等于整次扫描失败。
 
 ### Gemini CLI 本地解析助手
@@ -50,7 +51,11 @@ Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `C
 
 以实际包标识为准：正式版 `io.github.js-banana.neko`，开发版加 `.dev`。支持目录为 `~/Library/Application Support/<bundle-id>/`，偏好域和钥匙串服务也按标识隔离。更改应用文件名不改变存储身份。
 
-- **重建索引**：退出应用，只将 `usage-v4.sqlite` 和对应的 `-wal`、`-shm` 一起移走。运行中备份用 SQLite 备份接口。保留 `Cursor/*.scopeusage`、`claude-limits.json`、`agy-limits.json`、旧目录及旧索引。`pricing-catalog.json` 为可重建的远程价目表缓存。版本 2 保存所有上下文门槛，旧版单档缓存无法还原缺失档位，启动时忽略并重新获取。两份价目表均可用才原子替换缓存。索引不保存对话正文。
+- **计价事实**。解析器 7 使用独立 `usage-v5.sqlite`。首次只从本机现存来源和 Cursor 导入重建。保留 v4 及更早版本供回退，不解码旧游标，不从旧金额推断时长。事件以 `model` 保存计价型号，原始型号不同时另存 `raw_model`。只保留已识别的公开服务 ID，渠道前缀不代表结算身份。5m、1h、30m、12h 均为写入总数的子集，未分配的余量表示未知。相同用量与金额来源的副本优先保留时长更完整的一份。
+- **计价依据**。同版 `revisions.rate_card` 适用于所有事件。`events.rule_id` 指向按内容去重的 `price_rules`，保存实际匹配键、内置或合并来源、档位、单价、推导写价及适用的 12h 价。空字段保留缺项含义，实报与估价不一致、免费和汇总不虚构匹配规则。规则 ID 仅在事务提交后跨文件复用。重新定价同步更新规则引用并回收不再使用的规则。主动激活若导致已有匹配的估算缺价，整笔回滚。
+- **重建索引**。退出应用，只将 `usage-v5.sqlite` 和对应的 `-wal`、`-shm` 一起移走。运行中备份用 SQLite 备份接口。保留 `Cursor/*.scopeusage`、`claude-limits.json`、`agy-limits.json`、旧目录及旧索引。索引不保存对话正文。
+- **价目缓存**。`pricing-catalog.json` 版本 4 保存各来源的型号清单、每档的实际缓存报价和合并内容修订。版本 1 到 3 缺档或无法区分字段来源，启动时保留文件但不启用。读取会核对格式、修订、时间、来源清单和规则。首次更新失败时暂用内置表，原文件保留到新缓存写入成功。
+- **候选校验**。合并前按来源检查型号、同名冲突与分档报价。已识别的上下文档和分时时段必须各自提供有效的输入价和输出价，缺项时拒绝整次更新。合并后再对照内置和上版规则检查门槛、时段和缓存字段，即使修订相同也要校验。已核实的例外通过 `ReviewedChange` 精确限定旧规则和替代规则，确认下线时保留旧价用于历史记录。当前无默认豁免。12h 价格从同档匹配的内置快照单独查用。价格版本组合了本地规则修订、离线快照语义摘要和可选远程修订。
 - **TokenScope 迁移**：仅正式身份从 `app.tokenscope.mac` 复制缺项。目标已有值优先，部分导入失败下次刷新重试。复制旧密钥前核对宿主和钥匙串服务身份，逐账户确认，不覆盖新密钥、不删旧密钥。
 - **回退**：先保留旧应用和支持目录。退出 Neko，打开旧版并恢复原状态栏命令。新导入与配置不会反向同步。
 
@@ -60,7 +65,7 @@ Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `C
 
 | 目的 | 方法与限制 |
 | --- | --- |
-| 离线回归 | `make test` 默认跳过钥匙串和上游价格。首次解析依赖可能联网。临时钥匙串用 `TEST_RUNNER_NEKO_TEST_KEYCHAIN=1 make test` |
+| 离线回归 | `make test-pricing` 校验生成表和维护脚本。`make test` 默认跳过钥匙串和上游价格。首次解析依赖可能联网。临时钥匙串用 `TEST_RUNNER_NEKO_TEST_KEYCHAIN=1 make test` |
 | 界面 | `make previews`、`make motion` 用合成数据，输出目录见末行。查浅深色、最小窗口、切号、中断与返回，核对减少动态效果。系统已启用时两轮都可能减少动效 |
 | 实机 | `view-`、`artwork-` 回放不能证明系统合成效果。运行 `make debug` 后用 `NEKO_PREVIEWS=interactive .build/DerivedData/Build/Products/Debug/Neko.app/Contents/MacOS/Neko` 保持合成数据窗口打开。确认进程仍在运行再操作，退出后不要通过应用名自动重启。检查菜单栏实际可见性、键鼠、焦点、辅助功能、导入与导出。首次缺失、短时漏采、换网、离线、真实零值要分开验证 |
 | 采样 | `make measure` 用真实整机计数器，关闭用量扫描和额度查询。用同轮 `bar` 减 `off` 记录进程 CPU 和内存增量，注明架构、时长。`NEKO_MEASURE=quick` 用实际菜单栏空间核对状态切换和收起时的采样，并在进程内模拟锁屏、睡眠、唤醒、解锁及用户切换，`NEKO_MEASURE=resident` 跑一小时。实际休眠与换网另测 |

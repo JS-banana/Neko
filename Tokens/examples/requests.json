@@ -1,0 +1,22 @@
+[
+  {"id":"single", "model":"gpt-6.3-astra", "provider":"openai", "tokens":[10000,900,290000,0,100], "usd":0.452},
+  {"id":"split", "model":"gpt-6.3-astra", "provider":"openai", "tokens":[5000,450,145000,0,50], "count":2, "usd":0.236},
+  {"id":"unhinted", "model":"gpt-6.3-astra", "tokens":[10000,900,290000,0,100], "usd":0.452},
+  {"id":"previous", "model":"gpt-6.2-astra", "provider":"openai", "tokens":[10000,900,290000,0,100], "usd":0.452},
+  {"id":"control", "model":"gpt-5.4", "provider":"openai", "tokens":[300000,0,0,0,0], "usd":1.5},
+  {"id":"equal", "model":"gpt-5.4", "provider":"openai", "tokens":[272000,0,0,0,0], "usd":0.68},
+  {"id":"above", "model":"gpt-5.4", "provider":"openai", "tokens":[272000,0,1,0,0], "usd":1.3600005},
+  {"id":"write", "model":"gpt-5.5", "provider":"openai", "tokens":[200000,0,0,100000,0], "usd":3},
+  {"id":"mixed-ttl", "model":"kimi-k3.1-pro", "provider":"moonshotai", "tokens":[0,0,0,1000000,0], "hour":250000, "usd":2.5},
+  {"id":"short", "model":"kimi-k3", "provider":"moonshotai", "tokens":[0,0,0,1000000,0], "usd":3},
+  {"id":"hour", "model":"kimi-k3.1-pro-highspeed", "provider":"moonshotai", "tokens":[0,0,0,1000000,0], "hour":1000000, "usd":8},
+  {"id":"alias", "model":"k3.1-pro", "tokens":[1000000,0,0,0,0], "usd":2},
+  {"id":"channel", "model":"alibaba/kimi-k3.1-pro", "provider":"alibaba", "tokens":[1000000,0,0,0,0], "usd":2},
+  {"id":"haiku", "model":"claude-haiku-5-5", "provider":"anthropic", "tokens":[100000,1,1,0,0], "usd":0.05000255},
+  {"id":"promo", "model":"gemini-3.8-flash", "provider":"google", "at":"2026-12-31T23:59:59Z", "tokens":[1000000,0,0,0,0], "usd":0.75},
+  {"id":"standard", "model":"gemini-3.8-flash", "provider":"google", "at":"2027-01-01T00:00:00Z", "tokens":[1000000,0,0,0,0], "usd":1.5},
+  {"id":"peak", "model":"deepseek-v4-pro", "provider":"deepseek", "at":"2026-12-14T01:00:00Z", "tokens":[1000000,0,0,0,0], "usd":1.32},
+  {"id":"off", "model":"deepseek-v4-pro", "provider":"deepseek", "tokens":[1000000,0,0,0,0], "usd":0.66},
+  {"id":"qwen", "model":"qwen3-coder-flash", "provider":"alibaba", "tokens":[300000,0,0,0,0], "usd":0.48},
+  {"id":"unknown", "model":"no-price", "tokens":[10,0,0,0,0], "usd":null}
+]

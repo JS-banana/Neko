@@ -17,7 +17,8 @@ struct Breakdown: View {
         let children: [DailyUsage]
     }
 
-    let rows: [DailyUsage]
+    let report: Report
+    private var rows: [DailyUsage] { report.rows }
     let metric: Metric
     var client: Agent?
     @Environment(AppModel.self) private var app
@@ -47,7 +48,7 @@ struct Breakdown: View {
                         Divider().padding(.leading, Layout.iconTile + Layout.medium + Layout.large)
                             .padding(.trailing, Layout.large)
                     }
-                    let hasShare = total > 0
+                    let hasShare = total > 0 && (metric != .cost || row.usage.hasPrice)
                     let share = hasShare ? metric.value(row.usage) / total : 0
                     VStack(alignment: .leading, spacing: Layout.medium) {
                         HStack(spacing: Layout.medium) {
@@ -90,7 +91,7 @@ struct Breakdown: View {
                                     Text("\(row.usage.tokens.total.formatted()) Token").monospacedDigit()
                                         .textSelection(.enabled)
                                     Spacer()
-                                    PricingButton(rows: row.children) {
+                                    PricingButton(report: report, rows: row.children) {
                                         Text("费用明细")
                                             .foregroundStyle(Color.accentColor)
                                             .padding(.horizontal, Layout.small)
@@ -103,7 +104,7 @@ struct Breakdown: View {
                                     ForEach(Agent.allCases) { agent in
                                         if let items = clients[agent] {
                                             let usage = items.totalUsage
-                                            PricingButton(rows: items) {
+                                            PricingButton(report: report, rows: items) {
                                                 HStack(spacing: Layout.small) {
                                                     AgentMark(agent: agent, size: Layout.compactSymbol)
                                                     Text(agent.title)
@@ -116,7 +117,7 @@ struct Breakdown: View {
                                             }
                                             .padding(.horizontal, -Layout.small)
                                             .accessibilityLabel(
-                                                "\(agent.title) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
+                                                "\(agent.title) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage, missing: "暂无报价")) · 费用明细"
                                             )
                                         }
                                     }
@@ -128,7 +129,7 @@ struct Breakdown: View {
                             let totals = models.mapValues(\.totalUsage)
                             ForEach(metric.orderedModels(totals), id: \.self) { name in
                                 if let usage = totals[name], let children = models[name] {
-                                    PricingButton(rows: children) {
+                                    PricingButton(report: report, rows: children) {
                                         HStack(spacing: Layout.medium) {
                                             ModelMark(model: name)
                                             Text(name).font(.system(.callout, design: .monospaced))
@@ -147,7 +148,7 @@ struct Breakdown: View {
                                     .padding(.leading, Layout.iconTile + Layout.medium - Layout.small)
                                     .padding(.trailing, -Layout.small)
                                     .accessibilityLabel(
-                                        "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
+                                        "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage, missing: "暂无报价")) · 费用明细"
                                     )
                                 }
                             }

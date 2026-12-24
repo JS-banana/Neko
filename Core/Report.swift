@@ -48,12 +48,17 @@ nonisolated struct Report {
     let today: Date
     let timeZone: TimeZone
     let rateCardRevision: String
+    let catalog: PricingCatalog?
+    var hasMatchingRates: Bool { rateCardRevision == RateCard.revision(for: catalog) }
 
     init(
         days: [DailyUsage], period: Period, agent: Agent?, focus: Date?, now: Date,
-        rateCardRevision: String = RateCard.revision
+        rateCardRevision: String = RateCard.revision, catalog: PricingCatalog? = RateCard.activeCatalog
     ) {
         self.rateCardRevision = rateCardRevision
+        // A saved report may outlive the active catalog. Never explain its
+        // amounts using prices from a different revision.
+        self.catalog = rateCardRevision == RateCard.revision(for: catalog) ? catalog : nil
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         self.today = today
