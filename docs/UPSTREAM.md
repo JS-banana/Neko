@@ -4,7 +4,7 @@
 
 ## 接手与进度
 
-**A1 至 D2 本轮已验收。** 当前使用 [25 个型号的离线快照](#c2-生成离线快照)和 v5 索引，保留锁定的 Gemini 解析器与逐请求计价。最新验证见[升级证据](#升级证据)，初始对账见 [B1](#b1-离线复测)。下一次收到[维护报告](#d1-跟踪变化)后按 [D2](#d2-处理一次上游更新)复核变化。远端未更新。
+**A1 至 D2 本轮已验收。** [PR #13](https://github.com/JS-banana/Neko/pull/13) 使用 [25 个型号的离线快照](#c2-生成离线快照)和 v5 索引，保留锁定的 Gemini 解析器与逐请求计价。分档报价复核见[交接基线](#交接基线)，升级验证见[升级证据](#升级证据)，初始对账见 [B1](#b1-离线复测)。下一次收到[维护报告](#d1-跟踪变化)后按 [D2](#d2-处理一次上游更新)复核变化。
 
 1. 在仓库根目录核对现场。先读 [AGENTS.md](../AGENTS.md)、[费用估算](SOURCES.md#费用估算)和[索引一致性](ARCHITECTURE.md#索引一致性)。本文描述实施顺序，现行行为以源码和测试为准。
 2. 对照[交接基线](#交接基线)。若提交或工作区变化，逐项确认哪些修复已在场，不重置、不覆盖其他改动。只拿到旧提交时，先定位缺失的工作区修复，不能把下文验证结果套用到旧版。
@@ -70,7 +70,7 @@ rtk proxy git diff HEAD -- App Core Tests Tokens Makefile scripts/compare_usage.
 - **C3**。切换前运行 `offlineStandardRatesCoverEveryReviewedTier`，旧价与生成价在已覆盖的静态型号上相同，Qwen3 Coder Flash 的 7 个边界读数与 $0.48 费用断言失败。补入三档后全部通过。旧合成配置曾因缺 Qwen 缓存字段被拒绝，补齐正例并保留缺项反例。复现两个来源普通读价相同但短写或小时价冲突时仍会借用上下文档，现须所有共同字段一致。遇到旧版已能解释的估算重算后缺价时，拒绝本次激活。实测 GPT 12h 冲突原会替换文件，修正后旧缓存原字节保留。A → 拒绝 B → C → 回退 A → 再升 C 的 SQL、缓存和 CSV 一致。跨版、混合型号或只有部分可解释时不显示统一单价。详见[重算测试](../Tests/UsageRegressionTests.swift)和[价目测试](../Tests/PricingCatalogTests.swift)。
 - **C3 复测**。同机重跑 B1，三方 20 个标准样本和 8 份日志除 Neko 修订列外一致，B1 记录的上游差异保留。全部操作使用合成输入。离线重放没有应用价目请求或下载。运行时同步仍只有原来的两份公开表，未新增端点。实测负载与网络范围见[本机对照](LOCAL_USAGE.md#计价升级对照)。
 
-- **D1、D2**。独立报告脚本已在本机联网跑通，详见[日常维护](#第四阶段-持续维护)。两个候选补丁版均无足够收益，保留 tokens-core 27.5.4。已核对打包助手、依赖锁和随包许可。定时工作流仅写入本地文件，未在 GitHub 启用或执行。
+- **D1、D2**。独立报告脚本已在本机联网跑通，详见[日常维护](#第四阶段-持续维护)。两个候选补丁版均无足够收益，保留 tokens-core 27.5.4。已核对打包助手、依赖锁和随包许可。定时工作流的远端执行不在本轮验证范围内。
 
 | 最终候选 · 2026-12-24，Apple Silicon | 实测结果 |
 | --- | --- |
@@ -81,7 +81,13 @@ rtk proxy git diff HEAD -- App Core Tests Tokens Makefile scripts/compare_usage.
 
 ### 交接基线
 
-2026-12-24 04:45 UTC，单工作树 `feat/ui-polish`，HEAD 与本地跟踪引用均为 `2d0ecfe`。保留原有差异。B2 至 D2 涉及 Core、App、Tests、Pricing、脚本、工作流、Makefile 与文档。新文件含生成表和两份固定输入，提交前核对未跟踪清单。日志在 `.build/upstream/next/`，PR 本地草稿在 `.build/reports/Neko-PR12-followup.md`。工作区未暂存、未提交或操作远端。以下保留 B1 的复测基线。
+2026-12-24，核对 [PR #12](https://github.com/JS-banana/Neko/pull/12) 的头提交 `2d0ecfe` 与合入提交 `533fd29`，文件树一致。从后者创建 `feat/pricing-evidence`，将 A1 至 D2 的 50 个文件提交为 `8e5a414`。B2 至 D2 的原始验证记录在本机 `.build/upstream/next/`。
+
+**PR #13 分档复核**。在完整公开表副本中只删除 models.dev 的 GPT-5.4 长档 `input`，保留 OpenRouter 全表。旧解析器仍合并出 407 条，超过 272,000 时误用基础输入价，30 万普通输入从 $1.50 降为 $0.75。修正后同一输入在合并前抛出 `Rejection.rules`。[回归测试](../Tests/PricingCatalogTests.swift)覆盖两个来源的上下文档和 OpenRouter 分时时段，7 组缺失或无效报价分别验证首次加载和替换已有价目。修复前 13 个断言失败，修复后 21 项价目测试通过。仅收紧下载校验，完整价目计价逻辑、缓存格式 4 和解析版本 7 不变。
+
+**修复后复测**。`rtk make check DIST=dist/pr-pricing-20261224-135518` 通过，含 7 项离线检查、158 项原生测试通过（5 项选跑）和 15 项分发测试。核对通用包与清单的 SHA-256，ZIP 摘要前缀 `252a9eb0a76e`。使用留存的完整公开表与临时钥匙串，原生 163 项通过、零跳过。另跑 `rtk make prices` 两项通过，合并 407 条，修订仍为 `r-b8ff33e0dd3b`。
+
+以下是提交前的阶段记录。
 
 2026-12-24 04:13 UTC，单工作树 `feat/ui-polish`，HEAD 与本地跟踪引用均为 `2d0ecfe`，原 22 个跟踪文件差异均保留。共 27 个跟踪文件有改动，未跟踪项为本文、[对账测试](../Tests/UpstreamTests.swift)、[离线脚本](../scripts/compare_usage.sh)与 `Tokens/examples/` 下的示例和两份固定输入。A3 比较基线 `git diff HEAD -- App Core` 的 SHA-256 前缀为 `5d654489ad18`。A2 本轮增强 [OfficialPricingTests](../Tests/OfficialPricingTests.swift) 和 [UsageRegressionTests](../Tests/UsageRegressionTests.swift)，B1 继续使用 [Rust 示例](../Tokens/examples/pricing_probe.rs)。无暂存、提交或推送。后续 PR 本地草稿为 `.build/reports/Neko-PR12-followup.md`。本轮公开输入、xcresult 摘要、原生命令与应用流程日志、缺价对照图（`ui/`）在 `.build/upstream/native/`，此前离线对照留在上级目录。均不随包分发。
 

@@ -289,8 +289,8 @@ extension PricingCatalogTests {
             """
         let timed = """
             {"id":"deepseek/deepseek-v4-pro-0813","pricing":{"prompt":"0.00000132","completion":"0.00000396",
-              "overrides":[{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.00000132"},
-                           {"utc_days":["monday"],"utc_start":1000,"utc_end":0,"prompt":"0.00000066"}]}}
+              "overrides":[{"utc_days":["monday"],"utc_start":100,"utc_end":400,"prompt":"0.00000132","completion":"0.00000396"},
+                           {"utc_days":["monday"],"utc_start":1000,"utc_end":0,"prompt":"0.00000066","completion":"0.00000198"}]}}
             """
         let models = Data(
             """
@@ -453,7 +453,7 @@ extension PricingCatalogTests {
         let router = Data(
             """
             {"data":[{"id":"partial","pricing":{"prompt":"0.000001","completion":"0.000002",
-              "input_cache_read":"0.0000002","overrides":[{"min_prompt_tokens":100,"prompt":"0.000004"}]}}]}
+              "input_cache_read":"0.0000002","overrides":[{"min_prompt_tokens":100,"prompt":"0.000004","completion":"0.000002"}]}}]}
             """.utf8)
         let dev = Data(
             #"{"openai":{"models":{"missing":{"cost":{"input":1,"output":2}},"placeholder":{"cost":{"input":1,"output":2,"cache_read":0}}}}}"#
@@ -500,11 +500,11 @@ extension PricingCatalogTests {
         let router = Data(
             """
             {"data":[{"id":"timed","pricing":{"prompt":"0.00000066","completion":"0.000002",
-              "overrides":[{"utc_days":["monday"],"prompt":"0.00000132"}]}},
+              "overrides":[{"utc_days":["monday"],"prompt":"0.00000132","completion":"0.000002"}]}},
               {"id":"gpt-5.4","pricing":{"prompt":"0.0000025","completion":"0.000015",
-              "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000005","input_cache_write":"0"}]}},
+              "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000005","completion":"0.0000225","input_cache_write":"0"}]}},
               {"id":"special","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_write_1h":"0.000002",
-              "overrides":[{"min_prompt_tokens":100000,"prompt":"0.000004","input_cache_write":"0.000005",
+              "overrides":[{"min_prompt_tokens":100000,"prompt":"0.000004","completion":"0.000002","input_cache_write":"0.000005",
               "input_cache_write_1h":"0.000008"}]}}]}
             """.utf8)
         let models = Data(
@@ -512,7 +512,7 @@ extension PricingCatalogTests {
             {"openai":{"models":{"gpt-5.5":{"cost":{"input":5,"output":30,
               "tiers":[{"tier":{"type":"context","size":272000},"input":10,"output":45}]}},
               "special":{"cost":{"input":1,"output":2,
-              "tiers":[{"tier":{"type":"context","size":100000},"input":4,"cache_write":5}]}}}}}
+              "tiers":[{"tier":{"type":"context","size":100000},"input":4,"output":2,"cache_write":5}]}}}}}
             """.utf8)
         let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: models)
         let monday = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
@@ -536,13 +536,13 @@ extension PricingCatalogTests {
         let router = Data(
             """
             {"data":[{"id":"qwen/qwen3-coder-flash","pricing":{"prompt":"0.0000003","completion":"0.0000015","input_cache_read":"0.0000003",
-              "overrides":[{"min_prompt_tokens":128000,"prompt":"0.0000008","input_cache_read":"0.00000016","input_cache_write":"0.000001"},
-                           {"min_prompt_tokens":32000,"prompt":"0.0000004"}]}}]}
+              "overrides":[{"min_prompt_tokens":128000,"prompt":"0.0000008","completion":"0.000004","input_cache_read":"0.00000016","input_cache_write":"0.000001"},
+                           {"min_prompt_tokens":32000,"prompt":"0.0000004","completion":"0.0000025"}]}}]}
             """.utf8)
         let models = """
             {"alibaba":{"models":{"qwen3-coder-flash":{"cost":{"input":0.3,"output":1.5,"cache_read":0.3,"cache_write":0.375,
-              "tiers":[{"tier":{"type":"context","size":256000},"input":1.6,"cache_read":0.3,"cache_write":2},
-                       {"tier":{"type":"context","size":32000},"input":0.5,"cache_read":0.1,"cache_write":0.625}]}}}}}
+              "tiers":[{"tier":{"type":"context","size":256000},"input":1.6,"output":9.6,"cache_read":0.3,"cache_write":2},
+                       {"tier":{"type":"context","size":32000},"input":0.5,"output":2.5,"cache_read":0.1,"cache_write":0.625}]}}}}}
             """
         let missingWrite = models.replacingOccurrences(of: #","cache_write":2"#, with: "")
         #expect(throws: PricingCatalog.Rejection.rules) {
@@ -595,12 +595,12 @@ extension PricingCatalogTests {
                 {"data":[{"id":"sample","pricing":{"prompt":"0.000001","completion":"0.000002","overrides":[
                   {"min_prompt_tokens":\(invalid)},{"utc_days":["monday"],"utc_start":\(invalid)},
                   {"utc_days":["monday"],"utc_end":\(invalid)},{"utc_days":["sunday"],"utc_end":1260},
-                  {"utc_days":["sunday"],"utc_start":2400},{"min_prompt_tokens":32000}]}}]}
+                  {"utc_days":["sunday"],"utc_start":2400},{"min_prompt_tokens":32000,"prompt":"0.000002","completion":"0.000004"}]}}]}
                 """.utf8)
             let models = Data(
                 """
                 {"google":{"models":{"sample":{"cost":{"input":1,"output":2,"tiers":[
-                  {"tier":{"type":"context","size":\(invalid)}},{"tier":{"type":"context","size":128000}}]}}}}}
+                  {"tier":{"type":"context","size":\(invalid)}},{"tier":{"type":"context","size":128000},"input":4,"output":8}]}}}}}
                 """.utf8)
             let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: models)
             let entry = try #require(catalog.entries["sample"])
@@ -620,6 +620,36 @@ extension PricingCatalogTests {
         }
         #expect(throws: (any Error).self) {
             try PricingSample.catalog(long: false, qwen: false)
+        }
+    }
+
+    @Test func incompleteTierPricesCannotInheritBaseRates() throws {
+        let router = """
+            {"data":[{"id":"openai/gpt-5.4","pricing":{"prompt":"0.0000025","completion":"0.000015","input_cache_read":"0.00000025",
+              "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000005","completion":"0.0000225","input_cache_read":"0.0000005"}]}},
+              {"id":"timed","pricing":{"prompt":"0.000001","completion":"0.000002",
+              "overrides":[{"utc_days":["monday"],"prompt":"0.000003","completion":"0.000004"}]}}]}
+            """
+        let dev = """
+            {"openai":{"models":{"gpt-5.4":{"cost":{"input":2.5,"output":15,"cache_read":0.25,
+              "tiers":[{"tier":{"type":"context","size":272000},"input":5,"output":22.5,"cache_read":0.5}]}}}}}
+            """
+        let full = try PricingCatalog.parse(openRouter: Data(router.utf8), modelsDev: Data(dev.utf8))
+        #expect(full.lookup("gpt-5.4", prompt: 300_000, at: .now)?.input == 5)
+        for (or, md) in [
+            (router, dev.replacingOccurrences(of: #""input":5,"#, with: "")),
+            (router, dev.replacingOccurrences(of: #""output":22.5,"#, with: "")),
+            (router, dev.replacingOccurrences(of: "22.5", with: "null")),
+            (router.replacingOccurrences(of: #""prompt":"0.000005","#, with: ""), dev),
+            (router.replacingOccurrences(of: #""completion":"0.0000225","#, with: ""), dev),
+            (router.replacingOccurrences(of: "0.000003", with: "bad"), dev),
+            (router.replacingOccurrences(of: #","completion":"0.000004""#, with: ""), dev),
+        ] {
+            for previous in [nil, full] {
+                #expect(throws: PricingCatalog.Rejection.rules) {
+                    try PricingCatalog.parse(openRouter: Data(or.utf8), modelsDev: Data(md.utf8), replacing: previous)
+                }
+            }
         }
     }
 
@@ -664,8 +694,8 @@ extension PricingCatalogTests {
         for fields in [
             #""input_cache_read":"0.000001""#,
             #""input_cache_write_1h":"0.000003""#,
-            #""overrides":[{"utc_days":["monday"],"prompt":"0.000004"}]"#,
-            #""overrides":[{"min_prompt_tokens":8000,"prompt":"0.000004"}]"#,
+            #""overrides":[{"utc_days":["monday"],"prompt":"0.000004","completion":"0.000002"}]"#,
+            #""overrides":[{"min_prompt_tokens":8000,"prompt":"0.000004","completion":"0.000002"}]"#,
         ] {
             let rich = other.replacingOccurrences(of: "}}", with: "," + fields + "}}")
             let complete = try parse(item + "," + rich)

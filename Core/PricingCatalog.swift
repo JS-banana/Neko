@@ -305,6 +305,17 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         }
         var result: [String: RemoteRate] = [:]
         func perTokenToPerMillion(_ raw: Any?) -> Double? { rate(raw, perToken: true) }
+        // Inheriting a missing price from the base would hide a truncated
+        // tier from both the merge and the previous-catalog comparison.
+        func overrideRate(_ fields: [String: Any]) throws -> RateCard {
+            guard let input = perTokenToPerMillion(fields["prompt"]),
+                let output = perTokenToPerMillion(fields["completion"])
+            else { throw Rejection.rules }
+            return RateCard(
+                input, output, cacheRate(fields["input_cache_read"], perToken: true),
+                write: cacheRate(fields["input_cache_write"], perToken: true),
+                hour: cacheRate(fields["input_cache_write_1h"], perToken: true))
+        }
         var canonicalKeys = Set<String>()
         for item in items {
             guard let id = item["id"] as? String, !id.contains(":"),
@@ -332,13 +343,6 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
             var schedule: [RemoteRate.TimeRule] = []
             if let overrides = pricing["overrides"] as? [[String: Any]] {
                 for override in overrides {
-                    let oInput = perTokenToPerMillion(override["prompt"]) ?? base.input
-                    let oOutput = perTokenToPerMillion(override["completion"]) ?? base.output
-                    let oRead = cacheRate(override["input_cache_read"], perToken: true)
-                    let card = RateCard(
-                        oInput, oOutput, oRead, write: cacheRate(override["input_cache_write"], perToken: true),
-                        hour: cacheRate(override["input_cache_write_1h"], perToken: true))
-
                     if let dayNames = override["utc_days"] as? [String] {
                         let weekdays = dayNames.compactMap { weekdayMap[$0.lowercased()] }
                         guard !weekdays.isEmpty, weekdays.count == dayNames.count,
@@ -346,9 +350,10 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                             let end = utcTime(override["utc_end"], end: true), start != end
                         else { continue }
                         schedule.append(
-                            RemoteRate.TimeRule(weekdays: weekdays, startHHMM: start, endHHMM: end, rate: card))
+                            RemoteRate.TimeRule(
+                                weekdays: weekdays, startHHMM: start, endHHMM: end, rate: try overrideRate(override)))
                     } else if let size = contextSize(override["min_prompt_tokens"]) {
-                        tiers[size] = card
+                        tiers[size] = try overrideRate(override)
                     }
                 }
             }
@@ -400,8 +405,9 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
                         guard let meta = tier["tier"] as? [String: Any],
                             (meta["type"] as? String) == "context", let size = contextSize(meta["size"])
                         else { continue }
-                        let tInput = rate(tier["input"]) ?? base.input
-                        let tOutput = rate(tier["output"]) ?? base.output
+                        guard let tInput = rate(tier["input"]), let tOutput = rate(tier["output"]) else {
+                            throw Rejection.rules
+                        }
                         let tRead = cacheRate(tier["cache_read"])
                         tiers[size] = RateCard(
                             tInput, tOutput, tRead, write: cacheRate(tier["cache_write"]),
