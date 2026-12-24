@@ -292,7 +292,8 @@
                 return sample
             }
             try await pause(360, "menu bar")
-            guard !delegate.popover.isShown, !model.popoverVisible, model.codexWeek?.remaining == 61 else {
+            let codexWeek = model.connections.first(where: { $0.id == "codex" })?.quota?.codexWeek(at: model.now)
+            guard !delegate.popover.isShown, !model.popoverVisible, codexWeek?.remaining == 61 else {
                 throw CocoaError(.coderInvalidValue)
             }
             if let status = button.window {
@@ -302,7 +303,9 @@
                     try await pause(470, "open")
                     button.performClick(nil)
                     try await pause(800, "close")
-                    guard delegate.popover.isShown, model.popoverVisible, model.codexWeek?.remaining == 61 else {
+                    let updatedWeek = model.connections.first(where: { $0.id == "codex" })?.quota?.codexWeek(
+                        at: model.now)
+                    guard delegate.popover.isShown, model.popoverVisible, updatedWeek?.remaining == 61 else {
                         throw CocoaError(.coderInvalidValue)
                     }
                     button.performClick(nil)

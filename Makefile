@@ -50,11 +50,15 @@ motion: debug
 
 prices:
 	@set -e; out=$$(mktemp -d "$${TMPDIR%/}/Neko-Prices.XXXXXX"); \
-	trap 'rm -f "$$out/openai.md" "$$out/claude.md"; rmdir "$$out"' EXIT; \
+	trap 'rm -f "$$out/openai.md" "$$out/claude.md" "$$out/openrouter.json" "$$out/models-dev.json"; rmdir "$$out"' EXIT; \
 	curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --max-filesize 4000000 \
 	    https://developers.openai.com/api/docs/pricing.md -o "$$out/openai.md"; \
 	curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --max-filesize 4000000 \
 	    https://platform.claude.com/docs/en/about-claude/pricing.md -o "$$out/claude.md"; \
+	curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --max-filesize 16000000 \
+	    https://openrouter.ai/api/v1/models -o "$$out/openrouter.json"; \
+	curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 --max-filesize 16000000 \
+	    https://models.dev/api.json -o "$$out/models-dev.json"; \
 	TEST_RUNNER_NEKO_PRICE_TABLES="$$out" $(filter-out -quiet,$(LOCAL)) test -only-testing:NekoTests/OfficialPricingTests
 
 lint:

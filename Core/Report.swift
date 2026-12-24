@@ -47,8 +47,13 @@ nonisolated struct Report {
     let previous: Usage?
     let today: Date
     let timeZone: TimeZone
+    let rateCardRevision: String
 
-    init(days: [DailyUsage], period: Period, agent: Agent?, focus: Date?, now: Date) {
+    init(
+        days: [DailyUsage], period: Period, agent: Agent?, focus: Date?, now: Date,
+        rateCardRevision: String = RateCard.revision
+    ) {
+        self.rateCardRevision = rateCardRevision
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         self.today = today
@@ -165,7 +170,7 @@ nonisolated struct Report {
             result +=
                 p.explained > 0
                 ? "\(p.longRequests),\(usd(p.surcharge)),\(usd(p.cacheCost)),\(usd(p.cacheSavings))," : ",,,,"
-            result += "\(RateCard.revision)\r\n"
+            result += "\(rateCardRevision)\r\n"
         }
         return result
     }

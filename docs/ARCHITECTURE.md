@@ -7,7 +7,7 @@
 | 现象 | 从这里查 | 回归测试 |
 | --- | --- | --- |
 | 追加、轮转后漏记或重复 | [发现](../Core/Index/SourceFile.swift) → [监听](../Core/Index/UsageWatcher.swift) → [索引](../Core/Index/UsageIndex.swift) → [入库](../Core/Index/UsageStore.swift) | [增量与轮转](../Tests/SmartRefreshTests.swift)、[跨日与重算](../Tests/UsageRegressionTests.swift) |
-| 客户端计数或金额不符 | [来源与口径](SOURCES.md#用量来源)、[计量](../Core/Usage.swift)、[费率](../Core/RateCard.swift) | [来源](../Tests/AgentSourceTests.swift)、[用量](../Tests/UsageTests.swift)、[公开价格](../Tests/OfficialPricingTests.swift) |
+| 客户端计数或金额不符 | [来源与口径](SOURCES.md#用量来源)、[计量](../Core/Usage.swift)、[动态价目表](../Core/PricingCatalog.swift)、[费率](../Core/RateCard.swift) | [来源](../Tests/AgentSourceTests.swift)、[用量](../Tests/UsageTests.swift)、[价目同步](../Tests/PricingCatalogTests.swift)、[公开价格](../Tests/OfficialPricingTests.swift) |
 | 日期、下钻、导出不符 | [总览](../App/UI/Dashboard.swift) → [选择与返回](../Core/UsageSelection.swift) → [汇总与 CSV](../Core/Report.swift) | [筛选](../Tests/SelectionTests.swift)、[汇总](../Tests/ReportTests.swift) |
 | 发现、授权、额度过期 | [连接入口](../App/UI/ConnectService.swift)、[查询调度](../Core/Limits/Accounts.swift)、[身份与展示](../Core/Limits/Connection.swift) | [授权](../Tests/ConnectionTests.swift)、[Codex](../Tests/CodexAccountTests.swift)、[快照与钥匙串](../Tests/QuotaTests.swift) |
 | 菜单缺项、读数中断 | [采样需求](../Core/MonitorPreferences.swift)、[监控](../Core/SystemMonitor.swift)、[状态项](../App/Platform/StatusArtwork.swift)、[弹层](../App/UI/MenuPanel.swift) | [采样与布局](../Tests/MonitorTests.swift)、[计数器](../Tests/SystemCounterTests.swift) |
@@ -15,17 +15,19 @@
 
 ## 菜单栏与额度
 
-- [弹层](../App/UI/MenuPanel.swift)的顶栏固定。左侧打开当前页面，图表进入今天总览，刷新和弹层内的 ⌘R 读取本机记录并查询弹层所需的已授权额度。系统监控和额度按可见性显示，今天与最近 7 天独立开合。弹层隐藏滚动条，保留滚动和按键导航。七天图取全部客户端本地自然日，按日缺价处断开费用曲线。默认只标最高点，悬停改标选中日，静态预览覆盖首尾日期的长金额。切换指标只影响弹层，点击某日才改变总览的日期、客户端和指标。返回时显示最近 7 天。
-- 用户选中的常驻指标决定采样需求，状态项宽度只影响排版。屏幕变化稳定 400 毫秒后按同屏刘海右侧区域计算空间，普通屏幕交给系统布局。收起时每 5 秒复查。恢复采样时重新建立网速基线。
+- [弹层](../App/UI/MenuPanel.swift)的顶栏固定。左侧打开当前页面，图表进入今天总览，刷新和弹层内的 ⌘R 读取本机记录并查询弹层所需的已授权额度。系统监控和额度按可见性显示，今天与最近 7 天独立开合。全应用滚动视图通过 `.scrollIndicators(.never)` 隐藏滚动条，弹层移除悬停灰底并保留按压反馈、滚动与按键导航。从弹层打开主窗口时在 `NekoApp.body` 预绑定 `openWindow`、通过 `openingWindow` 避免关闭弹层触发的 `observeDisplay()` 提前回落 `.accessory`，并同步关闭弹层、解最小化及按需移至当前空间后激活主窗（适配台前调度）。七天图取全部客户端本地自然日，连续绘制全部日期曲线。默认只标最高点，悬停改标选中日，静态预览覆盖首尾日期的长金额。切换指标只影响弹层，点击某日才改变总览的日期、客户端和指标。返回时显示最近 7 天。
+- 用户选中的常驻指标决定采样需求，状态项宽度只影响排版。屏幕变化稳定 400 毫秒后按同屏刘海右侧区域计算空间，普通屏幕交给系统布局。收起时依次先压缩为「紧凑」间距、缩短网速单位、再收起系统采样与主读数，始终保留黑猫，并每 5 秒复查。恢复采样时重新建立网速基线。
 - [调度](../App/NekoApp.swift)分别记录锁屏、会话切出、显示器和整机睡眠。锁屏信号使用系统分布式通知，启动与唤醒时补查会话字典中的可选锁定标记。这两个锁屏信号并非公开保证，不能用于授权。任一暂停条件仍存在时不恢复。暂停会取消查询、定时器和本机监听，迟到响应不改写缓存或失败退避。恢复后按本机刷新设置补扫，重新计算常驻需求，不补发错过的请求。
 - [账户调度](../Core/Limits/Accounts.swift)用打开界面时的时间戳判断一次性需求。关闭时移除对应需求，不从时钟更新或唤醒推断用户打开了界面。周期勾选额外保存可选字段 `hasSelectedPeriod`，用于重启后没有快照的情况。旧配置只在没有隐藏周期或已知仍有勾选时请求，打开额度页可重新获取完整周期。
-- 设置中的额度样式同时作用于弹层和额度页。旧版各账户的样式保留到第一次选择统一样式。保留旧版解码所需的置顶字段，不再影响显示。旧版隐藏或暂停的服务均保持关闭，可从额度页重新开启。查询与快照写入共用停用名单，见[账户及周期](SOURCES.md#账户及周期)。
+- 「设置 → 数据与额度」中的额度样式同时作用于弹层和额度页，不影响顶部菜单栏读数。旧版各账户的样式保留到第一次选择统一样式。顶部菜单栏由 `MonitorPreferences.menuAccountID`、`menuPeriods`（1–2 项）、`showMenuIcon`（默认关闭）与 `menuSpacing`（紧凑 / 标准 / 宽松）控制，单行紧邻拼接、双行按列宽右对齐，与「设置 → 菜单栏主读数」互斥同步。保留旧版解码所需的置顶字段，不再影响显示。旧版隐藏或暂停的服务均保持关闭，可从额度页重新开启。查询与快照写入共用停用名单，见[账户及周期](SOURCES.md#账户及周期)。
+- 菜单栏黑猫由 `CatAnimator` 纯事件驱动（零空闲定时器），静息帧与 `NekoCat.svg` 完全一致。弹层开合眨眼并移视线向下/回正；加载时左右扫视并偶发抖耳；读数更新或悬停（均带冷却）轻瞥抖耳；手动刷新等本机扫描和本次所需的所有额度查询都成功后才呈现弯眼笑眨，工具栏勾号与它共用成功信号；额度低于 15%、内存高压或扫描出错时微眯侧望；唤醒轻眨恢复。开启减少动态效果或休眠锁屏时停用过渡动画并保持静态姿态。
 
 ## 索引一致性
 
 - 新增来源同时核对全量发现和事件路由，包括 SQLite WAL。只清理本轮完整枚举且可访问的来源；文件未关闭时也要能增量更新。暂停额度不能中断计量，恢复时补读跳过的快照。
 - 同一份合成数据比较增量和冷启动，覆盖半行、轮转、跨午夜流式副本及中断恢复。事件和游标按文件一起提交；即使重试时没有新文件，也要看见上次已提交的结果。局部汇总仍需与日期范围外的副本去重。
-- 计量语义变化递增 `LogParser.revision`，不解码旧游标。仅调价时更新 `RateCard.revision`，[按事件时间重算](SOURCES.md#费用估算)，不重读日志。测试版本变化后的行为不能替代人工判断是否需要换版。
+- 计量语义变化递增 `LogParser.revision`，不解码旧游标。内置或远程价目表修订变化时，`RateCard.revision` 随之更新，[按事件时间重算](SOURCES.md#费用估算)，不重读日志。仅变更价格不递增解析版本。是否需要换版须按变更内容判断。
+- [价目同步](../App/NekoApp.swift)等待正在进行的扫描结束后调用 `UsageIndex.reprice`，期间排队处理独立的日志变化。沿用 SQLite 事务，不枚举本机来源，不修改扫描时间、来源状态或额度快照。解析版本不匹配时只能由正常扫描重建。暂停时取消同步，恢复后重新检查有效期。用量快照携带索引的费率版本，导出沿用该版本。
 - 切时区保留所选日历日期和返回路径，重新归日后再导出。区分扫描中、扫描失败和部分来源缺失；后者有警告，不等于整次扫描失败。
 
 ### Gemini CLI 本地解析助手
@@ -48,7 +50,7 @@ Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `C
 
 以实际包标识为准：正式版 `io.github.js-banana.neko`，开发版加 `.dev`。支持目录为 `~/Library/Application Support/<bundle-id>/`，偏好域和钥匙串服务也按标识隔离。更改应用文件名不改变存储身份。
 
-- **重建索引**：退出应用，只将 `usage-v4.sqlite` 和对应的 `-wal`、`-shm` 一起移走。运行中备份用 SQLite 备份接口。保留 `Cursor/*.scopeusage`、`claude-limits.json`、`agy-limits.json`、旧目录及旧索引。索引不保存对话正文。
+- **重建索引**：退出应用，只将 `usage-v4.sqlite` 和对应的 `-wal`、`-shm` 一起移走。运行中备份用 SQLite 备份接口。保留 `Cursor/*.scopeusage`、`claude-limits.json`、`agy-limits.json`、旧目录及旧索引。`pricing-catalog.json` 为可重建的远程价目表缓存。版本 2 保存所有上下文门槛，旧版单档缓存无法还原缺失档位，启动时忽略并重新获取。两份价目表均可用才原子替换缓存。索引不保存对话正文。
 - **TokenScope 迁移**：仅正式身份从 `app.tokenscope.mac` 复制缺项。目标已有值优先，部分导入失败下次刷新重试。复制旧密钥前核对宿主和钥匙串服务身份，逐账户确认，不覆盖新密钥、不删旧密钥。
 - **回退**：先保留旧应用和支持目录。退出 Neko，打开旧版并恢复原状态栏命令。新导入与配置不会反向同步。
 

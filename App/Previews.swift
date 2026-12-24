@@ -95,7 +95,7 @@
                 model.accounts.display.quotaStyle = .bars
                 model.accounts.display.setEnabled(false, for: "codex")
                 await settle()
-                guard model.codexWeek == nil, model.menuText.isEmpty,
+                guard model.menuHeadline.isEmpty,
                     model.connections.first(where: { $0.id == "codex" })?.canRefresh == false,
                     model.todayRows.contains(where: { $0.agent == .codex })
                 else { exit(68) }
@@ -109,9 +109,11 @@
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "agy-before-\(theme).png"))
                 model.accounts.display["agy"].queryApproved = true
+                model.preferences.setMenuAccount("agy")
                 model.snapshot.quotas = saved
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "agy-after-\(theme).png"))
+                model.preferences.setMenuAccount("codex")
                 model.accounts.display["agy"] = options
                 model.selectedAccount = nil
                 await settle()
@@ -153,9 +155,15 @@
                 model.selection.selectPeriod(.all)
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "all-\(theme).png"))
+                window.setContentSize(minimum)
+                let start = Calendar.current.date(byAdding: .day, value: -43, to: model.report.today)!
+                let end = Calendar.current.date(byAdding: .day, value: 10, to: start)!
+                model.selection.selectPeriod(.custom(start...end))
+                await settle()
+                guard model.report.selection == start...end, !model.report.rows.isEmpty else { exit(68) }
+                await capture(content, window: window, at: directory.appending(path: "custom-dates-\(theme).png"))
                 model.selection.selectPeriod(.today)
                 model.selection.metric = .tokens
-                window.setContentSize(minimum)
                 model.snapshot.sources[.agy]?.failed = 2
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "narrow-scan-issue-\(theme).png"))
@@ -217,7 +225,7 @@
                 model.snapshot = Snapshot()
                 model.isScanning = true
                 await settle()
-                guard model.menuText.isEmpty, model.waitingForMenuData,
+                guard model.menuHeadline.isEmpty, model.waitingForMenuData,
                     delegate.item?.length == StatusLayout.cat + StatusLayout.padding
                 else { exit(68) }
                 model.isScanning = false
@@ -262,38 +270,38 @@
                 model.snapshot.days = []
                 model.snapshot.quotas = full.quotas
                 await settle()
-                guard !model.menuText.isEmpty, panel.frame.height > zeroHeight else { exit(68) }
+                guard !model.menuHeadline.isEmpty, panel.frame.height > zeroHeight else { exit(68) }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-quota-\(theme).png"))
                 model.snapshot.quotas = []
-                model.preferences.menuMode = .cost
+                model.preferences.setMenuMode(.cost)
                 model.snapshot.days = [
                     DailyUsage(
                         day: Calendar.current.startOfDay(for: now), agent: .pi, model: "no-price",
                         usage: Usage(tokens: Tokens(input: 1200, output: 500), requests: 1, unpriced: 1))
                 ]
                 await settle()
-                guard model.menuText.isEmpty else { exit(68) }
+                guard model.menuHeadline.description == "今 $0.00" else { exit(68) }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-tokens-\(theme).png"))
                 model.menuMetric = .cost
                 await settle()
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-unpriced-\(theme).png"))
                 model.menuMetric = .tokens
-                model.preferences.menuMode = .tokens
-                guard model.menuText == "今 " + Format.tokens(1700) else { exit(68) }
+                model.preferences.setMenuMode(.tokens)
+                guard model.menuHeadline.description == "今 " + Format.tokens(1700) else { exit(68) }
                 model.snapshot.days = []
                 await settle()
-                guard model.menuText == "今 0", panel.frame.height == zeroHeight else { exit(68) }
-                model.preferences.menuMode = .cost
-                guard model.menuText == "今 $0.00" else { exit(68) }
+                guard model.menuHeadline.description == "今 0", panel.frame.height == zeroHeight else { exit(68) }
+                model.preferences.setMenuMode(.cost)
+                guard model.menuHeadline.description == "今 $0.00" else { exit(68) }
                 model.snapshot.sources[.codex] = SourceStatus(accessible: false)
-                guard model.menuText.isEmpty else { exit(68) }
+                guard model.menuHeadline.isEmpty else { exit(68) }
                 model.snapshot.sources = [:]
                 model.preferences = preferences
                 model.preferences.panel = [.network]
                 model.monitor.preview([systemSample(60)])
                 await settle()
                 guard panel.frame.height > 54, let item = delegate.item, let button = item.button,
-                    item.length == StatusLayout(preferences, hasHeadline: false).width + StatusLayout.padding
+                    item.length == StatusLayout(preferences, headline: StatusHeadline.none).width + StatusLayout.padding
                 else { print("Network reading did not recover"); exit(68) }
                 await capture(
                     button, window: button.window, at: directory.appending(path: "status-network-\(theme).png"))
@@ -380,11 +388,14 @@
                 guard Calendar.current.isDateInToday(model.report.today), !window.isVisible else { exit(68) }
                 print("Background notification refreshed today: \(name.rawValue)")
             }
+            delegate.togglePopover()
+            await settle()
+            guard delegate.popover.isShown && model.popoverVisible else { exit(68) }
             delegate.show(.limits)
             await settle()
             let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "main" }
             print("Dashboard reopened: \(visible), regular: \(NSApp.activationPolicy() == .regular)")
-            guard visible && NSApp.activationPolicy() == .regular else { exit(68) }
+            guard visible && !delegate.popover.isShown && NSApp.activationPolicy() == .regular else { exit(68) }
             NSApp.terminate(nil)
         }
 
@@ -496,8 +507,15 @@
                 Quota(
                     id: "agy", title: "Antigravity", source: "agy 状态栏",
                     windows: [
-                        .init(name: "Gemini · 每周", used: 17, reset: now.addingTimeInterval(86000))!,
-                        .init(name: "Claude / GPT · 每周", used: 39, reset: now.addingTimeInterval(232000))!,
+                        .init(
+                            name: "Gemini · 5 小时", used: 16, reset: now.addingTimeInterval(10800), scope: "gemini-5h")!,
+                        .init(
+                            name: "Gemini · 每周", used: 17, reset: now.addingTimeInterval(86000), scope: "gemini-weekly")!,
+                        .init(
+                            name: "Claude / GPT · 5 小时", used: 38, reset: now.addingTimeInterval(14400), scope: "3p-5h")!,
+                        .init(
+                            name: "Claude / GPT · 每周", used: 39, reset: now.addingTimeInterval(232000),
+                            scope: "3p-weekly")!,
                     ], observed: now),
             ]
             result.scannedAt = now

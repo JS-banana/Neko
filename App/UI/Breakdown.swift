@@ -43,14 +43,21 @@ struct Breakdown: View {
         Surface(inset: 0) {
             VStack(spacing: 0) {
                 ForEach(groups) { row in
-                    if row.id != groups.first?.id { Divider().padding(.leading, 64).padding(.trailing, Layout.large) }
-                    let hasShare = total > 0 && (metric == .tokens || row.usage.hasPrice)
+                    if row.id != groups.first?.id {
+                        Divider().padding(.leading, Layout.iconTile + Layout.medium + Layout.large)
+                            .padding(.trailing, Layout.large)
+                    }
+                    let hasShare = total > 0
                     let share = hasShare ? metric.value(row.usage) / total : 0
                     VStack(alignment: .leading, spacing: Layout.medium) {
                         HStack(spacing: Layout.medium) {
                             if models {
-                                ModelMark(model: row.id, size: Layout.symbol)
-                                    .frame(width: Layout.iconTile)
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: Layout.tileCorner).fill(Color(.inset))
+                                    ModelMark(model: row.id, size: Layout.symbol)
+                                }
+                                .frame(width: Layout.iconTile, height: Layout.iconTile)
+                                .accessibilityHidden(true)
                             } else {
                                 MarkTile(agent: row.agent)
                             }
@@ -70,23 +77,26 @@ struct Breakdown: View {
                                                 Capsule().fill(row.agent?.tint ?? Color.accentColor)
                                                     .frame(width: geometry.size.width * min(1, max(0, share)))
                                             }
-                                    }.frame(height: 5).accessibilityHidden(true)
+                                    }.frame(height: Layout.track).accessibilityHidden(true)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             values(row.usage)
                         }
-                        .padding(.trailing, Layout.medium * 2)
                         .help("\(row.id) · \(Format.requests(row.usage)) · \(row.usage.tokens.total.formatted()) Token")
                         if models {
                             VStack(alignment: .leading, spacing: Layout.medium) {
                                 HStack {
-                                    Text("\(row.usage.tokens.total.formatted()) Token").textSelection(.enabled)
+                                    Text("\(row.usage.tokens.total.formatted()) Token").monospacedDigit()
+                                        .textSelection(.enabled)
                                     Spacer()
                                     PricingButton(rows: row.children) {
-                                        Label("费用明细", systemImage: "info.circle").foregroundStyle(
-                                            Color.accentColor)
+                                        Text("费用明细")
+                                            .foregroundStyle(Color.accentColor)
+                                            .padding(.horizontal, Layout.small)
+                                            .frame(minHeight: 24)
                                     }
+                                    .padding(.trailing, -Layout.small)
                                 }.foregroundStyle(Color(.muted)).font(Layout.detail)
                                 if row.agent == nil {
                                     let clients = Dictionary(grouping: row.children, by: \.agent)
@@ -100,7 +110,14 @@ struct Breakdown: View {
                                                     Spacer()
                                                     values(usage, detail: true)
                                                 }
+                                                .padding(.horizontal, Layout.small)
+                                                .frame(minHeight: 26)
+                                                .foregroundStyle(Color(.muted))
                                             }
+                                            .padding(.horizontal, -Layout.small)
+                                            .accessibilityLabel(
+                                                "\(agent.title) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
+                                            )
                                         }
                                     }
                                 }
@@ -120,14 +137,15 @@ struct Breakdown: View {
                                             Text(
                                                 "\(usage.requests.formatted()) "
                                                     + (usage.aggregates > 0 ? "条" : "次")
-                                            ).font(Layout.detail)
+                                            ).font(Layout.detail).monospacedDigit()
                                             values(usage, detail: true)
-                                            Image(systemName: "info.circle").frame(width: Layout.medium)
                                         }
-                                        .frame(minHeight: 20)
-                                        .padding(.leading, Layout.iconTile + Layout.medium)
+                                        .padding(.horizontal, Layout.small)
+                                        .frame(minHeight: 26)
                                         .foregroundStyle(Color(.muted))
                                     }
+                                    .padding(.leading, Layout.iconTile + Layout.medium - Layout.small)
+                                    .padding(.trailing, -Layout.small)
                                     .accessibilityLabel(
                                         "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage)) · 费用明细"
                                     )

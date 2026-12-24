@@ -4,7 +4,7 @@
 
 | 任务 | 必读与验收 |
 | --- | --- |
-| 用量、计价 | [数据口径](docs/SOURCES.md) · [索引一致性](docs/ARCHITECTURE.md#索引一致性)。改计量语义核对 `LogParser.revision`，调价核对 `RateCard.revision`、历史重算并跑 `make prices` |
+| 用量、计价 | [数据口径](docs/SOURCES.md) · [索引一致性](docs/ARCHITECTURE.md#索引一致性)。改计量语义核对 `LogParser.revision`，调价核对 `RateCard.revision`、历史重算并用 `make prices` 验证内置表和双源合并表 |
 | Gemini CLI | [本地解析助手](docs/ARCHITECTURE.md#gemini-cli-本地解析助手)。仅用锁定的 tokens-core 单文件解析器，核对应用和测试包内的助手。Rust 格式检查见[构建环境](CONTRIBUTING.md#local-setup) |
 | 账户、额度 | [授权与周期](docs/SOURCES.md#账户及周期)。Codex、agy 主动查询须在额度页确认；单次查询不授权后台刷新 |
 | 界面、采样 | [验证范围](docs/ARCHITECTURE.md#构建与复核)。界面跑 `make previews`、`make motion`，用开发版的 `NEKO_PREVIEWS=interactive` 合成数据模式实测交互与辅助功能；采样跑 `make measure` |

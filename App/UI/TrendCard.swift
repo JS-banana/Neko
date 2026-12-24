@@ -33,8 +33,8 @@ struct TrendCard: View {
                 if let hover, report.points.indices.contains(hover) {
                     let point = report.points[hover]
                     Text(
-                        hoverDate(point.day) + "   "
-                            + Format.tokens(point.usage.tokens.total) + " Token  ·  " + Format.cost(point.usage)
+                        hoverDate(point.day) + " · "
+                            + Format.tokens(point.usage.tokens.total) + " Token · " + Format.cost(point.usage)
                     )
                     .font(Layout.detail).lineLimit(1).minimumScaleFactor(0.8)
                 } else {
@@ -80,7 +80,7 @@ struct TrendCard: View {
                     if let hover, report.points.indices.contains(hover) {
                         let point = report.points[hover]
                         Text(
-                            "\(hoverDate(point.day))   \(Format.tokens(point.usage.tokens.total)) Token   ·   \(Format.cost(point.usage))"
+                            "\(hoverDate(point.day)) · \(Format.tokens(point.usage.tokens.total)) Token · \(Format.cost(point.usage))"
                         )
                         .font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -96,16 +96,12 @@ struct TrendCard: View {
                     Text("这段时间没有用量记录").foregroundStyle(Color(.muted)).frame(
                         maxWidth: .infinity, minHeight: Layout.chartHeight)
                 } else if app.selection.metric == .cost && !report.points.contains(where: { $0.usage.cost > 0 }) {
-                    let hasPrice = report.points.contains { $0.usage.hasPrice }
                     ContentUnavailableView(
-                        hasPrice ? "已定价记录的费用为零" : "暂无可估算的费用", systemImage: "dollarsign.circle",
-                        description: Text("选择 Token 可以查看用量。")
+                        "这段时间费用为零", systemImage: "dollarsign.circle",
+                        description: Text("切换为 Token 可查看用量。")
                     )
                     .frame(height: Layout.chartHeight)
                 } else {
-                    if app.selection.metric == .cost && report.total.unpriced > 0 {
-                        Text("费用趋势只含已定价记录").font(Layout.detail).foregroundStyle(Color(.muted))
-                    }
                     chart
                         .frame(height: Layout.chartHeight + Layout.inset)
                         .onChange(of: report.points.first?.day) { hover = nil }
@@ -235,9 +231,10 @@ struct TrendCard: View {
     }
 
     private func opacity(_ index: Int) -> Double {
-        if let hover { return hover == index ? 1 : 0.8 }
+        let dimmed = contrast == .increased ? 0.62 : 0.45
+        if let hover { return hover == index ? 1 : dimmed }
         if let focus = app.selection.focus ?? (report.period == .yesterday ? report.rangeStart : nil) {
-            return report.points[index].day == focus ? 1 : 0.78
+            return report.points[index].day == focus ? 1 : dimmed
         }
         return 1
     }
@@ -250,7 +247,7 @@ struct TrendCard: View {
 
     private var legend: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 136), spacing: Layout.medium, alignment: .leading)],
+            columns: [GridItem(.adaptive(minimum: 156), spacing: Layout.medium, alignment: .leading)],
             alignment: .leading, spacing: Layout.small
         ) {
             ForEach(report.agents) { agent in

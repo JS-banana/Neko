@@ -38,7 +38,7 @@ enum Layout {
     static let inspectorWidth: CGFloat = 304
     static let iconTile: CGFloat = 32
     static let tileCorner: CGFloat = 9
-    static let stat: Font = .system(size: 22, weight: .semibold, design: .rounded)
+    static let stat: Font = .system(size: 22, weight: .semibold, design: .rounded).monospacedDigit()
     static let heading: Font = .system(size: 16, weight: .semibold)
     static let row: Font = .system(size: 14, weight: .medium)
     static let label: Font = .system(size: 12, weight: .medium)
@@ -48,17 +48,19 @@ enum Layout {
     static let track: CGFloat = 6
     static let menuWidth: CGFloat = 380
     static let menuCorner: CGFloat = 13
-    static let panelInset: CGFloat = 18
-    static let menuHero: Font = .system(size: 27, weight: .semibold, design: .rounded)
-    static let menuStat: Font = .system(size: 20, weight: .semibold, design: .rounded)
+    static let menuHero: Font = .system(size: 27, weight: .semibold, design: .rounded).monospacedDigit()
+    static let menuStat: Font = .system(size: 20, weight: .semibold, design: .rounded).monospacedDigit()
     static let ease = Animation.easeInOut(duration: 0.16)
     static let press = Animation.easeOut(duration: 0.09)
     static let expand = Animation.easeInOut(duration: 0.22)
     static let readingChange = Animation.easeInOut(duration: 0.24)
+    static let pulse = Animation.easeInOut(duration: 1.4)
     static let fadeDuration = 0.12
     static let advanceDuration = 0.16
     static let fade = Animation.easeOut(duration: fadeDuration)
     static let blink: Duration = .milliseconds(200)
+    static let gazeStep: Duration = .milliseconds(60)
+    static let gazePause: Duration = .milliseconds(520)
     static let loadingDelay: Duration = .milliseconds(180)
 }
 
@@ -76,7 +78,7 @@ extension Agent {
         case .hermes: Color(.inkAmber)
         case .cursor: Color(.inkIndigo)
         case .workbuddy: Color(.inkLeaf)
-        case .gemini: Color(.inkBlue)
+        case .gemini: Color(.inkSky)
         }
     }
     var logo: ImageResource {
@@ -111,7 +113,7 @@ struct ModelMark: View {
             return .openAI
         }
         if name.hasPrefix("claude-") { return .claude }
-        if name.hasPrefix("gemini-") { return .gemini }
+        if name.hasPrefix("gemini-") || name == "helium" || name.hasPrefix("helium-") { return .gemini }
         if name.hasPrefix("deepseek-") { return .deepSeek }
         if name.hasPrefix("glm-") { return .zhipu }
         if name.hasPrefix("kimi-") || name == "k3" || name.hasPrefix("k3-") || name.hasPrefix("k3.1-") { return .kimi }
@@ -146,17 +148,30 @@ struct AgentMark: View {
 }
 
 struct Surface<Content: View>: View {
+    @Environment(\.colorSchemeContrast) private var contrast
     var inset: CGFloat = Layout.cardInset
+    var selected = false
+    var fillHeight = false
     @ViewBuilder let content: Content
 
     var body: some View {
         content
             .padding(inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: fillHeight ? .infinity : nil,
+                alignment: fillHeight ? .topLeading : .leading
+            )
             .background(Color(.surface), in: RoundedRectangle(cornerRadius: Layout.corner))
             .overlay {
                 RoundedRectangle(cornerRadius: Layout.corner)
-                    .strokeBorder(.primary.opacity(0.075), lineWidth: 0.8)
+                    .strokeBorder(
+                        selected
+                            ? Color.accentColor.opacity(contrast == .increased ? 1.0 : 0.78)
+                            : .primary.opacity(contrast == .increased ? 0.36 : 0.08),
+                        lineWidth: selected
+                            ? (contrast == .increased ? 1.8 : 1.4)
+                            : (contrast == .increased ? 1.0 : 0.8))
             }
             .shadow(color: .black.opacity(0.025), radius: Layout.tiny, y: 2)
     }
@@ -210,8 +225,7 @@ enum Format {
     }
 
     static func dollars(_ amount: Double) -> String {
-        if amount > 0 && amount < 0.01 { return "<$0.01" }
-        return "$" + amount.formatted(.number.precision(.fractionLength(2)))
+        "$" + max(0, amount).formatted(.number.precision(.fractionLength(2)))
     }
 
     static func requests(_ usage: Usage) -> String {
@@ -219,17 +233,18 @@ enum Format {
     }
 
     static func cost(_ usage: Usage) -> String {
-        guard usage.hasPrice || usage.requests == 0 else { return "未定价" }
-        if usage.partial && usage.cost < 0.01 {
-            return "≥ $" + usage.cost.formatted(.number.precision(.fractionLength(2...9)))
-        }
-        return (usage.partial ? "≥ " : "") + dollars(usage.cost)
+        dollars(usage.cost)
+    }
+
+    static func costTitle(_ usage: Usage) -> String {
+        if usage.pricing.reported == usage.requests && usage.requests > 0 { return "日志金额" }
+        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return "客户端估算" }
+        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return "费用折算" }
+        return usage.pricing.longRequests > 0 ? "API 分档估算" : "API 估算"
     }
 
     static func percent(_ ratio: Double) -> String {
-        if ratio > 0 && ratio < 0.001 { return "<0.1%" }
-        if ratio < 1 && ratio > 0.999 { return ">99.9%" }
-        return ratio.formatted(.percent.precision(.fractionLength(0...1)))
+        ratio.formatted(.percent.precision(.fractionLength(0...1)))
     }
 }
 
@@ -238,14 +253,15 @@ struct PressFeedback: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     var corner = Layout.tileCorner
+    var hover = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                .primary.opacity(configuration.isPressed ? 0.09 : hovering && enabled ? 0.045 : 0),
+                .primary.opacity(configuration.isPressed ? 0.09 : (hover && hovering && enabled) ? 0.045 : 0),
                 in: RoundedRectangle(cornerRadius: corner)
             )
-            .onHover { hovering = $0 }
+            .onHover { if hover { hovering = $0 } }
             .opacity(enabled ? 1 : 0.45)
             .animation(reduceMotion ? nil : Layout.press, value: hovering)
             .animation(reduceMotion ? nil : Layout.press, value: configuration.isPressed)
@@ -338,17 +354,17 @@ struct ScanButton: View {
         return app.refreshTitle
     }
     private var help: String {
-        var lines = [problem ? title : title + "  ⌘R"]
+        var lines = [problem ? title : title + " · ⌘R"]
         if problem {
             if let error = app.scanError { lines.append(error) }
             let affected = Agent.allCases.filter { app.snapshot.sources[$0]?.incomplete == true }
             if !affected.isEmpty { lines.append(affected.map(\.title).joined(separator: "、")) }
-            lines.append("刷新本地用量  ⌘R")
+            lines.append("刷新本机用量 · ⌘R")
         }
         if toolbar && app.page == .limits { lines.append("重读本机快照并查询已授权的账户") }
-        if let time = app.snapshot.scannedAt { lines.append("上次扫描  " + Format.observed(time, now: app.now)) }
+        if let time = app.snapshot.scannedAt { lines.append("上次扫描 " + Format.observed(time, now: app.now)) }
         if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
-            lines.append("最近用量  " + Format.observed(latest, now: app.now))
+            lines.append("最近用量 " + Format.observed(latest, now: app.now))
         }
         return lines.joined(separator: "\n")
     }
@@ -360,34 +376,37 @@ struct ScanButton: View {
                 return
             }
             app.refreshPage()
-            completed = true
         } label: {
             ZStack {
                 Image(
                     systemName: problem
-                        ? "folder.badge.questionmark" : (completed && !app.isScanning ? "checkmark" : "arrow.clockwise")
+                        ? "folder.badge.questionmark"
+                        : (completed && !app.isRefreshing ? "checkmark" : "arrow.clockwise")
                 )
                 .foregroundStyle(problem ? Color(.inkAmber) : Color.primary).opacity(waiting && !problem ? 0 : 1)
                 if waiting && !problem { ProgressView().controlSize(.small) }
             }
-            .frame(width: toolbar ? 20 : 24, height: 24)
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
-        .disabled(app.isScanning && !problem)
+        .disabled(app.isRefreshing && !problem)
         .help(help)
         .accessibilityLabel(title)
-        .accessibilityValue(app.isScanning && !problem ? "正在扫描" : help)
-        .task(id: app.isScanning) {
-            if app.isScanning {
+        .accessibilityValue(app.isRefreshing && !problem ? "正在刷新" : help)
+        .task(id: app.isRefreshing) {
+            if app.isRefreshing {
+                completed = false
                 try? await Task.sleep(for: Layout.loadingDelay)
                 if !Task.isCancelled { waiting = true }
             } else {
                 waiting = false
-                if completed {
-                    try? await Task.sleep(for: .milliseconds(850))
-                    if !Task.isCancelled { completed = false }
-                }
             }
+        }
+        .onChange(of: app.manualRefreshToken) { completed = true }
+        .task(id: completed) {
+            guard completed else { return }
+            try? await Task.sleep(for: .milliseconds(850))
+            if !Task.isCancelled { completed = false }
         }
     }
 }
