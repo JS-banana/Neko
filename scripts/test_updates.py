@@ -492,7 +492,7 @@ def local_upgrade(archive, automatic=False, previous=None):
                 u.run("codesign", "--verify", "--deep", "--all-architectures", "--strict", app)
                 u.require(u.digest(app / "Contents/MacOS/Neko") == u.digest(home / "new" / u.APP / "Contents/MacOS/Neko"),
                           "Unexpected executable after updating")
-                index = sample_home / "Library/Application Support" / identity / "usage-v4.sqlite"
+                index = sample_home / "Library/Application Support" / identity / "usage-v5.sqlite"
                 with sqlite3.connect(index.as_uri() + "?mode=ro", uri=True) as db:
                     rows = db.execute("SELECT agent,model,input,read,output FROM events").fetchall()
                 db.close()

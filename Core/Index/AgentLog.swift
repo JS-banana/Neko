@@ -36,7 +36,8 @@ nonisolated enum AgentLog {
         let cost = row["cost"] as? Double
         result.append(
             Generation(
-                id: key, date: date, model: name, tokens: tokens, reportedUSD: cost,
+                id: key, date: date, model: name, tokens: tokens,
+                provider: row.string("providerID") ?? row.object("model").string("providerID"), reportedUSD: cost,
                 priceSource: .client(model: name, amount: cost),
                 failed: row["error"] is LogObject))
         return result
@@ -76,13 +77,14 @@ nonisolated enum AgentLog {
             let route = "\(source.string("provider") ?? ""):\(model ?? "")"
             let counts = "\(tokens.input):\(tokens.output):\(tokens.read):\(tokens.write):\(tokens.reasoning)"
             let id = "\(type):\(identity):\(date.timeIntervalSince1970):\(route):\(counts)"
-            return Generation(id: id, date: date, model: model, tokens: tokens)
+            return Generation(id: id, date: date, model: model, tokens: tokens, provider: source.string("provider"))
         case .kimi:
-            let model = row.string("model")?.split(separator: "/").last.map(String.init)
+            let rawModel = row.string("model")
+            let model = rawModel?.split(separator: "/").last.map(String.init)
             let concrete = model?.hasPrefix("__") == true ? nil : model
             if type == "llm.request" {
                 cursor.compaction = row.string("kind") == "compaction"
-                cursor.model = concrete
+                cursor.model = concrete == nil ? nil : rawModel
                 return nil
             }
             let message = row.object("message"), payload = message.object("payload")
@@ -113,8 +115,10 @@ nonisolated enum AgentLog {
                 output: u.counter("output"), read: max(u.counter("inputCacheRead"), u.counter("input_cache_read")),
                 write: max(u.counter("inputCacheCreation"), u.counter("input_cache_creation")))
             return Generation(
-                id: id, date: date, model: concrete ?? payload.string("model") ?? cursor.model ?? "kimi-for-coding",
-                tokens: tokens)
+                id: id, date: date,
+                model: concrete ?? payload.string("model") ?? cursor.model?.split(separator: "/").last.map(String.init)
+                    ?? "kimi-for-coding",
+                tokens: tokens, rawModel: concrete == nil ? (payload.string("model") ?? cursor.model) : rawModel)
         case .zcode, .workbuddy:
             let message = row.object("message"), provider = row.object("providerData")
             if agent == .zcode, let model = row.string("model") ?? message.string("model") { cursor.model = model }
@@ -137,21 +141,35 @@ nonisolated enum AgentLog {
             let output = max(
                 u.counter("completion_tokens"), u.counter("output_tokens"), u.counter("outputTokens"),
                 u.counter("output"))
+            let details = u.object("input_tokens_details")
             let read = max(
-                u.counter("cache_read_input_tokens"), u.counter("prompt_cache_hit_tokens"), u.counter("cached_tokens"),
+                details.counter("cached_tokens"), u.counter("cache_read_input_tokens"),
+                u.counter("prompt_cache_hit_tokens"), u.counter("cached_tokens"),
                 u.object("prompt_tokens_details").counter("cached_tokens"), u.counter("cacheReadInputTokens"),
                 u.counter("cacheRead"))
             let write = max(
-                u.counter("cache_creation_input_tokens"), u.counter("cacheCreationInputTokens"),
+                details.counter("cache_write_tokens"), u.counter("cache_creation_input_tokens"),
+                u.counter("cacheCreationInputTokens"),
                 u.counter("prompt_cache_write_tokens"), u.counter("cacheWrite"))
             let reasoning = max(
+                u.object("output_tokens_details").counter("reasoning_tokens"),
                 u.counter("completion_thinking_tokens"), u.counter("reasoning_tokens"),
                 u.object("completion_tokens_details").counter("reasoning_tokens"), u.counter("reasoningTokens"))
             let total = max(u.counter("total_tokens"), u.counter("totalTokens"), u.counter("total"))
+            // Responses API input is inclusive even when total_tokens is absent.
+            let inclusive = !details.isEmpty && u["input_tokens"] != nil
             let tokens = Tokens.normalizingTotals(
                 input: input, output: output, read: read, write: write,
-                reasoning: reasoning, total: total)
-            return Generation(id: id, date: date, model: model?.lowercased(), tokens: tokens)
+                reasoning: reasoning, total: inclusive ? input + output : total)
+            let ttl = details.object("cache_write_tokens_details")
+            let half = quotaNumber(ttl["ttl_30m_tokens"]).flatMap(Int.init(exactly:)) ?? -1
+            let long = quotaNumber(ttl["ttl_12h_tokens"]).flatMap(Int.init(exactly:)) ?? -1
+            let complete =
+                validCount(half) == half && validCount(long) == long && half + long == tokens.write
+                && tokens.write == details.counter("cache_write_tokens")
+            return Generation(
+                id: id, date: date, model: model?.lowercased(), tokens: tokens, rawModel: model,
+                halfHourWrites: complete ? half : 0, twelveHourWrites: complete ? long : 0)
         default: return nil
         }
     }

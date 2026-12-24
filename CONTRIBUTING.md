@@ -32,7 +32,8 @@ Use synthetic logs, offline quota snapshots, and temporary Keychain items. Keep 
 ## Verification
 
 - Run `make lint` and `make test` while iterating, then `make check DIST=dist/candidate` before a PR. Choose a fresh output directory. This checks both installers and update signatures without publishing.
-- UI: run `make previews` and `make motion`, then verify interactions and accessibility in an isolated development build. Sampling: `make measure`. Rates: `make prices` plus historical repricing tests. See [verification scope](docs/ARCHITECTURE.md#构建与复核).
+- UI: run `make previews` and `make motion`, then verify interactions and accessibility in an isolated development build. Use `make measure` for sampling. See [verification scope](docs/ARCHITECTURE.md#构建与复核).
+- Run `make test-pricing` offline and `make prices` against public rates. [Rebuild the snapshot](docs/UPSTREAM.md#c2-生成离线快照) from reviewed inputs. Only extraction from the upstream TOML archive requires Python 3.11 or later.
 - For documentation-only changes, check relative links, anchors, commands, and bilingual consistency locally. [Path filters](.github/workflows/macOS.yml) skip the macOS workflow when all changes are documentation. Explain the checks you ran in the PR.
 
 ## Commits and documentation

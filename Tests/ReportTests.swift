@@ -14,6 +14,27 @@ struct ReportTests {
         #expect(RateCard.lookup("gpt-6-sol-custom", prompt: 400, at: now) == nil)
     }
 
+    @Test func pricingDetailsAndCSVStayOnTheSameRevision() throws {
+        let a = try PricingSample.catalog()
+        let c = try PricingSample.catalog(top: 2, replacing: a)
+        let date = Calendar.current.startOfDay(for: .now)
+        let revision = RateCard.revision(for: a)
+        let row = DailyUsage(
+            day: date, agent: .codex, model: "qwen3-coder-flash",
+            usage: Usage(tokens: Tokens(input: 300_000), requests: 1, cost: 0.48))
+        func report(using catalog: PricingCatalog) -> Report {
+            Report(
+                days: [row], period: .today, agent: nil, focus: nil, now: date,
+                rateCardRevision: revision, catalog: catalog)
+        }
+        let original = report(using: a)
+        let stale = report(using: c)
+        #expect(
+            original.hasMatchingRates && original.catalog?.lookup(row.model, prompt: 300_000, at: date)?.input == 1.6)
+        #expect(!stale.hasMatchingRates && stale.catalog == nil)
+        #expect(original.csv == stale.csv && original.csv.hasSuffix(",\(revision)\r\n"))
+    }
+
     @Test func aHistoricalDayKeepsItsChartAndExportInScope() throws {
         let calendar = Calendar.current
         let now = Date.now

@@ -174,11 +174,7 @@ final class Accounts {
     func refresh(_ connections: [Connection]) async -> Bool {
         await withTaskGroup(of: Bool.self) { group in
             for row in connections {
-                if let pending = requests[row.id] {
-                    group.addTask { await pending.value }
-                } else {
-                    group.addTask { await self.query(row, mode: .refresh) }
-                }
+                group.addTask { await self.query(row, mode: .refresh) }
             }
             var success = true
             for await accepted in group where !accepted { success = false }
@@ -189,11 +185,17 @@ final class Accounts {
     @discardableResult
     func query(_ connection: Connection, mode: Query) async -> Bool {
         let id = connection.id
-        guard defaults != nil, !suspended, !Task.isCancelled, requests[id] == nil,
-            !loadFailed, !loading.contains(id), !display[id].disabled,
+        guard defaults != nil, !suspended, !Task.isCancelled, !loadFailed, !display[id].disabled,
             connection.canQuery, mode == .once || (connection.canRefresh && display[id].queryApproved == true)
         else { return false }
         if let api = connection.api, !saved.contains(api) { return false }
+        // Check and register on the same main-actor turn. A waiter never owns
+        // cancellation of the request it joined.
+        if let pending = requests[id] {
+            let accepted = await pending.value
+            return accepted && !Task.isCancelled && !suspended && !display[id].disabled
+        }
+        guard !loading.contains(id) else { return false }
         let task = Task { @MainActor in
             guard !Task.isCancelled else { return false }
             if connection.local == .agy {

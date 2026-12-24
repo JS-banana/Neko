@@ -259,6 +259,8 @@ final class AppModel {
     @ObservationIgnored private let index: UsageIndex
     @ObservationIgnored private var refreshTask: Task<Bool, Never>?
     @ObservationIgnored private var pricingSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingPricing: (PricingCatalog, Snapshot?)?
+    @ObservationIgnored private var pendingCacheRestore: UsageIndex.CacheRestore?
     private var manualRefreshTask: Task<Void, Never>?
     var isRefreshing: Bool { isScanning || isRepricing || manualRefreshTask != nil }
     @ObservationIgnored private var usageTimeZone = TimeZone.current
@@ -290,12 +292,10 @@ final class AppModel {
         }
     }
 
-    private var pricingCacheURL: URL { Launcher.folder.appending(path: "pricing-catalog.json") }
-
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         index = UsageIndex(home: home, folder: Launcher.folder)
-        if !Launcher.preview, let cached = PricingCatalog.load(from: pricingCacheURL) {
+        if !Launcher.preview, let cached = PricingCatalog.load(from: index.pricingCacheURL) {
             pricingCatalog = cached
             RateCard.activeCatalog = cached
         }
@@ -346,8 +346,24 @@ final class AppModel {
         updates.startIfEnabled()
     }
 
+    private func activatePricing(_ catalog: PricingCatalog, snapshot repriced: Snapshot?) {
+        RateCard.activeCatalog = catalog
+        pricingCatalog = catalog
+        if let repriced { snapshot = repriced }
+        pricingSyncError = nil
+    }
+
     func syncPricingCatalog(force: Bool = false) {
         guard !Launcher.preview, !suspended, pricingSyncTask == nil else { return }
+        if let recovery = pendingCacheRestore {
+            do {
+                try recovery.restore()
+                pendingCacheRestore = nil
+                pricingSyncError = nil
+            } catch {
+                return
+            }
+        }
         if !force, let cached = pricingCatalog,
             Date.now.timeIntervalSince(cached.fetchedAt) < PricingCatalog.refreshInterval
         {
@@ -355,16 +371,17 @@ final class AppModel {
         }
         isSyncingPricing = true
         pricingSyncTask = Task {
+            var retry = false
             defer {
                 isSyncingPricing = false
                 pricingSyncTask = nil
                 isRepricing = false
                 flushPendingChanges()
                 // A fast unlock may have happened before the cancelled request unwound.
-                if Task.isCancelled && !suspended { syncPricingCatalog(force: force) }
+                if retry { syncPricingCatalog(force: force) }
             }
             do {
-                let fetched = try await PricingCatalog.fetch()
+                let fetched = try await PricingCatalog.fetch(replacing: pricingCatalog)
                 try Task.checkCancellation()
                 guard !suspended else { return }
                 // Do not switch the catalog while parsers are quoting incoming events.
@@ -380,16 +397,29 @@ final class AppModel {
                     repriced = try await index.reprice(snapshot, using: fetched)
                     // A time zone change already queued a full regrouping.
                     if zone != usageTimeZone { repriced = nil }
+                    // A lock can arrive after both writes committed, before we
+                    // get the main actor back. Publish on resume even in manual mode.
+                    if suspended {
+                        pendingPricing = (fetched, repriced)
+                        return
+                    }
+                } else {
+                    try fetched.save(to: index.pricingCacheURL)
                 }
-                try Task.checkCancellation()
-                guard !suspended else { return }
-                try fetched.save(to: pricingCacheURL)
-                RateCard.activeCatalog = fetched
-                pricingCatalog = fetched
-                if let repriced { snapshot = repriced }
-                pricingSyncError = nil
-            } catch {
+                activatePricing(fetched, snapshot: repriced)
+            } catch let reason as PricingCatalog.Rejection {
                 if !Task.isCancelled && !suspended {
+                    pricingSyncError = "\(reason.rawValue)，继续使用上次的价格。"
+                }
+                retry = Task.isCancelled && !suspended
+            } catch let recovery as UsageIndex.CacheRestore {
+                pendingCacheRestore = recovery
+                pricingSyncError = "价目缓存恢复失败，请检查磁盘空间和文件权限后重试。"
+                retry = Task.isCancelled && !suspended
+            } catch {
+                if Task.isCancelled {
+                    retry = !suspended
+                } else if !suspended {
                     pricingSyncError = "价目表更新失败，继续使用上次的价格。"
                 }
             }
@@ -406,7 +436,7 @@ final class AppModel {
         let rows =
             popoverVisible || page == .limits
             ? connections.filter { $0.canRefresh && (!popoverVisible || $0.wantsPopoverQuota) } : []
-        if page == .overview {
+        if !popoverVisible && page == .overview {
             let stale = pricingCatalog.map { Date.now.timeIntervalSince($0.fetchedAt) > 300 } ?? true
             syncPricingCatalog(force: stale)
         }
@@ -506,6 +536,10 @@ final class AppModel {
             displayTimer?.invalidate()
             scheduleQuotas()
         } else {
+            if let (catalog, repriced) = pendingPricing {
+                pendingPricing = nil
+                activatePricing(catalog, snapshot: repriced)
+            }
             // updateClock already starts a regrouping scan if the time zone changed.
             let regrouping = usageTimeZone != TimeZone.current
             updateClock()

@@ -101,13 +101,17 @@ nonisolated struct Pricing: Equatable, Sendable {
     var surcharge = 0.0
     var cacheCost = 0.0
     var cacheSavings = 0.0
+    var twelveHourWrites = 0
+    var unknownWrites = 0
 
     static func + (lhs: Self, rhs: Self) -> Self {
         Pricing(
             reported: lhs.reported + rhs.reported, clientEstimated: lhs.clientEstimated + rhs.clientEstimated,
             free: lhs.free + rhs.free, explained: lhs.explained + rhs.explained,
             longRequests: lhs.longRequests + rhs.longRequests, surcharge: lhs.surcharge + rhs.surcharge,
-            cacheCost: lhs.cacheCost + rhs.cacheCost, cacheSavings: lhs.cacheSavings + rhs.cacheSavings
+            cacheCost: lhs.cacheCost + rhs.cacheCost, cacheSavings: lhs.cacheSavings + rhs.cacheSavings,
+            twelveHourWrites: lhs.twelveHourWrites + rhs.twelveHourWrites,
+            unknownWrites: lhs.unknownWrites + rhs.unknownWrites
         )
     }
 }
@@ -154,7 +158,22 @@ nonisolated struct Generation: Sendable {
     let date: Date
     let model: String
     let tokens: Tokens
+    let rawModel: String?
+    let provider: String?
+    let fiveMinuteWrites: Int
     let hourWrites: Int
+    let halfHourWrites: Int
+    let twelveHourWrites: Int
+    let rule: RateCard.Rule?
+
+    // Provider labels can be user-defined URLs or account names. Keep only
+    // known service IDs, never infer a billing identity from a model prefix.
+    static func knownProvider(_ value: String?) -> String? {
+        guard let key = value?.lowercased(),
+            PricingCatalog.canonicalModelsDevProviders.contains(key) || key == "openrouter" || key == "z-ai"
+        else { return nil }
+        return key
+    }
     let cost: Double?
     let source: PriceSource
     let aggregate: Bool
@@ -164,7 +183,9 @@ nonisolated struct Generation: Sendable {
 
     init?(
         id: String, date: Date, model: String?, tokens: Tokens,
-        hourWrites: Int = 0, reportedUSD: Double? = nil, priceSource: PriceSource = .reported,
+        rawModel: String? = nil, provider: String? = nil,
+        fiveMinuteWrites: Int = 0, hourWrites: Int = 0, halfHourWrites: Int = 0, twelveHourWrites: Int = 0,
+        reportedUSD: Double? = nil, priceSource: PriceSource = .reported,
         failed: Bool = false, aggregate: Bool = false
     ) {
         guard tokens.total > 0 || failed else { return nil }
@@ -176,7 +197,31 @@ nonisolated struct Generation: Sendable {
             name.isEmpty || name.utf8.count > 192 || name.contains(where: \.isNewline) || name.contains("\0")
             ? "未知模型" : name
         self.tokens = tokens
-        self.hourWrites = min(max(0, hourWrites), tokens.write)
+        self.provider = Self.knownProvider(provider)
+        if let rawModel, rawModel != self.model, !rawModel.isEmpty, rawModel.utf8.count <= 192,
+            !rawModel.contains(where: \.isNewline), !rawModel.contains("\0"), !rawModel.contains("://")
+        {
+            self.rawModel = rawModel
+        } else {
+            self.rawModel = nil
+        }
+        // Write lifetimes partition the write count. A malformed breakdown
+        // supplies no duration evidence and must not inflate total input.
+        if fiveMinuteWrites >= 0, hourWrites >= 0, halfHourWrites >= 0, twelveHourWrites >= 0,
+            fiveMinuteWrites <= tokens.write, hourWrites <= tokens.write - fiveMinuteWrites,
+            halfHourWrites <= tokens.write - fiveMinuteWrites - hourWrites,
+            twelveHourWrites <= tokens.write - fiveMinuteWrites - hourWrites - halfHourWrites
+        {
+            self.fiveMinuteWrites = fiveMinuteWrites
+            self.hourWrites = hourWrites
+            self.halfHourWrites = halfHourWrites
+            self.twelveHourWrites = twelveHourWrites
+        } else {
+            self.fiveMinuteWrites = 0
+            self.hourWrites = 0
+            self.halfHourWrites = 0
+            self.twelveHourWrites = 0
+        }
         let logged: Double?
         if tokens.total == 0 {
             self.source = .rateCard
@@ -191,9 +236,14 @@ nonisolated struct Generation: Sendable {
             self.source = .rateCard
             logged = nil
         }
-        let quote =
+        let result =
             aggregate || tokens.total == 0 || source == .free
-            ? nil : RateCard.quote(self.model, at: date, tokens: tokens, hourWrites: self.hourWrites, matching: logged)
+            ? nil
+            : RateCard.assess(
+                self.model, at: date, tokens: tokens, hourWrites: self.hourWrites,
+                twelveHourWrites: self.twelveHourWrites, matching: logged)
+        rule = result?.rule
+        let quote = result?.quote
         cost = logged ?? quote?.cost
         surcharge = quote?.surcharge
         cacheCost = quote?.cacheCost

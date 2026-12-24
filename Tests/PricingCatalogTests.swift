@@ -192,8 +192,9 @@ struct PricingCatalogTests {
         #expect(orEntries["gemini-helium:batch"] == nil)
         #expect(orEntries["gemini-helium"]?.base == RateCard(1.5, 7.5, 0.075))
 
-        // Models.dev ignores non-canonical providers and treats cache_write 0 as input rate.
-        #expect(mdEntries["glm-5.4"]?.base == RateCard(1.4, 4.4, 0.26, write: 1.4))
+        // A zero write placeholder is not evidence of a free write.
+        #expect(mdEntries["glm-5.4"]?.base == RateCard(1.4, 4.4, 0.26))
+        #expect(mdEntries["glm-5.4"]?.base.quotedWrite == nil)
         #expect(mdEntries["future-brand-model-v9"] == nil)
 
         let catalog = PricingCatalog.merge(openRouter: orEntries, modelsDev: mdEntries)
@@ -229,12 +230,29 @@ struct PricingCatalogTests {
         #expect(RateCard.lookup("gemini-4-helium", prompt: 1, at: now, catalog: nil) == RateCard(1.5, 7.5, 0.075))
     }
 
+    @Test func offlineAliasesKeepHistoricalAndScheduledRates() throws {
+        let change = RateCard.geminiFlashChange
+        for name in [
+            "gemini-3.8-flash-20261220", "google/antigravity-gemini-3.8-flash-2026-12-20",
+            "gemini-3.8-flash-preview-high", "gemini-3.8-flash-n-20261220",
+        ] {
+            #expect(RateCard.lookup(name, prompt: 1, at: change.addingTimeInterval(-1), catalog: nil)?.input == 0.75)
+            #expect(RateCard.lookup(name, prompt: 1, at: change, catalog: nil)?.input == 1.5)
+        }
+        let peak = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
+        let name = "deepseek/deepseek-v4-pro-0813"
+        #expect(RateCard.lookup(name, prompt: 1, at: peak, catalog: nil)?.write == 1.32)
+        #expect(RateCard.lookup(name, prompt: 1, at: peak.addingTimeInterval(36_000), catalog: nil)?.write == 0.66)
+        #expect(RateCard.lookup("gemini-3.8-flash-custom", prompt: 1, at: change, catalog: nil) == nil)
+        #expect(RateCard.lookup("gpt-5.4-pro", prompt: 300_000, at: change, catalog: nil) == nil)
+    }
+
     @Test func persistsCatalogAndRepricesStoreAutomatically() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "Neko-Pricing-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
 
         let orEntries = try PricingCatalog.parseOpenRouter(Data(openRouterFixture.utf8))
-        let catalog = PricingCatalog.merge(openRouter: orEntries, modelsDev: [:])
+        let catalog = PricingCatalog.merge(openRouter: orEntries, modelsDev: orEntries)
         let cacheURL = folder.appending(path: "pricing-catalog.json")
         try catalog.save(to: cacheURL)
         #expect(PricingCatalog.load(from: cacheURL) == catalog)
@@ -291,8 +309,10 @@ extension PricingCatalogTests {
             revisions.insert(catalog.revision)
             #expect(catalog.entries["deepseek-v4-pro"]?.schedule.count == 2)
             for (name, high, low) in [("deepseek-v4-pro", 1.32, 0.66), ("deepseek-flash", 0.30, 0.15)] {
-                #expect(RateCard.lookup(name, prompt: 0, at: peak, catalog: catalog)?.input == high)
-                #expect(RateCard.lookup(name, prompt: 0, at: off, catalog: catalog)?.input == low)
+                for (date, price) in [(peak, high), (off, low)] {
+                    let rate = try #require(RateCard.lookup(name, prompt: 0, at: date, catalog: catalog))
+                    #expect(rate.input == price && rate.write == price && rate.hourWrite == price)
+                }
                 #expect(RateCard.timeRates(name, catalog: catalog)?.peak.input == high)
             }
             let model = "google/antigravity-gemini-3.8-flash-high"
@@ -302,23 +322,237 @@ extension PricingCatalogTests {
         #expect(revisions.count == 1)
     }
 
+    @Test func historicalRoutesAndPromotionsUseEventTime() throws {
+        let standard = RemoteRate(base: RateCard(1.5, 7.5, 0.15))
+        let names = [
+            "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-pro",
+            "gemini-flash-latest",
+        ]
+        let catalog = PricingCatalog.merge(
+            openRouter: [:], modelsDev: Dictionary(uniqueKeysWithValues: names.map { ($0, standard) }))
+        let end = try #require(Timestamp.parse("2027-01-01T00:00:00Z"))
+        let pro = try #require(Timestamp.parse("2026-12-01T00:00:00Z"))
+        let flash = try #require(Timestamp.parse("2026-10-08T00:00:00Z"))
+        for table: PricingCatalog? in [nil, catalog] {
+            for model in names + ["google/antigravity-gemini-3.6-flash-20261220-high", "gemini-3.8-flash-n-preview"] {
+                for (date, expected) in [
+                    (end.addingTimeInterval(-1), RateCard(0.75, 3.75, 0.075)), (end, RateCard(1.5, 7.5, 0.15)),
+                ] {
+                    let rate = try #require(RateCard.lookup(model, prompt: 1_000_000, at: date, catalog: table))
+                    #expect(rate == expected, "\(model) at \(date)")
+                    #expect(rate.cost(Tokens(input: 1_000_000), hourWrites: 0) == expected.input)
+                }
+            }
+            let before = pro.addingTimeInterval(-1)
+            #expect(
+                RateCard.lookup("gemini-2.5-pro", prompt: 200_000, at: before, catalog: table)
+                    == RateCard(1.25, 10, 0.125))
+            #expect(
+                RateCard.lookup("gemini-2.5-pro", prompt: 200_001, at: before, catalog: table)
+                    == RateCard(2.5, 15, 0.25))
+            let quote = try #require(
+                RateCard.quote(
+                    "gemini-2.5-pro", at: before, tokens: Tokens(input: 200_000, read: 1), hourWrites: 0, matching: nil,
+                    catalog: table))
+            #expect(abs((quote.surcharge ?? 0) - 0.250000125) < 1e-10)
+            #expect(
+                RateCard.lookup("gemini-2.5-pro", prompt: 300_000, at: pro, catalog: table)
+                    == RateCard(0.75, 3.75, 0.075))
+            #expect(
+                RateCard.lookup("gemini-3.5-flash", prompt: 1, at: flash.addingTimeInterval(-1), catalog: table)
+                    == RateCard(1.5, 9, 0.15))
+            #expect(
+                RateCard.lookup("gemini-3.5-flash", prompt: 1, at: flash, catalog: table) == RateCard(0.75, 3.75, 0.075)
+            )
+            #expect(RateCard.lookup("gemini-flash-latest", prompt: 1, at: flash, catalog: table) == nil)
+        }
+    }
+
+    @Test func kimiCacheTTLAndVendorAreIndependentOfChannelPrefix() throws {
+        let router = Data(
+            #"{"data":[{"id":"moonshotai/kimi-k3.1-pro","pricing":{"prompt":"0.0000003","completion":"0.000008","input_cache_read":"0.00000015"}}]}"#
+                .utf8)
+        let md = Data(
+            """
+            {"alibaba":{"models":{"kimi-k3.1-pro":{"cost":{"input":1.837,"output":9.611,"cache_read":0.184,"cache_write":1.837}}}},
+             "moonshotai":{"models":{"kimi-k3":{"cost":{"input":3,"output":15,"cache_read":0.3,"cache_write":3}},
+             "kimi-k3.1-pro":{"cost":{"input":2,"output":10,"cache_read":0.2,"cache_write":2}},
+             "kimi-k3.1-pro-highspeed":{"cost":{"input":4,"output":20,"cache_read":0.2,"cache_write":4}}}}}
+            """.utf8)
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: md)
+        for table: PricingCatalog? in [nil, catalog] {
+            for (key, short, hour) in [
+                ("kimi-k3", 3.0, 6.0), ("kimi-k3.1-pro", 2, 4), ("kimi-k3.1-pro-highspeed", 4, 8),
+            ] {
+                let rate = try #require(RateCard.lookup(key, prompt: 1, at: .now, catalog: table))
+                #expect(rate.write == short && rate.hourWrite == hour)
+            }
+            for name in ["kimi-k3.1-pro", "k3.1-pro", "moonshotai/kimi-k3.1-pro", "alibaba/kimi-k3.1-pro"] {
+                for (hour, usd) in [(0, 2.0), (250_000, 2.5), (1_000_000, 4.0)] {
+                    let quote = try #require(
+                        RateCard.quote(
+                            name, at: .now, tokens: Tokens(write: 1_000_000), hourWrites: hour, matching: nil,
+                            catalog: table))
+                    #expect(quote.cost == usd && quote.cacheCost == usd)
+                }
+            }
+        }
+        let thirdParty = Data(#"{"alibaba":{"models":{"kimi-k3.1-pro":{"cost":{"input":1.837,"output":9.611}}}}}"#.utf8)
+        #expect(try PricingCatalog.parseModelsDev(thirdParty)["kimi-k3.1-pro"] == nil)
+    }
+
+    @Test func manufacturerRatesSurviveRelayMarkupsAndRealUpdates() throws {
+        let relay = RemoteRate(
+            base: RateCard(5.5, 33, 0.55, write: 6.875),
+            tiers: [272_000: RateCard(11, 49.5, 1.1, write: 13.75)])
+        let model = "gpt-5.6-sol"
+        let catalog = PricingCatalog.merge(openRouter: [model: relay], modelsDev: [:])
+        #expect(catalog.lookup(model, prompt: 272_000, at: .now) == RateCard(5, 30, 0.5, write: 6.25))
+        #expect(catalog.lookup(model, prompt: 272_001, at: .now) == RateCard(10, 45, 1, write: 12.5))
+        let flash = "gemini-3.6-flash"
+        let end = try #require(Timestamp.parse("2027-01-01T00:00:00Z"))
+        let next = RateCard(1.8, 9, 0.18)
+        let changed = PricingCatalog.merge(openRouter: [:], modelsDev: [flash: RemoteRate(base: next)])
+        #expect(changed.lookup(flash, prompt: 1, at: end.addingTimeInterval(-1)) == RateCard(0.75, 3.75, 0.075))
+        #expect(changed.lookup(flash, prompt: 1, at: end) == next)
+        let before = try #require(Timestamp.parse("2026-11-22T23:59:59Z"))
+        #expect(changed.lookup("gemini-flash-latest-high", prompt: 1, at: before) == nil)
+    }
+
+    @Test func matchingCacheFieldsCannotCrossConflictingTiers() throws {
+        let vendor = RemoteRate(base: RateCard(2, 10, 0.2, write: 2.5), tiers: [100: RateCard(4, 15, 0.4, write: 5)])
+        let conflicting = RemoteRate(
+            base: RateCard(2, 9, 0.2, write: 2.5, hour: 8), tiers: [100: RateCard(4, 15, 0.3, write: 5, hour: 10)])
+        let merged = PricingCatalog.merge(openRouter: ["x": conflicting], modelsDev: ["x": vendor])
+        #expect(merged.entries["x"] == vendor)
+        for base in [RateCard(2, 10, 0.2, write: 3), RateCard(2, 10, 0.2, write: 2.5, hour: 7)] {
+            let relay = RemoteRate(base: base, tiers: [200: RateCard(8, 20, 1)])
+            let primary = RemoteRate(base: RateCard(2, 10, 0.2, write: 2.5, hour: 4))
+            let result = PricingCatalog.merge(openRouter: ["x": relay], modelsDev: ["x": primary])
+            #expect(result.entries["x"] == primary)
+        }
+        let absent = RateCard(5, 30, 0.5)
+        #expect(absent.shortWritePrice(for: "gpt-5.6-sol") == nil)
+        #expect(absent.shortWritePrice(for: "gpt-5.5") == 5)
+        let free = RateCard(2, 10, 0, write: 0, hour: 0)
+        #expect(free.cost(Tokens(read: 1, write: 2), hourWrites: 1) == 0)
+        let data = Data(
+            #"{"openai":{"models":{"gpt-5.4-pro":{"cost":{"input":30,"output":180,"cache_read":0}},"x":{"cost":{"input":2,"output":3,"cache_write":0}},"y":{"cost":{"input":2,"output":3}}}}}"#
+                .utf8)
+        let entries = try PricingCatalog.parseModelsDev(data)
+        #expect(entries["gpt-5.4-pro"] == nil)
+        let catalog = PricingCatalog.merge(openRouter: [:], modelsDev: entries)
+        for name in ["x", "y"] {
+            #expect(
+                RateCard.quote(
+                    name, at: .now, tokens: Tokens(write: 100), hourWrites: 0, matching: nil, catalog: catalog) == nil)
+        }
+    }
+
+    @Test func cacheReadsNeedAnApplicableQuote() throws {
+        let router = Data(
+            """
+            {"data":[{"id":"partial","pricing":{"prompt":"0.000001","completion":"0.000002",
+              "input_cache_read":"0.0000002","overrides":[{"min_prompt_tokens":100,"prompt":"0.000004"}]}}]}
+            """.utf8)
+        let dev = Data(
+            #"{"openai":{"models":{"missing":{"cost":{"input":1,"output":2}},"placeholder":{"cost":{"input":1,"output":2,"cache_read":0}}}}}"#
+                .utf8)
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: dev)
+        for model in ["missing", "placeholder", "partial"] {
+            #expect(
+                RateCard.quote(
+                    model, at: .now, tokens: Tokens(read: 101), hourWrites: 0, matching: nil, catalog: catalog) == nil)
+            #expect(
+                RateCard.quote(
+                    model, at: .now, tokens: Tokens(input: 101), hourWrites: 0, matching: nil, catalog: catalog) != nil)
+        }
+        #expect(
+            RateCard.quote(
+                "partial", at: .now, tokens: Tokens(read: 100), hourWrites: 0, matching: nil, catalog: catalog)?.cost
+                == 0.00002)
+    }
+
+    @Test func deepSeekBoundariesUseUTCWeekdays() throws {
+        let monday = try #require(Timestamp.parse("2026-12-14T00:00:00Z"))
+        let flat = RemoteRate(base: RateCard(9, 9, 9))
+        let catalog = PricingCatalog.merge(
+            openRouter: [:], modelsDev: ["deepseek-v4-pro": flat, "deepseek-flash": flat])
+        for table: PricingCatalog? in [nil, catalog] {
+            for (key, peak, off) in [
+                ("deepseek-v4-pro", RateCard(1.32, 3.96, 0.044), RateCard(0.66, 1.98, 0.022)),
+                ("deepseek-flash", RateCard(0.3, 1.2, 0.006), RateCard(0.15, 0.6, 0.003)),
+            ] {
+                for (hour, rising) in [(1, true), (4, false), (6, true), (10, false)] {
+                    let at = monday.addingTimeInterval(Double(hour * 3600))
+                    for (date, expected) in [
+                        (at.addingTimeInterval(-1), rising ? off : peak), (at, rising ? peak : off),
+                        (at.addingTimeInterval(5 * 86400), off), (at.addingTimeInterval(6 * 86400), off),
+                    ] {
+                        #expect(RateCard.lookup(key, prompt: 1, at: date, catalog: table) == expected)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func cacheWritesUseTheSelectedTierAndPreserveExplicitPrices() throws {
+        let router = Data(
+            """
+            {"data":[{"id":"timed","pricing":{"prompt":"0.00000066","completion":"0.000002",
+              "overrides":[{"utc_days":["monday"],"prompt":"0.00000132"}]}},
+              {"id":"gpt-5.4","pricing":{"prompt":"0.0000025","completion":"0.000015",
+              "overrides":[{"min_prompt_tokens":272000,"prompt":"0.000005","input_cache_write":"0"}]}},
+              {"id":"special","pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_write_1h":"0.000002",
+              "overrides":[{"min_prompt_tokens":100000,"prompt":"0.000004","input_cache_write":"0.000005",
+              "input_cache_write_1h":"0.000008"}]}}]}
+            """.utf8)
+        let models = Data(
+            """
+            {"openai":{"models":{"gpt-5.5":{"cost":{"input":5,"output":30,
+              "tiers":[{"tier":{"type":"context","size":272000},"input":10,"output":45}]}},
+              "special":{"cost":{"input":1,"output":2,
+              "tiers":[{"tier":{"type":"context","size":100000},"input":4,"cache_write":5}]}}}}}
+            """.utf8)
+        let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: models)
+        let monday = try #require(Timestamp.parse("2026-12-14T02:00:00Z"))
+        let timed = try #require(catalog.lookup("timed", prompt: 0, at: monday))
+        #expect(timed.write == 1.32 && timed.hourWrite == 1.32)
+        for (model, price) in [("gpt-5.4", 5.0), ("gpt-5.5", 10.0)] {
+            let tokens = Tokens(input: 200_000, write: 100_000)
+            let rate = try #require(catalog.lookup(model, prompt: tokens.prompt, at: monday))
+            #expect(rate.input == price && rate.write == price && rate.hourWrite == price)
+            let quote = try #require(
+                RateCard.quote(model, at: monday, tokens: tokens, hourWrites: 50_000, matching: nil, catalog: catalog))
+            #expect(quote.cost == price * 0.3 && quote.cacheCost == price * 0.1)
+            #expect(quote.surcharge == price * 0.15)
+        }
+        let special = try #require(catalog.lookup("special", prompt: 100_001, at: monday))
+        #expect(special.write == 5 && special.hourWrite == 8)
+    }
+
     @Test func allContextTiersUseStrictRequestBoundariesAndChangeRevision() throws {
         let name = "qwen3-coder-flash"
         let router = Data(
             """
-            {"data":[{"id":"qwen/qwen3-coder-flash","pricing":{"prompt":"0.0000003","completion":"0.0000015",
-              "overrides":[{"min_prompt_tokens":128000,"prompt":"0.0000008"},
+            {"data":[{"id":"qwen/qwen3-coder-flash","pricing":{"prompt":"0.0000003","completion":"0.0000015","input_cache_read":"0.0000003",
+              "overrides":[{"min_prompt_tokens":128000,"prompt":"0.0000008","input_cache_read":"0.00000016","input_cache_write":"0.000001"},
                            {"min_prompt_tokens":32000,"prompt":"0.0000004"}]}}]}
             """.utf8)
         let models = """
-            {"alibaba":{"models":{"qwen3-coder-flash":{"cost":{"input":0.3,"output":1.5,
-              "tiers":[{"tier":{"type":"context","size":256000},"input":1.6},
-                       {"tier":{"type":"context","size":32000},"input":0.5}]}}}}}
+            {"alibaba":{"models":{"qwen3-coder-flash":{"cost":{"input":0.3,"output":1.5,"cache_read":0.3,"cache_write":0.375,
+              "tiers":[{"tier":{"type":"context","size":256000},"input":1.6,"cache_read":0.3,"cache_write":2},
+                       {"tier":{"type":"context","size":32000},"input":0.5,"cache_read":0.1,"cache_write":0.625}]}}}}}
             """
+        let missingWrite = models.replacingOccurrences(of: #","cache_write":2"#, with: "")
+        #expect(throws: PricingCatalog.Rejection.rules) {
+            try PricingCatalog.parse(openRouter: router, modelsDev: Data(missingWrite.utf8))
+        }
         let catalog = try PricingCatalog.parse(openRouter: router, modelsDev: Data(models.utf8))
         #expect(catalog.contextThreshold(name) == 32_000)
         for (prompt, input) in [
-            (32_000, 0.3), (32_001, 0.5), (128_000, 0.5), (128_001, 0.8), (256_000, 0.8), (260_000, 1.6),
+            (32_000, 0.3), (32_001, 0.5), (128_000, 0.5), (128_001, 0.8), (256_000, 0.8), (256_001, 1.6),
+            (260_000, 1.6),
         ] {
             #expect(catalog.lookup(name, prompt: prompt, at: .now)?.input == input)
         }
@@ -375,6 +609,108 @@ extension PricingCatalogTests {
         }
     }
 
+    @Test func nonemptyTruncatedResponsesCannotMaskBuiltinTiers() throws {
+        let full = try PricingSample.catalog()
+        let date = try #require(Timestamp.parse("2026-12-14T12:00:00Z"))
+        for (model, usd) in [("gpt-5.4", 1.50), ("qwen3-coder-flash", 0.48)] {
+            let quote = try #require(
+                RateCard.quote(
+                    model, at: date, tokens: Tokens(input: 300_000), hourWrites: 0, matching: nil, catalog: full))
+            #expect(quote.cost == usd)
+        }
+        #expect(throws: (any Error).self) {
+            try PricingSample.catalog(long: false, qwen: false)
+        }
+    }
+
+    @Test func sourceLossConflictsAndUnreviewedRuleLossAreRejected() throws {
+        let previous = try PricingSample.catalog()
+        #expect(throws: PricingCatalog.Rejection.rules) { try PricingSample.catalog(long: false, replacing: previous) }
+        #expect(throws: PricingCatalog.Rejection.source) { try PricingSample.catalog(qwen: false, replacing: previous) }
+
+        let models = Data(#"{"openai":{"models":{"sample":{"cost":{"input":1,"output":2}}}}}"#.utf8)
+        let item = #"{"id":"sample","pricing":{"prompt":"0.000001","completion":"0.000002"}}"#
+        let other = item.replacingOccurrences(of: "sample", with: "other")
+        func parse(
+            _ items: String, replacing old: PricingCatalog? = nil,
+            reviewed: [String: PricingCatalog.ReviewedChange] = [:]
+        ) throws -> PricingCatalog {
+            try PricingCatalog.parse(
+                openRouter: Data(#"{"data":[\#(items)]}"#.utf8), modelsDev: models, replacing: old, reviewed: reviewed)
+        }
+        let different = item.replacingOccurrences(of: "0.000001", with: "0.000003")
+        for items in [item + "," + different, different + "," + item] {
+            #expect(throws: PricingCatalog.Rejection.conflict) { try parse(items) }
+        }
+
+        let flat = try parse(item + "," + other)
+        // Same merged rates, but the router silently lost a model. Do not refresh the TTL.
+        #expect(try parse(other).revision == flat.revision)
+        #expect(throws: PricingCatalog.Rejection.source) { try parse(other, replacing: flat) }
+        let sample = try #require(flat.entries["sample"])
+        let confirmed = PricingCatalog.ReviewedChange(from: sample, to: sample)
+        let moved = try parse(other, replacing: flat, reviewed: ["sample": confirmed])
+        #expect(moved.revision == flat.revision && moved.routerModels == ["other"])
+        let wrong = PricingCatalog.ReviewedChange(from: sample, to: RemoteRate(base: RateCard(2, 2, nil)))
+        #expect(throws: PricingCatalog.Rejection.source) {
+            try parse(other, replacing: flat, reviewed: ["sample": wrong])
+        }
+        let changedName = other.replacingOccurrences(of: "other", with: "another")
+        #expect(throws: PricingCatalog.Rejection.source) { try parse(item + "," + changedName, replacing: flat) }
+        let retired = try parse(
+            item, replacing: flat, reviewed: ["other": .init(from: #require(flat.entries["other"]), to: nil)])
+        #expect(try parse(item, replacing: retired).entries == flat.entries)
+
+        for fields in [
+            #""input_cache_read":"0.000001""#,
+            #""input_cache_write_1h":"0.000003""#,
+            #""overrides":[{"utc_days":["monday"],"prompt":"0.000004"}]"#,
+            #""overrides":[{"min_prompt_tokens":8000,"prompt":"0.000004"}]"#,
+        ] {
+            let rich = other.replacingOccurrences(of: "}}", with: "," + fields + "}}")
+            let complete = try parse(item + "," + rich)
+            #expect(throws: PricingCatalog.Rejection.rules) { try parse(item + "," + other, replacing: complete) }
+            let replacement = PricingCatalog.ReviewedChange(
+                from: try #require(complete.entries["other"]), to: flat.entries["other"])
+            let approved = try parse(item + "," + other, replacing: complete, reviewed: ["other": replacement])
+            #expect(approved.entries == flat.entries)
+        }
+    }
+
+    @Test func cacheMustMatchItsOwnContentAndRuleCoverage() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let full = try PricingSample.catalog()
+        let changed = try PricingSample.catalog(top: 2)
+        let damaged = PricingCatalog(
+            schemaVersion: PricingCatalog.currentSchemaVersion, revision: full.revision, fetchedAt: full.fetchedAt,
+            routerModels: full.routerModels, devModels: full.devModels, entries: changed.entries)
+        try damaged.save(to: url)
+        #expect(PricingCatalog.load(from: url) == nil)
+        let flat = ["gpt-5.4": RemoteRate(base: RateCard(2.5, 15, 0.25))]
+        try PricingCatalog.merge(openRouter: flat, modelsDev: flat).save(to: url)
+        #expect(PricingCatalog.load(from: url) == nil)
+        try PricingCatalog.merge(openRouter: full.entries, modelsDev: [:]).save(to: url)
+        #expect(PricingCatalog.load(from: url) == nil)
+    }
+
+    @Test func networkFailureNeverProducesAPartialCandidate() async throws {
+        let old = try PricingSample.catalog()
+        for failed in [
+            Set([PricingCatalog.openRouterURL]), Set([PricingCatalog.modelsDevURL]),
+            Set([PricingCatalog.openRouterURL, PricingCatalog.modelsDevURL]),
+        ] {
+            await #expect(throws: URLError.self) {
+                try await PricingCatalog.fetch(replacing: old) { url in
+                    if failed.contains(url) { throw URLError(.notConnectedToInternet) }
+                    return url == PricingCatalog.openRouterURL
+                        ? Data(#"{"data":[{"id":"x","pricing":{"prompt":"0.000001","completion":"0.000002"}}]}"#.utf8)
+                        : Data(#"{"openai":{"models":{"x":{"cost":{"input":1,"output":2}}}}}"#.utf8)
+                }
+            }
+        }
+    }
+
     @Test func incompleteResponsesAndLegacySingleTierCacheAreNotActivated() throws {
         let router = Data(openRouterFixture.utf8)
         let models = Data(modelsDevFixture.utf8)
@@ -389,6 +725,11 @@ extension PricingCatalogTests {
         try Data(old.utf8).write(to: url)
         #expect(PricingCatalog.load(from: url) == nil)
         let full = try PricingCatalog.parse(openRouter: router, modelsDev: models)
+        let stale = PricingCatalog(
+            schemaVersion: 2, revision: full.revision, fetchedAt: .now, routerModels: full.routerModels,
+            devModels: full.devModels, entries: full.entries)
+        try stale.save(to: url)
+        #expect(PricingCatalog.load(from: url) == nil)
         try full.save(to: url)
         for (or, md) in [(router, Data("{}".utf8)), (Data(#"{"data":[]}"#.utf8), models), (Data(), models)] {
             #expect(throws: (any Error).self) {
@@ -396,5 +737,33 @@ extension PricingCatalogTests {
             }
             #expect(PricingCatalog.load(from: url) == full)
         }
+    }
+}
+
+enum PricingSample {
+    static func catalog(
+        long: Bool = true, qwen: Bool = true, top: Double = 1.6,
+        replacing previous: PricingCatalog? = nil, fetchedAt: Date = .now
+    ) throws -> PricingCatalog {
+        let tier =
+            long
+            ? #","overrides":[{"min_prompt_tokens":272000,"prompt":"0.000005","completion":"0.0000225","input_cache_read":"0.0000005"}]"#
+            : ""
+        let router = """
+            {"data":[{"id":"openai/gpt-5.4","pricing":{"prompt":"0.0000025","completion":"0.000015","input_cache_read":"0.00000025"\(tier)}}]}
+            """
+        let tiers =
+            qwen
+            ? """
+            ,"alibaba":{"models":{"qwen3-coder-flash":{"cost":{"input":0.3,"output":1.5,"cache_read":0.06,"cache_write":0.375,
+              "tiers":[{"tier":{"type":"context","size":32000},"input":0.5,"output":2.5,"cache_read":0.1,"cache_write":0.625},
+                       {"tier":{"type":"context","size":128000},"input":0.8,"output":4,"cache_read":0.16,"cache_write":1},
+                       {"tier":{"type":"context","size":256000},"input":\(top),"output":9.6,"cache_read":0.32,"cache_write":2}]}}}}
+            """ : ""
+        let models = """
+            {"openai":{"models":{"gpt-5.4":{"cost":{"input":2.5,"output":15,"cache_read":0.25}}}}\(tiers)}
+            """
+        return try PricingCatalog.parse(
+            openRouter: Data(router.utf8), modelsDev: Data(models.utf8), replacing: previous, fetchedAt: fetchedAt)
     }
 }

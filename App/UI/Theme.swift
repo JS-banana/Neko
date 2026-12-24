@@ -232,11 +232,12 @@ enum Format {
         usage.requests.formatted() + (usage.aggregates > 0 ? " 条记录" : " 次请求")
     }
 
-    static func cost(_ usage: Usage) -> String {
-        dollars(usage.cost)
+    static func cost(_ usage: Usage, missing: String = "—") -> String {
+        usage.requests > 0 && !usage.hasPrice ? missing : dollars(usage.cost)
     }
 
     static func costTitle(_ usage: Usage) -> String {
+        if usage.unpriced > 0 { return usage.partial ? "已知费用" : "暂无报价" }
         if usage.pricing.reported == usage.requests && usage.requests > 0 { return "日志金额" }
         if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return "客户端估算" }
         if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return "费用折算" }

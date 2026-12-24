@@ -97,7 +97,8 @@ struct TrendCard: View {
                         maxWidth: .infinity, minHeight: Layout.chartHeight)
                 } else if app.selection.metric == .cost && !report.points.contains(where: { $0.usage.cost > 0 }) {
                     ContentUnavailableView(
-                        "这段时间费用为零", systemImage: "dollarsign.circle",
+                        report.total.unpriced > 0 ? "这段时间有记录缺少报价" : "这段时间费用为零",
+                        systemImage: "dollarsign.circle",
                         description: Text("切换为 Token 可查看用量。")
                     )
                     .frame(height: Layout.chartHeight)

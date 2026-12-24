@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PricingButton<Label: View>: View {
+    let report: Report
     let rows: [DailyUsage]
     var feedback = true
     var corner: CGFloat = 6
@@ -15,7 +16,7 @@ struct PricingButton<Label: View>: View {
         }
         .help("查看费用明细、单价与估算依据")
         .accessibilityHint("查看费用明细")
-        .popover(isPresented: $shown) { PricingDetails(rows: rows) }
+        .popover(isPresented: $shown) { PricingDetails(report: report, rows: rows) }
         if feedback {
             button.buttonStyle(PressFeedback(corner: corner))
         } else {
@@ -25,9 +26,11 @@ struct PricingButton<Label: View>: View {
 }
 
 private struct PricingDetails: View {
+    let report: Report
     let rows: [DailyUsage]
 
     var body: some View {
+        let catalog = report.catalog
         let usage = rows.totalUsage
         let p = usage.pricing
         let estimated = usage.requests - usage.unpriced - p.free - p.reported - p.clientEstimated
@@ -50,6 +53,7 @@ private struct PricingDetails: View {
                     if estimated > 0 { item("价目表估算", "\(estimated.formatted()) 次") }
                     if p.clientEstimated > 0 { item("客户端估算", "\(p.clientEstimated.formatted()) 条") }
                     if p.reported > 0 { item("日志金额", "\(p.reported.formatted()) 条") }
+                    if usage.unpriced > 0 { item("缺少报价", "\(usage.unpriced.formatted()) 条") }
                     if p.free > 0 { item("明确免费", "\(p.free.formatted()) 次") }
                     if let average = usage.costPerMillion {
                         item("每百万 Token", Format.dollars(average))
@@ -78,15 +82,17 @@ private struct PricingDetails: View {
                     }
                     Text("缓存读写已计入总价。节省额按同档普通输入与缓存读取的差价估算。")
                         .font(Layout.detail).foregroundStyle(Color(.muted))
-                    if let model, let date = rows.first?.day, let rate = RateCard.lookup(model, prompt: 0, at: date) {
-                        let tiers = RateCard.contextTiers(model, at: date)
+                    if report.hasMatchingRates, p.explained == usage.requests, let model, let date = rows.first?.day,
+                        let rate = RateCard.lookup(model, prompt: 0, at: date, catalog: catalog)
+                    {
+                        let tiers = RateCard.contextTiers(model, at: date, catalog: catalog)
                         Divider()
-                        let timed = RateCard.timeRates(model)
+                        let timed = RateCard.timeRates(model, catalog: catalog)
                         let changes = rows.contains { row in
                             let end = Calendar.current.date(byAdding: .day, value: 1, to: row.day)!.addingTimeInterval(
                                 -1)
-                            return RateCard.lookup(model, prompt: 0, at: row.day) != rate
-                                || RateCard.lookup(model, prompt: 0, at: end) != rate
+                            return RateCard.lookup(model, prompt: 0, at: row.day, catalog: catalog) != rate
+                                || RateCard.lookup(model, prompt: 0, at: end, catalog: catalog) != rate
                         }
                         if timed != nil || !changes {
                             Grid(alignment: .trailing, horizontalSpacing: Layout.medium, verticalSpacing: Layout.small)
@@ -99,12 +105,14 @@ private struct PricingDetails: View {
                                     Text("缓存写")
                                 }.foregroundStyle(Color(.muted))
                                 if let timed {
-                                    priceRow("非高峰", timed.offPeak)
-                                    priceRow("高峰", timed.peak)
+                                    priceRow("非高峰", timed.offPeak, model: model)
+                                    priceRow("高峰", timed.peak, model: model)
                                 } else {
-                                    priceRow("普通", rate)
+                                    priceRow("普通", rate, model: model)
                                     ForEach(tiers.keys.sorted(), id: \.self) { limit in
-                                        if let tier = tiers[limit] { priceRow("超过 \(limit.formatted())", tier) }
+                                        if let tier = tiers[limit] {
+                                            priceRow("超过 \(limit.formatted())", tier, model: model)
+                                        }
                                     }
                                 }
                             }.font(Layout.detail).monospacedDigit()
@@ -117,17 +125,29 @@ private struct PricingDetails: View {
                             } else if !tiers.isEmpty {
                                 Text("单次输入含缓存。超过多个门槛时，整次请求按其中最高一档计价。")
                             }
-                            if rate.hourWrite != rate.write {
-                                Text("缓存写入列为短时单价，1 小时写入为 \(rate.hourWrite.formatted()) 美元 / 百万 Token。")
+                            if !changes, let hour = rate.quotedHour, hour != rate.write {
+                                Text("缓存写入列为短时单价，普通档 1 小时写入为 \(hour.formatted()) 美元 / 百万 Token。")
+                                ForEach(tiers.keys.sorted(), id: \.self) { limit in
+                                    if let longer = tiers[limit]?.quotedHour, longer != hour {
+                                        Text("超过 \(limit.formatted()) 时，1 小时写入为 \(longer.formatted()) 美元 / 百万 Token。")
+                                    }
+                                }
+                            }
+                            if p.twelveHourWrites > 0 {
+                                Text("其中 \(p.twelveHourWrites.formatted()) 个 Token 按 12 小时写入价计算。")
+                            }
+                            if p.unknownWrites > 0 {
+                                Text("\(p.unknownWrites.formatted()) 个写入 Token 未记录时长，按短时价估算。")
                             }
                         }.font(Layout.detail).foregroundStyle(Color(.muted))
                     }
                 }
                 Divider()
                 let catalogNote =
-                    RateCard.activeCatalog.map { "动态价目表（含 \($0.entries.count) 个模型）" }
-                    ?? "内置价目表 \(RateCard.builtinRevision)"
-                Text("\(catalogNote) · 按标准 API 费率折算美元。未计订阅费、加速与渠道折扣，实际扣费以账单为准。")
+                    report.hasMatchingRates
+                    ? (catalog == nil ? "内置价目表" : "动态价目表")
+                    : "历史价目表不可用，已隐藏单价"
+                Text("\(catalogNote) · \(report.rateCardRevision) · 按标准 API 费率折算美元。未计订阅费、加速与渠道折扣，实际扣费以账单为准。")
                     .font(Layout.detail).foregroundStyle(Color(.muted))
             }.font(.callout).padding(Layout.large)
         }
@@ -149,13 +169,13 @@ private struct PricingDetails: View {
         }
     }
 
-    private func priceRow(_ title: String, _ card: RateCard) -> some View {
+    private func priceRow(_ title: String, _ card: RateCard, model: String) -> some View {
         GridRow {
             Text(title)
             Text(card.input.formatted())
             Text(card.output.formatted())
-            Text(card.read.formatted())
-            Text(card.write.formatted())
+            Text(card.quotedRead?.formatted() ?? "—")
+            Text(card.shortWritePrice(for: model)?.formatted() ?? "—")
         }
     }
 }

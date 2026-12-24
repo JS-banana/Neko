@@ -133,14 +133,21 @@ extension UsageTests {
         let rebuilt = try await UsageIndex(home: home, folder: home.appending(path: "cold")).refresh()
         #expect(latest.days == rebuilt.days)
         #expect(latest.sources == rebuilt.sources)
+        let catalog = try comparisonCatalog()
+        let repriced = try await measure("reprice") { try await index.reprice(latest, using: catalog) }
+        #expect(repriced.scannedAt == latest.scannedAt && repriced.days == latest.days)
     }
 
     // Run this case in isolation for process-wide CPU and peak RSS measurements.
     private func measure(_ index: UsageIndex, _ label: String, changes: UsageChanges? = nil) async throws -> Snapshot {
+        try await measure(label) { try await index.refresh(changes: changes) { _, _, _ in } }
+    }
+
+    private func measure(_ label: String, operation: () async throws -> Snapshot) async throws -> Snapshot {
         var before = rusage(), after = rusage()
         try #require(getrusage(RUSAGE_SELF, &before) == 0)
         let start = ProcessInfo.processInfo.systemUptime
-        let result = try await index.refresh(changes: changes) { _, _, _ in }
+        let result = try await operation()
         let elapsed = ProcessInfo.processInfo.systemUptime - start
         try #require(getrusage(RUSAGE_SELF, &after) == 0)
         func cpu(_ value: rusage) -> Double {
@@ -345,7 +352,7 @@ extension UsageTests {
         _ = try await index.refresh()
         let routes = UsageLocations(home: home, folder: folder)
         var edits = UsageChanges()
-        routes.record(folder.appending(path: "usage-v4.sqlite-wal").path, flags: 0, in: &edits)
+        routes.record(folder.appending(path: UsageStore.filename + "-wal").path, flags: 0, in: &edits)
         routes.record(home.appending(path: ".local/share/opencode/opencode.db-shm").path, flags: 0, in: &edits)
         #expect(edits.isEmpty)
         let file = try log(

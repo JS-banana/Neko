@@ -62,10 +62,20 @@ extension UsageTests {
         try log(data, in: home, path: root + "chats/subdir/session-ignore.jsonl")
         try FileManager.default.createSymbolicLink(
             at: file.deletingLastPathComponent().appending(path: "session-link.jsonl"), withDestinationURL: file)
-        let result = try await UsageIndex(home: home, folder: home.appending(path: "index")).refresh()
+        let folder = home.appending(path: "index")
+        let index = UsageIndex(home: home, folder: folder)
+        let result = try await index.refresh()
         #expect(result.sources[.gemini]?.files == 1 && !result.incomplete)
         #expect(result.days.totalUsage.tokens == Tokens(input: 7, output: 20, read: 5))
         #expect(result.days.totalUsage.unpriced == 1 && result.days.totalUsage.aggregates == 1)
+        let catalog = try comparisonCatalog()
+        let repriced = try await index.reprice(result, using: catalog)
+        #expect(repriced.days == result.days)
+        let report = Report(
+            days: repriced.days, period: .all, agent: nil, focus: nil, now: RateCard.geminiFlashChange,
+            rateCardRevision: repriced.rateCardRevision, catalog: catalog)
+        #expect(report.csv.contains(",32,,1,0,1,"))
+        try saveReplay("session-stats", file: file, index: folder)
     }
 
     @Test func geminiCLISeparatesProjectsAndRejectsOverlappingTotals() async throws {
@@ -267,6 +277,9 @@ extension UsageTests {
         #expect(snap.days.totalUsage.requests == 3)
         #expect(snap.days.totalUsage.failures == 1)
         #expect(snap.days.totalUsage.unpriced == 0)
+        // 42 uncached (including 10 writes), 125 hits and 33 generated tokens.
+        #expect(abs(snap.days.totalUsage.cost - 0.0002365) < 1e-12)
+        #expect(abs(snap.days.totalUsage.pricing.cacheCost - 0.0000465) < 1e-12)
         try db.execute("UPDATE model_usage SET computed_total_tokens=0 WHERE id='a'")
         let again = try await UsageIndex(home: home, folder: home.appending(path: "idx")).refresh()
         #expect(again.days == snap.days)
@@ -356,6 +369,8 @@ extension UsageTests {
         #expect(first.days.totalUsage.requests == 2)
         #expect(first.days.totalUsage.tokens == Tokens(input: 100, output: 4))
         #expect(abs(first.days.totalUsage.cost - 0.32) < 1e-12)
+        try saveReplay("cursor", file: file, index: folder)
+        #expect(try await index.importCursor(file) == 2)
         #expect(try await index.importCursor(file) == 2)
         let reversed = #"{"usageEventsDisplay":[\#(rows.reversed().joined(separator: ","))]}"#
         try reversed.write(to: file, atomically: true, encoding: .utf8)
