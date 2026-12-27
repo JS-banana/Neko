@@ -14,6 +14,7 @@ struct MenuPanel: View {
     @State private var hoveringTitle = false
     let maxHeight: CGFloat
     let show: (Page) -> Void
+    let shareToday: () -> Void
     @State private var contentHeight: CGFloat?
     @State private var todayExpanded = true
     @State private var scrollEdge = ScrollEdge()
@@ -177,6 +178,20 @@ struct MenuPanel: View {
                     .buttonStyle(PressFeedback(corner: 6, hover: false))
                     .padding(.leading, -Layout.small)
                     .help("查看今天的用量")
+                    if !items.isEmpty || app.todayReady {
+                        Button {
+                            shareToday()
+                        } label: {
+                            ShareReceiptGlyph()
+                                .foregroundStyle(Color(.muted))
+                                .frame(width: Layout.section, height: Layout.section)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressFeedback(corner: 6, hover: false))
+                        .disabled(!app.canShare)
+                        .help("分享今天全部客户端的用量小票")
+                        .accessibilityLabel("分享今日用量小票")
+                    }
                     PanelDisclosure(title: "今天", expanded: $todayExpanded)
                 }
                 if !items.isEmpty || app.todayReady {

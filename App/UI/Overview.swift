@@ -52,6 +52,18 @@ struct Overview: View {
                     clientFilter
                     Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.rawValue) }
                         .frame(width: Layout.selectorWidth)
+                    Button {
+                        app.openShare()
+                    } label: {
+                        ShareReceiptGlyph()
+                            .foregroundStyle(.primary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressFeedback())
+                    .disabled(!app.canShare)
+                    .help("分享当前用量小票  ⇧⌘S")
+                    .accessibilityLabel("分享当前用量小票")
                 }
                 HStack(spacing: Layout.section) {
                     VStack(alignment: .leading, spacing: Layout.small) {

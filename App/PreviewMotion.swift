@@ -162,6 +162,61 @@
     }
 
     extension AppPreviews {
+        private static func recordShare(_ model: AppModel, window: NSWindow, directory: URL, mode: String) async throws
+        {
+            let before = model.selection
+            defer {
+                model.sharePrintRequest = nil
+                model.shareStudioRequest = nil
+                model.selection = before
+                model.sharePreferences.hideCost = false
+                model.sharePreferences.hideModels = false
+                model.sharePreferences.preset = .coralSunset
+            }
+            model.page = .overview
+            model.selection = UsageSelection()
+            model.selection.selectPeriod(.week)
+            model.selection.metric = .cost
+            model.sharePreferences.preset = .seafoamTeal
+            let reduced = Layout.previewReducedMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            try await Task.sleep(for: .milliseconds(500))
+            try await PreviewRecorder().record(window: window, to: directory.appending(path: "share-\(mode).mp4")) {
+                try await Task.sleep(for: .milliseconds(480))
+                model.openShare()
+                if reduced {
+                    guard model.sharePrintRequest == nil else { throw CocoaError(.coderInvalidValue) }
+                } else {
+                    try await Task.sleep(for: .milliseconds(2850))
+                    guard let print = model.sharePrintRequest, print.phase == .hanging else {
+                        throw CocoaError(.coderInvalidValue)
+                    }
+                    print.phase = .tearing
+                }
+                try await Task.sleep(for: .milliseconds(1400))
+                guard let session = model.shareStudioRequest, session.card != nil, window.attachedSheet != nil else {
+                    throw CocoaError(.coderInvalidValue)
+                }
+                session.preset = .nekoIndigo
+                try await Task.sleep(for: .milliseconds(750))
+                session.options.hideCost = true
+                try await Task.sleep(for: .milliseconds(850))
+                session.options.hideModels = true
+                try await Task.sleep(for: .milliseconds(780))
+                session.preset = .obsidianInk
+                try await Task.sleep(for: .milliseconds(850))
+                session.zoomed = true
+                try await Task.sleep(for: .milliseconds(1350))
+                session.zoomed = false
+                try await Task.sleep(for: .milliseconds(700))
+                session.copyImage(to: pasteboard)
+                guard session.copied else { throw CocoaError(.fileWriteUnknown) }
+                try await Task.sleep(for: .milliseconds(1950))
+                guard !session.copied, model.selection.metric == .cost else { throw CocoaError(.coderInvalidValue) }
+            }
+        }
+
         static func recordMotion(_ delegate: AppDelegate, window: NSWindow, directory: URL, mode: String) async throws {
             let model = delegate.model
             let start = ContinuousClock.now
@@ -187,6 +242,8 @@
             }
             model.preferences = preferences
             model.snapshot = full
+            try await recordShare(model, window: window, directory: directory, mode: mode)
+            try await pause(500, "closed receipt")
             model.page = .limits
             model.selectedAccount = "codex"
             let source = model.snapshot.quotas[0]

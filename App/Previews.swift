@@ -26,19 +26,18 @@
                     balances: [.init(currency: "CNY", total: 128, toppedUp: 108, granted: 20)],
                     observed: now.addingTimeInterval(-600)))
             model.accounts.display["codex"].queryApproved = true
-            // Leave the same fixture open for keyboard, mouse and accessibility checks.
-            if path == "interactive" { return }
-            guard directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
+            guard path == "interactive" || directory.path.hasPrefix(temporary.path + "/") else { exit(64) }
             await settle()
             guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "main" }) ?? NSApp.mainWindow,
                 let content = window.contentView?.superview
             else { exit(65) }
-            // Keep the preview out of Stage Manager's thumbnail strip during capture.
+            // Keep interactive previews accessible to pointer input in Stage Manager too.
             window.collectionBehavior.subtract([.primary, .auxiliary])
             window.collectionBehavior.insert(.canJoinAllApplications)
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
             NSApp.activate()
+            if path == "interactive" { return }
             if let mode = ProcessInfo.processInfo.environment["NEKO_MEASURE"] {
                 do { try await measure(delegate, window: window, mode: mode) } catch {
                     print("Measurement failed: \(error.localizedDescription)"); exit(67)
@@ -155,6 +154,8 @@
                 model.selection.selectPeriod(.all)
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "all-\(theme).png"))
+                await sharePreviews(model, window: window, content: content, directory: directory, theme: theme)
+                model.selection = UsageSelection()
                 window.setContentSize(minimum)
                 let start = Calendar.current.date(byAdding: .day, value: -43, to: model.report.today)!
                 let end = Calendar.current.date(byAdding: .day, value: 10, to: start)!
@@ -162,8 +163,18 @@
                 await settle()
                 guard model.report.selection == start...end, !model.report.rows.isEmpty else { exit(68) }
                 await capture(content, window: window, at: directory.appending(path: "custom-dates-\(theme).png"))
-                model.selection.selectPeriod(.today)
-                model.selection.metric = .tokens
+                model.selection.client = .agy
+                model.sharePreferences.skipPrintAnimation = true
+                model.openShare()
+                await settle()
+                guard window.attachedSheet != nil,
+                    window.frame.size == minimum, model.shareStudioRequest?.source.report.selection == start...end
+                else { exit(68) }
+                await capture(content, window: window, at: directory.appending(path: "share-narrow-\(theme).png"))
+                model.shareStudioRequest = nil
+                model.sharePreferences.skipPrintAnimation = false
+                model.selection = UsageSelection()
+                await settle()
                 model.snapshot.sources[.agy]?.failed = 2
                 await settle()
                 await capture(content, window: window, at: directory.appending(path: "narrow-scan-issue-\(theme).png"))
@@ -402,12 +413,109 @@
             delegate.togglePopover()
             await settle()
             guard delegate.popover.isShown && model.popoverVisible else { exit(68) }
+            model.selection.selectPeriod(.yesterday)
+            model.selection.client = .codex
+            model.selection.metric = .cost
+            model.sharePreferences.skipPrintAnimation = true
+            delegate.shareToday()
+            await settle()
+            guard let reopened = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue == "main" }),
+                !delegate.popover.isShown, NSApp.activationPolicy() == .regular,
+                let session = model.shareStudioRequest, session.source.selection.period == .today,
+                session.source.selection.client == nil, session.source.report.total == model.todayRows.totalUsage,
+                model.selection.client == .codex, model.selection.period == .yesterday, model.selection.metric == .cost,
+                reopened.attachedSheet != nil
+            else { exit(68) }
+            print("Menu receipt opened from accessory mode. Dashboard selection preserved.")
+            model.shareStudioRequest = nil
+            await settle()
             delegate.show(.limits)
             await settle()
-            let visible = NSApp.windows.contains { $0.isVisible && $0.identifier?.rawValue == "main" }
-            print("Dashboard reopened: \(visible), regular: \(NSApp.activationPolicy() == .regular)")
-            guard visible && !delegate.popover.isShown && NSApp.activationPolicy() == .regular else { exit(68) }
+            guard model.page == .limits && reopened.isVisible else { exit(68) }
             NSApp.terminate(nil)
+        }
+
+        private static func sharePreviews(
+            _ model: AppModel, window: NSWindow, content: NSView, directory: URL, theme: String
+        ) async {
+            let dark = theme == "dark"
+            model.selection.client = nil
+            model.selection.selectPeriod(dark ? .today : .week)
+            model.selection.metric = .cost
+            let preferences = model.sharePreferences
+            preferences.preset = dark ? .obsidianInk : .seafoamTeal
+            preferences.hideCost = dark
+            preferences.hideModels = dark
+            preferences.skipPrintAnimation = false
+            // After the preceding popover closes, a background sheet shows grey switches
+            // even when both privacy settings are on. Capture the actual active window.
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            await settle()
+            model.openShare()
+            if let session = model.sharePrintRequest {
+                session.phase = .hanging
+                await settle()
+                await capture(content, window: window, at: directory.appending(path: "share-print-\(theme).png"))
+                model.presentReceipt(session)
+            }
+            await settle()
+            guard let session = model.shareStudioRequest, let sheet = window.attachedSheet,
+                let rendered = session.card?.rendered
+            else { exit(68) }
+            if !sheet.isKeyWindow {
+                sheet.makeKey()
+                await settle()
+            }
+            await capture(content, window: window, at: directory.appending(path: "share-studio-\(theme).png"))
+            do {
+                try rendered.pngData.write(
+                    to: directory.appending(path: dark ? "share-card-today-privacy.png" : "share-card-week-teal.png"))
+            } catch { exit(66) }
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            session.copyImage(to: pasteboard)
+            guard session.copied, pasteboard.data(forType: .png) == rendered.pngData,
+                pasteboard.data(forType: .tiff) != nil, pasteboard.string(forType: .string) == nil
+            else { exit(68) }
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "share-copied-\(theme).png"))
+            session.copyText(to: pasteboard)
+            guard pasteboard.string(forType: .string) == session.receipt.plainTextSummary() else { exit(68) }
+            session.clearFeedback()
+            let original = model.snapshot
+            model.snapshot.days = []
+            model.snapshot.scannedAt = .now
+            await settle()
+            guard session.source.hasUpdate(model.snapshot), session.card?.rendered.pngData == rendered.pngData
+            else { exit(68) }
+            model.snapshot = original
+            session.zoomed = true
+            await settle()
+            await capture(content, window: window, at: directory.appending(path: "share-zoom-\(theme).png"))
+            model.shareStudioRequest = nil
+            await settle()
+            preferences.hideCost = false
+            preferences.hideModels = false
+            preferences.preset = .coralSunset
+            if !dark {
+                let cards: [(String, Period, Metric, ShareBackdropPreset)] = [
+                    ("today-cost", .today, .cost, .coralSunset),
+                    ("today-tokens", .today, .tokens, .nekoIndigo),
+                    ("month", .month, .cost, .midnightCat),
+                    ("all", .all, .tokens, .sageLeaf),
+                ]
+                for (name, period, metric, preset) in cards {
+                    var selection = UsageSelection()
+                    selection.selectPeriod(period)
+                    let source = ShareSource(snapshot: model.snapshot, selection: selection, now: model.now)
+                    let receipt = ShareReceipt(source: source, options: ShareOptions(metric: metric))
+                    do {
+                        let card = try ShareCardRenderer.render(receipt: receipt, preset: preset)
+                        try card.pngData.write(to: directory.appending(path: "share-card-\(name).png"))
+                    } catch { exit(66) }
+                }
+            }
         }
 
         private static func settle() async {

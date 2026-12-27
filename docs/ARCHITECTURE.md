@@ -9,9 +9,17 @@
 | 追加、轮转后漏记或重复 | [发现](../Core/Index/SourceFile.swift) → [监听](../Core/Index/UsageWatcher.swift) → [索引](../Core/Index/UsageIndex.swift) → [入库](../Core/Index/UsageStore.swift) | [增量与轮转](../Tests/SmartRefreshTests.swift)、[跨日与重算](../Tests/UsageRegressionTests.swift) |
 | 客户端计数或金额不符 | [来源与口径](SOURCES.md#用量来源)、[计量](../Core/Usage.swift)、[动态价目表](../Core/PricingCatalog.swift)、[费率](../Core/RateCard.swift)和[生成表](../Core/StandardRates.swift) | [来源](../Tests/AgentSourceTests.swift)、[用量](../Tests/UsageTests.swift)、[价目同步](../Tests/PricingCatalogTests.swift)、[公开价格](../Tests/OfficialPricingTests.swift) |
 | 日期、下钻、导出不符 | [总览](../App/UI/Dashboard.swift) → [选择与返回](../Core/UsageSelection.swift) → [汇总与 CSV](../Core/Report.swift) | [筛选](../Tests/SelectionTests.swift)、[汇总](../Tests/ReportTests.swift) |
+| 分享范围、隐私、图片或文字不符 | [入口](../App/NekoApp.swift) → [小票数据](../Core/ShareReceipt.swift) → [分享面板](../App/Share/ShareStudioView.swift) → [导出](../App/Share/ShareExport.swift) | [小票测试](../Tests/ShareReceiptTests.swift)、[合成预览](../App/Previews.swift) |
 | 发现、授权、额度过期 | [连接入口](../App/UI/ConnectService.swift)、[查询调度](../Core/Limits/Accounts.swift)、[身份与展示](../Core/Limits/Connection.swift) | [授权](../Tests/ConnectionTests.swift)、[Codex](../Tests/CodexAccountTests.swift)、[快照与钥匙串](../Tests/QuotaTests.swift) |
 | 菜单缺项、读数中断 | [采样需求](../Core/MonitorPreferences.swift)、[监控](../Core/SystemMonitor.swift)、[状态项](../App/Platform/StatusArtwork.swift)、[弹层](../App/UI/MenuPanel.swift) | [采样与布局](../Tests/MonitorTests.swift)、[计数器](../Tests/SystemCounterTests.swift) |
 | 升级或迁移 | [旧数据](../Core/LegacyMigration.swift)、[宿主](../Core/MacUpdates.swift)、[助手](../MacUpdater/main.m)、[发布流程](UPDATES.md) | [迁移](../Tests/MigrationTests.swift)、[更新](../Tests/UpdateTests.swift)、[分发](../scripts/test_updates.py) |
+
+## 分享小票
+
+- 总览小票按钮、工具栏和 ⇧⌘S 使用相同的日期、下钻日、客户端和主指标。菜单栏「今天」只取当天全部客户端，不改变总览的筛选或返回路径。打开时固定报表、时区、价格版本和出具时间，打印、撕票和编辑沿用同一份数据。分享不触发扫描、联网或额度查询。
+- [分享会话](../App/Share/ShareSession.swift)只在本次切换主指标。背景、隐藏费用、隐藏模型明细和跳过打印动画保存为本机偏好，无需迁移索引。隐藏费用时强制用 Token，隐私设置同时约束预览、导出、文字和辅助功能。缺价与免费分开表示。新扫描或价格版本可用时，点击「重新生成」才替换旧报表。
+- [打印动画](../App/Share/SharePrintOverlay.swift)支持空格跳过、回车或下拉撕票、Esc 取消，减少动态效果时直接打开面板。点按预览放大，右键可重播或复制摘要。图片与文字分别用 ⌘C 和 ⇧⌘C，⌘S 保存 PNG。[图片](../App/Share/ShareCardView.swift)与[背景](../App/Share/SharePalette.swift)合成后，保存、拖放和系统分享共用本次渲染结果。每次文件传输使用独立临时目录，启动和下一次传输时清理超过一天的残留。
+- 用合成数据验证单日下钻、跨日、部分缺价、刷新与隐私切换。对照最小窗口、浅深色、正常与减少动态效果，实测打印中断、缩放、复制、保存、系统分享菜单和取消，不向第三方发送测试数据。
 
 ## 菜单栏与额度
 
@@ -67,6 +75,7 @@ Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `C
 | --- | --- |
 | 离线回归 | `make test-pricing` 校验生成表和维护脚本。`make test` 默认跳过钥匙串和上游价格。首次解析依赖可能联网。临时钥匙串用 `TEST_RUNNER_NEKO_TEST_KEYCHAIN=1 make test` |
 | 界面 | `make previews`、`make motion` 用合成数据，输出目录见末行。查浅深色、最小窗口、切号、中断与返回，核对减少动态效果。系统已启用时两轮都可能减少动效 |
+| 小票 | 检查 `share-*.png`、`share-standard.mp4` 和 `share-reduced.mp4`。自动回放用独立剪贴板。交互预览时同时设 `NEKO_TEST_PASTEBOARD=1` 可隔离复制小票的快捷键和按钮，不改动通用剪贴板。普通启动忽略此变量 |
 | 实机 | `view-`、`artwork-` 回放不能证明系统合成效果。运行 `make debug` 后用 `NEKO_PREVIEWS=interactive .build/DerivedData/Build/Products/Debug/Neko.app/Contents/MacOS/Neko` 保持合成数据窗口打开。确认进程仍在运行再操作，退出后不要通过应用名自动重启。检查菜单栏实际可见性、键鼠、焦点、辅助功能、导入与导出。首次缺失、短时漏采、换网、离线、真实零值要分开验证 |
 | 采样 | `make measure` 用真实整机计数器，关闭用量扫描和额度查询。用同轮 `bar` 减 `off` 记录进程 CPU 和内存增量，注明架构、时长。`NEKO_MEASURE=quick` 用实际菜单栏空间核对状态切换和收起时的采样，并在进程内模拟锁屏、睡眠、唤醒、解锁及用户切换，`NEKO_MEASURE=resident` 跑一小时。实际休眠与换网另测 |
 | 分发 | `make check DIST=dist/candidate` 用未占用的目录，含格式、离线测试、通用包、DMG/ZIP 对照、清单和验签。不会发布，依赖未缓存时可能联网 |

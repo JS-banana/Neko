@@ -12,6 +12,7 @@ struct SettingsPage: View {
     var body: some View {
         @Bindable var app = app
         @Bindable var updates = app.updates
+        @Bindable var sharing = app.sharePreferences
         let activeConnections = app.connections.filter { !$0.paused }
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.inset) {
@@ -131,6 +132,14 @@ struct SettingsPage: View {
                         app.selectedAccount = nil
                         app.page = .limits
                     }
+                }
+                group("分享小票") {
+                    HStack {
+                        ShareReceiptGlyph().frame(width: Layout.symbol).foregroundStyle(Color(.muted))
+                        SwitchRow("跳过打印动画", isOn: $sharing.skipPrintAnimation)
+                    }
+                    .frame(minHeight: 46)
+                    .help("直接打开分享面板。开启系统减少动态效果时始终跳过动画。")
                 }
                 group("软件更新") {
                     HStack(spacing: Layout.medium) {

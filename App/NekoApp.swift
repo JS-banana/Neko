@@ -98,12 +98,31 @@ struct NekoApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("设置…") { delegate.show(.settings) }.keyboardShortcut(",")
             }
+            CommandGroup(after: .pasteboard) {
+                if let session = delegate.model.shareStudioRequest {
+                    Button("复制文字摘要") { session.copyText() }
+                        .keyboardShortcut("c", modifiers: [.command, .shift])
+                }
+            }
             CommandGroup(after: .toolbar) {
+                Button("分享小票…") {
+                    delegate.show(.overview)
+                    delegate.model.openShare()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!delegate.model.canShare)
+                Button("导出 CSV…") {
+                    delegate.show(.overview)
+                    delegate.model.csvExportRequested = true
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(!delegate.model.canExportCSV)
+                Divider()
                 Button(delegate.model.refreshTitle) {
                     delegate.model.refreshPage()
                 }
                 .keyboardShortcut("r")
-                .disabled(delegate.model.isRefreshing)
+                .disabled(delegate.model.isRefreshing || delegate.model.sharing)
                 Button("菜单栏概览") { delegate.togglePopover() }.keyboardShortcut("m", modifiers: [.command, .shift])
                 Divider()
                 ForEach(Page.main) { page in
@@ -147,6 +166,39 @@ final class AppModel {
     var showSystemSettings = false
     var showUsageSources = false
     var compactedBySystem = false
+    let sharePreferences = SharePreferences()
+    var sharePrintRequest: ShareSession?
+    var shareStudioRequest: ShareSession?
+    var shareSuccessToken = 0
+    var csvExportRequested = false
+    var sharing: Bool { sharePrintRequest != nil || shareStudioRequest != nil }
+    var canUseReport: Bool { snapshot.scannedAt != nil && !isScanning && scanError == nil }
+    var canShare: Bool {
+        canUseReport && !sharing && !showSystemSettings && !showUsageSources && !connecting && !csvExportRequested
+    }
+    var canExportCSV: Bool { canShare && !report.rows.isEmpty }
+
+    func openShare(todayFromMenu: Bool = false) {
+        guard canShare else { return }
+        page = .overview
+        let source = ShareSource(snapshot: snapshot, selection: todayFromMenu ? UsageSelection() : selection, now: .now)
+        let session = ShareSession(source: source, preferences: sharePreferences) { [weak self] in
+            self?.shareSuccessToken += 1
+        }
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Layout.previewReducedMotion
+        if reduced || sharePreferences.skipPrintAnimation {
+            shareStudioRequest = session
+        } else {
+            sharePrintRequest = session
+        }
+    }
+
+    func presentReceipt(_ session: ShareSession) {
+        guard page == .overview, sharePrintRequest === session else { return }
+        sharePrintRequest = nil
+        shareStudioRequest = session
+    }
+
     var todayRows: [DailyUsage] {
         let calendar = Calendar.current
         return snapshot.days.filter { calendar.isDate($0.day, inSameDayAs: now) }
@@ -680,6 +732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var artwork: StatusArtwork?
     private let cat = CatAnimator()
     private var lastRefreshToken = 0
+    private var lastShareSuccessToken = 0
     private var loading = false
     private var systemAsleep = false
     private var screenAsleep = false
@@ -762,6 +815,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 return
             }
         #endif
+        if !Launcher.preview {
+            ShareTempFiles.cleanupDefaultStaleTransfers()
+        }
         model.start()
     }
 
@@ -830,6 +886,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         pendingShow = nil
         openingWindow = false
         model.windowVisible = false
+        model.sharePrintRequest = nil
+        model.shareStudioRequest = nil
         if !model.preferences.showInDock { NSApp.setActivationPolicy(.accessory) }
     }
 
@@ -880,7 +938,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 model.page, model.popoverVisible,
                 loading: model.waitingForMenuData,
                 alert: model.menuAlertActive,
-                refreshToken: model.manualRefreshToken
+                refreshToken: model.manualRefreshToken,
+                shareToken: model.shareSuccessToken
             )
         } onChange: { [weak self] in
             Task { @MainActor in self?.observeDisplay() }
@@ -895,6 +954,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         if state.refreshToken != lastRefreshToken {
             lastRefreshToken = state.refreshToken
+            cat.refreshSucceeded()
+        }
+        if state.shareToken != lastShareSuccessToken {
+            lastShareSuccessToken = state.shareToken
             cat.refreshSucceeded()
         }
         let policy: NSApplication.ActivationPolicy =
@@ -983,14 +1046,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             model.refresh()
         }
         let height = button.window?.screen?.visibleFrame.height ?? 760
-        let content = MenuPanel(maxHeight: min(850, height - 36)) { [weak self] page in
-            self?.show(page)
-        }
+        let content = MenuPanel(
+            maxHeight: min(850, height - 36),
+            show: { [weak self] page in
+                self?.show(page)
+            },
+            shareToday: { [weak self] in self?.shareToday() }
+        )
         let host = NSHostingController(rootView: content.environment(model))
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         host.view.window?.makeKey()
+    }
+
+    func shareToday() {
+        guard model.canShare else { return }
+        show(.overview)
+        model.openShare(todayFromMenu: true)
     }
 
     func show(_ page: Page) {
@@ -1047,6 +1120,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
+        #if DEBUG
+            ShareClipboard.testBoard?.releaseGlobally()
+        #endif
         cat.stop()
         pendingLayout?.cancel()
         pendingShow?.cancel()
