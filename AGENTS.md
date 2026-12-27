@@ -9,6 +9,7 @@
 | Gemini CLI | [本地解析助手](docs/ARCHITECTURE.md#gemini-cli-本地解析助手)。仅用锁定的 tokens-core 单文件解析器，核对应用和测试包内的助手。Rust 格式检查见[构建环境](CONTRIBUTING.md#local-setup) |
 | 账户、额度 | [授权与周期](docs/SOURCES.md#账户及周期)。Codex、agy 主动查询须在额度页确认；单次查询不授权后台刷新 |
 | 界面、采样 | [验证范围](docs/ARCHITECTURE.md#构建与复核)。界面跑 `make previews`、`make motion`，用开发版的 `NEKO_PREVIEWS=interactive` 合成数据模式实测交互与辅助功能；采样跑 `make measure` |
+| 分享小票 | [分享范围与导出](docs/ARCHITECTURE.md#分享小票) · [统计口径](docs/SOURCES.md#读懂总览和导出)。核对下钻、菜单栏今天、冻结报表、隐私和缺价。合成预览可加 `NEKO_TEST_PASTEBOARD=1` 隔离小票复制 |
 | 存储、迁移 | [身份与回退](docs/ARCHITECTURE.md#身份存储与回退)。v5 索引独立，保留旧索引、导入与快照 |
 | 打包、签名、发布 | [发布与恢复](docs/UPDATES.md)。公开版本看 [Latest](https://github.com/JS-banana/Neko/releases/latest)，不从源码或草稿推断 |
 

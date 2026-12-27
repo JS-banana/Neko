@@ -111,6 +111,23 @@ struct Dashboard: View {
             .reveal(on: app.page, reduced: reduceMotion)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(.canvas))
+            .allowsHitTesting(app.sharePrintRequest == nil)
+            .accessibilityHidden(app.sharePrintRequest != nil)
+            .overlay {
+                if app.page == .overview, let session = app.sharePrintRequest {
+                    SharePrintOverlay(
+                        session: session,
+                        onComplete: {
+                            // Let the sheet take over dimming without flashing the dashboard.
+                            let fade = session.phase == .tearing && !reduceMotion
+                            withAnimation(fade ? Layout.expand : nil) { app.presentReceipt(session) }
+                        },
+                        onDismiss: { app.sharePrintRequest = nil }
+                    )
+                    .id(session.id)
+                    .transition(.opacity)
+                }
+            }
             .safeAreaInset(edge: .top) {
                 if let warning = app.migrationWarning {
                     Label(warning, systemImage: "info.circle").padding(Layout.medium)
@@ -129,19 +146,15 @@ struct Dashboard: View {
                         ToolbarItem(placement: .navigation) {
                             Button(backTitle, systemImage: "chevron.backward") { app.selection.back() }
                                 .labelStyle(.titleAndIcon)
+                                .disabled(app.sharing)
                                 .keyboardShortcut("[")
                                 .help(backTitle + "  ⌘[")
                         }
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
-                        Button("导出 CSV", systemImage: "square.and.arrow.up") { export() }
-                            .disabled(
-                                app.isScanning || app.scanError != nil || app.snapshot.scannedAt == nil
-                                    || app.report.rows.isEmpty
-                            )
-                            .keyboardShortcut("e", modifiers: [.command, .shift])
-                            .help("导出当前范围的 CSV  ⇧⌘E")
+                        shareAndExportMenu
                         ScanButton(toolbar: true)
+                            .disabled(app.sharePrintRequest != nil)
                     }
                 } else if app.page == .system {
                     ToolbarItem(placement: .primaryAction) {
@@ -159,8 +172,19 @@ struct Dashboard: View {
         }
         .scrollIndicators(.never)
         .onAppear { app.openWindow = openWindow }
+        .onChange(of: app.page) { _, next in
+            if next != .overview { app.sharePrintRequest = nil }
+        }
+        .onChange(of: app.csvExportRequested, initial: true) { _, requested in
+            guard requested else { return }
+            app.csvExportRequested = false
+            if app.page == .overview && app.canExportCSV { export() }
+        }
         .sheet(isPresented: Bindable(app).showSystemSettings) { MonitorSettings().environment(app) }
         .sheet(isPresented: Bindable(app).showUsageSources) { UsageSources().environment(app) }
+        .sheet(item: Bindable(app).shareStudioRequest) { session in
+            ShareStudioView(session: session).environment(app)
+        }
         .alert("导出失败", isPresented: $exportFailed) {
             Button("好", role: .cancel) {}
         } message: {
@@ -276,6 +300,19 @@ struct Dashboard: View {
                 Button("查看数据来源") { app.showUsageSources = true }
             }
         }
+    }
+
+    private var shareAndExportMenu: some View {
+        Menu {
+            Button("分享小票…") { app.openShare() }
+                .disabled(!app.canShare)
+            Button("导出 CSV…") { export() }
+                .disabled(!app.canExportCSV)
+        } label: {
+            Label("分享与导出", systemImage: "square.and.arrow.up")
+        }
+        .disabled(app.sharing)
+        .help("分享当前用量小票或导出 CSV")
     }
 
     private func export() {

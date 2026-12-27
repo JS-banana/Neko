@@ -102,6 +102,7 @@ extension Agent {
 struct ModelMark: View {
     let model: String
     var size: CGFloat = 14
+    var ink = Color(.muted)
 
     // The same client can use several model families, including routed models.
     private var logo: ImageResource? {
@@ -132,7 +133,7 @@ struct ModelMark: View {
             }
         }
         .frame(width: size, height: size)
-        .foregroundStyle(Color(.muted)).accessibilityHidden(true)
+        .foregroundStyle(ink).accessibilityHidden(true)
     }
 }
 
@@ -291,6 +292,7 @@ struct Segments<Value: Hashable, Label: View>: View {
     let values: [Value]
     @Binding var selection: Value
     var height: CGFloat = 27
+    var disabledValue: Value? = nil
     @ViewBuilder var label: (Value) -> Label
     @Environment(\.nekoReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
@@ -322,6 +324,7 @@ struct Segments<Value: Hashable, Label: View>: View {
                         }
                 }
                 .buttonStyle(PressFeedback(corner: height / 2))
+                .disabled(value == disabledValue)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
