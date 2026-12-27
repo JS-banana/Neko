@@ -8,6 +8,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import plistlib
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -50,6 +51,20 @@ class PackageTests(unittest.TestCase):
         cls.addClassCleanup(cls.distribution.__exit__, None, None, None)
         cls.signer = cls.sdk / "bin/sign_update"
         cls.seed, cls.public = ephemeral_pair()
+        # PR/local builds retain the configured version after an automatic patch.
+        # Replay its actual notes in the offline tests; never override a planned release.
+        version = cls.info["CFBundleShortVersionString"]
+        if not os.environ.get("NEKO_RELEASE_VERSION") and version == u.build_settings()[0]:
+            text = u.CHANGELOG.read_text(encoding="utf-8")
+            configured = u.version_parts(version)
+            for index, heading in enumerate(re.finditer(r"^## (.+)$", text, re.MULTILINE)):
+                current = u.version_parts(heading[1])
+                if index and current == configured:
+                    changelog = patch.object(u, "CHANGELOG")
+                    changelog.start().read_text.return_value = text[heading.start():]
+                    cls.addClassCleanup(changelog.stop)
+                if current[:2] != configured[:2] or current <= configured:
+                    break
 
     def test_shipped_bundle(self):
         self.assertEqual(u.APP, "Neko.app")
@@ -178,6 +193,16 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(saved["assets"], new)
             self.assertEqual([call.args for call in gh.call_args_list],
                              [("api", "-X", "DELETE", f"{r.API}/releases/assets/{i}") for i in (10, 11)])
+
+    def test_configured_release_requires_the_first_changelog_section(self):
+        version = u.build_settings()[0]
+        with patch.object(u, "CHANGELOG") as changelog:
+            entry = f"## {version}\n\n- Configured release.\n"
+            changelog.read_text.return_value = entry
+            self.assertEqual(u.release_notes(version), "- Configured release.")
+            changelog.read_text.return_value = "## 9.9.9\n\n- Newer patch.\n\n" + entry
+            with self.assertRaisesRegex(ValueError, "first CHANGELOG"):
+                u.release_notes(version)
 
     def test_release_version_and_build_advance_independently(self):
         self.assertEqual(r.next_version("0.4.0", "11", "0.3.1", "10"), ("0.4.0", "11"))
