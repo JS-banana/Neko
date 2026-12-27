@@ -400,6 +400,20 @@ struct ShareReceiptTests {
         #expect(incomplete.plainTextSummary().contains("未能完整读取"))
     }
 
+    @Test("Monthly receipt labels identify the year and month in the receipt language")
+    func monthlyLabels() {
+        let today = makeDay(2027, 3, 1)
+        let snapshot = makeSampleSnapshot(today: today)
+        let scope = Period.custom(makeDay(2026, 12, 1)...today)
+        let english = makeReceipt(
+            snapshot: snapshot, scope: scope, now: today, options: ShareOptions(metric: .tokens),
+            locale: Locale(identifier: "en_GB"))
+        let chinese = makeReceipt(snapshot: snapshot, scope: scope, now: today, options: ShareOptions(metric: .tokens))
+        #expect(english.trendBars.map(\.label) == ["Dec 2026", "Jan 2027", "Feb 2027", "Mar 2027"])
+        #expect(chinese.trendBars.map(\.label) == ["26/12", "27/1", "27/2", "27/3"])
+        #expect(english.suggestedFilename == chinese.suggestedFilename)
+    }
+
     @Test("Receipts retain cross-year calendar dates and the original price revision through midnight")
     func crossYearReceipt() {
         let today = makeDay(2027, 1, 1)

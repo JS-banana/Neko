@@ -332,6 +332,8 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         let values = report.points.map(\.usage)
         let peakIndex = values.indices.max { metric.value(values[$0]) < metric.value(values[$1]) }
         let peak = peakIndex.map { metric.value(values[$0]) } ?? 0
+        let monthStyle = Date.FormatStyle(locale: L10n.locale, calendar: calendar, timeZone: calendar.timeZone)
+            .month(.abbreviated).year()
         let bars = values.indices.map { index -> TrendBar in
             let usage = values[index]
             let value = metric.value(usage)
@@ -345,8 +347,14 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
             } else {
                 kind = value == 0 ? .zero : .value
             }
-            let parts = calendar.dateComponents([.year, .month, .day], from: report.points[index].day)
-            let label = report.monthly ? "\(parts.year! % 100)/\(parts.month!)" : "\(parts.month!)/\(parts.day!)"
+            let day = report.points[index].day
+            let label: String
+            if report.monthly && !L10n.isChinese {
+                label = day.formatted(monthStyle)
+            } else {
+                let parts = calendar.dateComponents([.year, .month, .day], from: day)
+                label = report.monthly ? "\(parts.year! % 100)/\(parts.month!)" : "\(parts.month!)/\(parts.day!)"
+            }
             return TrendBar(
                 id: index, label: label, kind: kind, fraction: peak > 0 ? value / peak : 0,
                 isPeak: peak > 0 && index == peakIndex)

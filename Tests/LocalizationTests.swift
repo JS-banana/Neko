@@ -64,12 +64,18 @@ struct LocalizationTests {
             #expect(L10n.formatTokens(850) == "850")
             #expect(L10n.formatTokens(1_700) == "1.7K")
             #expect(L10n.formatTokens(125_000) == "125K")
+            #expect(L10n.formatTokens(999_949) == "999.9K")
+            #expect(L10n.formatTokens(999_950) == "1M")
             #expect(L10n.formatTokens(1_250_000) == "1.25M")
+            #expect(L10n.formatTokens(999_949_999) == "999.9M")
+            #expect(L10n.formatTokens(999_950_000) == "1B")
             #expect(L10n.formatTokens(2_320_000_000) == "2.32B")
         }
         L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
             #expect(L10n.formatTokens(1_700) == "1,700")
             #expect(L10n.formatTokens(125_000) == "12.5万")
+            #expect(L10n.formatTokens(99_999_499) == "9,999.9万")
+            #expect(L10n.formatTokens(99_999_500) == "1亿")
             #expect(L10n.formatTokens(2_320_000_000) == "23.2亿")
         }
     }
@@ -226,6 +232,17 @@ struct LocalizationTests {
             #expect(compatConn.title == "兼容用量接口")
         }
 
+        // Service picker labels have never been auto-saved as API account names.
+        for language in ["en", "zh-Hans"] {
+            L10n.$testLocale.withValue(Locale(identifier: language)) {
+                for name in ["兼容接口", "Compatible API"] {
+                    let api = APIAccount(provider: .compatible, name: name, customURL: "https://example.com/u")
+                    #expect(!api.provider.isDefaultName(name))
+                    #expect(Connection(id: api.id, api: api, options: .init()).title == name)
+                }
+            }
+        }
+
         // An explicit options.alias must not be hidden even if it matches a default provider label.
         L10n.$testLocale.withValue(Locale(identifier: "en")) {
             var opts = AccountOptions()
@@ -335,7 +352,8 @@ struct LocalizationTests {
         #expect(ukEnglish.language.languageCode?.identifier == "en")
         #expect(ukEnglish.region?.identifier == "GB")
         #expect(ukEnglish.firstDayOfWeek == .monday)
-        #expect(sample.formatted(.dateTime.month(.abbreviated).day().locale(ukEnglish)) == "15 Jan")
+        let style = Date.FormatStyle(locale: ukEnglish, timeZone: .gmt).month(.abbreviated).day()
+        #expect(sample.formatted(style) == "15 Jan")
 
         let customMonday = L10n.resolvedLocale(
             isChinese: false, host: Locale(identifier: "zh_Hans_CN@calendar=gregorian;fw=mon"))

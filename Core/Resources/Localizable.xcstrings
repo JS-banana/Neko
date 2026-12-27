@@ -2461,6 +2461,23 @@
         }
       }
     },
+    "停用": {
+      "comment": "Disable the Icon Only menu bar setting, not dismiss the panel",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停用"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn Off"
+          }
+        }
+      }
+    },
     "停止接入该来源，后续扫描不会重新连接。不会退出客户端或删除用量历史。": {
       "localizations": {
         "zh-Hans": {
@@ -11027,7 +11044,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Peak hours are estimated as Mon–Fri 01:00–04:00 and 06:00–10:00 UTC (excluding public holidays)."
+            "value": "Peak hours are estimated as Mon–Fri 01:00–04:00 and 06:00–10:00 UTC (no adjustment for public holidays)."
           }
         }
       }

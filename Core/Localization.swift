@@ -79,28 +79,22 @@ nonisolated enum L10n {
 
     static func formatTokens(_ value: Int, numberLocale: Locale? = nil) -> String {
         let numLocale = numberLocale ?? locale
+        // Large compact values round to tenths. Promote at half a step before the next unit.
+        let divisor: Int
+        let suffix: String
         if isChinese {
             if value < 10_000 { return value.formatted(.number.locale(numLocale)) }
-            let divisor = value >= 100_000_000 ? 100_000_000.0 : 10_000.0
-            let amount = Double(value) / divisor
-            let text = amount.formatted(
-                .number.locale(numLocale).precision(.fractionLength(0...(amount >= 100 ? 1 : 2))))
-            return text + (divisor == 10_000 ? "万" : "亿")
-        }
-        if value < 1_000 { return value.formatted(.number.locale(numLocale)) }
-        let divisor: Double
-        let suffix: String
-        if value >= 1_000_000_000 {
-            divisor = 1_000_000_000.0
-            suffix = "B"
-        } else if value >= 1_000_000 {
-            divisor = 1_000_000.0
-            suffix = "M"
+            (divisor, suffix) = value >= 100_000_000 - 500 ? (100_000_000, "亿") : (10_000, "万")
+        } else if value >= 1_000_000_000 - 50_000 {
+            (divisor, suffix) = (1_000_000_000, "B")
+        } else if value >= 1_000_000 - 50 {
+            (divisor, suffix) = (1_000_000, "M")
+        } else if value >= 1_000 {
+            (divisor, suffix) = (1_000, "K")
         } else {
-            divisor = 1_000.0
-            suffix = "K"
+            return value.formatted(.number.locale(numLocale))
         }
-        let amount = Double(value) / divisor
+        let amount = Double(value) / Double(divisor)
         let text = amount.formatted(.number.locale(numLocale).precision(.fractionLength(0...(amount >= 100 ? 1 : 2))))
         return text + suffix
     }

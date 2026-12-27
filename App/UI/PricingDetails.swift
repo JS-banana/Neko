@@ -128,10 +128,11 @@ private struct PricingDetails: View {
                                 Text("单次输入含缓存。超过多个门槛时，整次请求按其中最高一档计价。")
                             }
                             if !changes, let hour = rate.quotedHour, hour != rate.write {
-                                Text("缓存写入列为短时单价，普通档 1 小时写入为 \(hour.formatted()) 美元 / 百万 Token。")
+                                Text("缓存写入列为短时单价，普通档 1 小时写入为 \(hour.formatted(priceStyle)) 美元 / 百万 Token。")
                                 ForEach(tiers.keys.sorted(), id: \.self) { limit in
                                     if let longer = tiers[limit]?.quotedHour, longer != hour {
-                                        Text("超过 \(limit.formatted()) 时，1 小时写入为 \(longer.formatted()) 美元 / 百万 Token。")
+                                        let threshold = limit.formatted(.number.locale(L10n.locale))
+                                        Text("超过 \(threshold) 时，1 小时写入为 \(longer.formatted(priceStyle)) 美元 / 百万 Token。")
                                     }
                                 }
                             }
@@ -159,8 +160,10 @@ private struct PricingDetails: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    private var priceStyle: FloatingPointFormatStyle<Double> { .number.locale(L10n.locale) }
+
     private func preciseUSD(_ value: Double) -> String {
-        "$" + value.formatted(.number.precision(.fractionLength(2...9)))
+        "$" + value.formatted(priceStyle.precision(.fractionLength(2...9)))
     }
 
     private func item(_ label: String, _ value: String) -> some View {
@@ -174,10 +177,10 @@ private struct PricingDetails: View {
     private func priceRow(_ title: String, _ card: RateCard, model: String) -> some View {
         GridRow {
             Text(title)
-            Text(card.input.formatted())
-            Text(card.output.formatted())
-            Text(card.quotedRead?.formatted() ?? "—")
-            Text(card.shortWritePrice(for: model)?.formatted() ?? "—")
+            Text(card.input.formatted(priceStyle))
+            Text(card.output.formatted(priceStyle))
+            Text(card.quotedRead?.formatted(priceStyle) ?? "—")
+            Text(card.shortWritePrice(for: model)?.formatted(priceStyle) ?? "—")
         }
     }
 }

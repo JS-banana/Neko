@@ -465,7 +465,7 @@ private struct AccountDetail: View {
                             Text("设置中已开启「仅显示图标」")
                                 .font(Layout.detail).foregroundStyle(Color(.muted))
                             Spacer(minLength: 0)
-                            Button("关闭") { app.preferences.iconOnly = false }
+                            Button("停用") { app.preferences.iconOnly = false }
                                 .buttonStyle(.link)
                                 .font(Layout.detail)
                         }
@@ -497,8 +497,8 @@ private struct AccountDetail: View {
                                     HStack(spacing: Layout.small) {
                                         Text(window.displayName)
                                             .font(.body)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.85)
+                                            .lineLimit(2)
+                                            .fixedSize(horizontal: false, vertical: true)
                                         Spacer(minLength: 0)
                                         Toggle(
                                             isOn: Binding(

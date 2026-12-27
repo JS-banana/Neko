@@ -231,7 +231,7 @@ struct TrendCard: View {
 
     private func axisLabel(_ value: Double) -> String {
         if app.selection.metric == .tokens { return Format.tokens(Int(value)) }
-        return "$" + value.formatted(.number.precision(.fractionLength(0...(value < 1 ? 3 : 1))))
+        return "$" + value.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...(value < 1 ? 3 : 1))))
     }
 
     private func isHighlighted(_ index: Int) -> Bool {
