@@ -23,18 +23,31 @@ nonisolated enum L10n {
         language.hasPrefix("zh")
     }
 
-    /// Locale aligned with the app's active localization rather than the host region alone.
+    /// Locale aligned with the app's active localization while keeping compatible host region settings.
     static var locale: Locale {
         #if DEBUG || NEKO_TESTING
             if let testLocale { return testLocale }
         #endif
-        if isChinese { return Locale(identifier: "zh_Hans") }
-        let current = Locale.current
-        if current.language.languageCode?.identifier == "en" { return current }
-        return Locale(identifier: "en_US")
+        return resolvedLocale(isChinese: isChinese, host: .current)
     }
 
-    private static var activeBundle: Bundle {
+    static func resolvedLocale(isChinese: Bool, host: Locale) -> Locale {
+        var components = Locale.Components(locale: host)
+        if isChinese {
+            let probe = Locale(identifier: "zh_Hans_\(host.region?.identifier ?? "CN")")
+            let region = probe.decimalSeparator == "." ? (host.region ?? .chinaMainland) : .chinaMainland
+            components.languageComponents = Locale.Language.Components(
+                languageCode: .chinese, script: .hanSimplified, region: region)
+        } else {
+            let probe = Locale(identifier: "en_\(host.region?.identifier ?? "US")")
+            let region = probe.decimalSeparator == "." ? (host.region ?? .unitedStates) : .unitedStates
+            components.languageComponents = Locale.Language.Components(
+                languageCode: .english, script: nil, region: region)
+        }
+        return Locale(components: components)
+    }
+
+    static var activeBundle: Bundle {
         #if DEBUG || NEKO_TESTING
             if let testLocale {
                 let code = testLocale.identifier.hasPrefix("zh") ? "zh-Hans" : "en"
@@ -96,31 +109,65 @@ nonisolated enum L10n {
         raw == "未知模型" ? text("未知模型") : raw
     }
 
+    static var shortMemoryLabel: String {
+        String(
+            localized: "status.memory.short", defaultValue: "内存",
+            bundle: activeBundle, locale: locale,
+            comment: "Compact 3-letter menu bar memory label")
+    }
+
     static func windowName(_ raw: String) -> String {
-        if isChinese { return raw }
         if let separator = raw.range(of: " · ") {
             let group = String(raw[..<separator.lowerBound])
             let period = String(raw[separator.upperBound...])
-            return "\(group) · \(englishPeriod(period))"
+            return "\(group) · \(localizedPeriod(period))"
         }
-        return englishPeriod(raw)
+        return localizedPeriod(raw)
     }
 
-    private static func englishPeriod(_ raw: String) -> String {
+    private static func localizedPeriod(_ raw: String) -> String {
         switch raw {
-        case "当前周期": return "Current Window"
-        case "5 小时": return "5-hour"
-        case "每周": return "Weekly"
-        case "每月": return "Monthly"
-        case "消费上限": return "Spending Limit"
-        case "Opus 每周": return "Opus Weekly"
-        case "Sonnet 每周": return "Sonnet Weekly"
-        case "OAuth 应用每周": return "OAuth Apps Weekly"
+        case "当前周期":
+            return text("当前周期", comment: "Quota window: current billing or usage period")
+        case "5 小时":
+            return text("5 小时", comment: "Quota window: 5-hour rolling window")
+        case "每周":
+            return text("每周", comment: "Quota window: weekly period")
+        case "每月":
+            return text("每月", comment: "Quota window: monthly period")
+        case "消费上限":
+            return text("消费上限", comment: "Quota window: spending limit")
+        case "Opus 每周":
+            return text("Opus 每周", comment: "Quota window: Claude Opus weekly period")
+        case "Sonnet 每周":
+            return text("Sonnet 每周", comment: "Quota window: Claude Sonnet weekly period")
+        case "OAuth 应用每周":
+            return text("OAuth 应用每周", comment: "Quota window: OAuth apps weekly period")
         default:
-            if raw.hasSuffix(" 秒"), let count = Int(raw.dropLast(2)) { return "\(count)-sec" }
-            if raw.hasSuffix(" 分钟"), let count = Int(raw.dropLast(3)) { return "\(count)-min" }
-            if raw.hasSuffix(" 小时"), let count = Int(raw.dropLast(3)) { return "\(count)-hour" }
-            if raw.hasSuffix(" 天"), let count = Int(raw.dropLast(2)) { return "\(count)-day" }
+            if raw.hasSuffix(" 秒"), let count = Int(raw.dropLast(2)) {
+                return String(
+                    localized: "quota.window.seconds", defaultValue: "\(count) 秒",
+                    bundle: activeBundle, locale: locale,
+                    comment: "Quota window duration in seconds")
+            }
+            if raw.hasSuffix(" 分钟"), let count = Int(raw.dropLast(3)) {
+                return String(
+                    localized: "quota.window.minutes", defaultValue: "\(count) 分钟",
+                    bundle: activeBundle, locale: locale,
+                    comment: "Quota window duration in minutes")
+            }
+            if raw.hasSuffix(" 小时"), let count = Int(raw.dropLast(3)) {
+                return String(
+                    localized: "quota.window.hours", defaultValue: "\(count) 小时",
+                    bundle: activeBundle, locale: locale,
+                    comment: "Quota window duration in hours")
+            }
+            if raw.hasSuffix(" 天"), let count = Int(raw.dropLast(2)) {
+                return String(
+                    localized: "quota.window.days", defaultValue: "\(count) 天",
+                    bundle: activeBundle, locale: locale,
+                    comment: "Quota window duration in days")
+            }
             return raw
         }
     }

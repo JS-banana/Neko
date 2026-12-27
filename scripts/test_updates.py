@@ -88,6 +88,15 @@ class PackageTests(unittest.TestCase):
             actual = helper / "Contents/Frameworks/Sparkle.framework"
             self.assertEqual(u.digest(actual / "Sparkle"), u.digest(original / "Sparkle"))
             self.assertTrue((helper / "Contents/Resources/Sparkle-LICENSE").is_file())
+            helper_info = plistlib.loads((helper / "Contents/Info.plist").read_bytes())
+            self.assertEqual(helper_info.get("CFBundleName"), "Neko Updater")
+            self.assertEqual(helper_info.get("CFBundleDisplayName"), "Neko Updater")
+            for lang, expected_name in [("en", "Neko Updater"), ("zh-Hans", "Neko 更新"), ("zh-Hant", "Neko 更新")]:
+                strings_path = helper / f"Contents/Resources/{lang}.lproj/InfoPlist.strings"
+                self.assertTrue(strings_path.is_file(), f"Missing {strings_path}")
+                parsed = json.loads(u.run("plutil", "-convert", "json", "-o", "-", strings_path).stdout)
+                self.assertEqual(parsed.get("CFBundleName"), expected_name)
+                self.assertEqual(parsed.get("CFBundleDisplayName"), expected_name)
             hashes = set()
             for arch in u.ARCHS:
                 details = u.run("codesign", "-dvvv", "--arch", arch, original).stderr

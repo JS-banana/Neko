@@ -25,6 +25,8 @@ struct LocalizationTests {
             #expect(QuotaError.unauthorized.localizedDescription.contains("API key"))
             #expect(L10n.modelName("未知模型") == "Unknown model")
             #expect(L10n.modelName("gpt-6.3-astra") == "gpt-6.3-astra")
+            #expect(L10n.text("内存") == "Memory")
+            #expect(L10n.shortMemoryLabel == "RAM")
             // Plurals
             #expect(L10n.text("\(1) 天") == "1 day")
             #expect(L10n.text("\(3) 天") == "3 days")
@@ -48,6 +50,8 @@ struct LocalizationTests {
             #expect(Metric.cost.title == "费用")
             #expect(MenuSpacing.compact.title == "紧凑")
             #expect(L10n.modelName("未知模型") == "未知模型")
+            #expect(L10n.text("内存") == "内存")
+            #expect(L10n.shortMemoryLabel == "内存")
             #expect(L10n.list(["Claude Code", "Codex"]) == "Claude Code、Codex")
             #expect(L10n.joinClauses(["CPU 12%", "内存 16 GB"]) == "CPU 12%，内存 16 GB")
         }
@@ -321,5 +325,27 @@ struct LocalizationTests {
         #expect(enTextInZH.contains("Tool / Model (Tokens)"))
         #expect(enTextInZH.contains("1 more model"))
         #expect(enTextInZH.contains("1 more tool"))
+    }
+
+    @Test("resolvedLocale preserves compatible host region and weekday overrides while keeping dot decimals")
+    func resolvedLocalePreservesCompatibleHostPreferences() {
+        let sample = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let ukEnglish = L10n.resolvedLocale(isChinese: false, host: Locale(identifier: "zh_GB"))
+        #expect(ukEnglish.language.languageCode?.identifier == "en")
+        #expect(ukEnglish.region?.identifier == "GB")
+        #expect(ukEnglish.firstDayOfWeek == .monday)
+        #expect(sample.formatted(.dateTime.month(.abbreviated).day().locale(ukEnglish)) == "15 Jan")
+
+        let customMonday = L10n.resolvedLocale(
+            isChinese: false, host: Locale(identifier: "zh_Hans_CN@calendar=gregorian;fw=mon"))
+        #expect(customMonday.firstDayOfWeek == .monday)
+
+        let commaRegion = L10n.resolvedLocale(isChinese: false, host: Locale(identifier: "de_DE"))
+        #expect((1234.56).formatted(.number.locale(commaRegion).precision(.fractionLength(2))) == "1,234.56")
+
+        let commaRegionZH = L10n.resolvedLocale(isChinese: true, host: Locale(identifier: "de_DE"))
+        #expect(commaRegionZH.language.languageCode?.identifier == "zh")
+        #expect((1234.56).formatted(.number.locale(commaRegionZH).precision(.fractionLength(2))) == "1,234.56")
     }
 }

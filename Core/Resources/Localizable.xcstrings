@@ -861,6 +861,23 @@
         }
       }
     },
+    "5 小时": {
+      "comment": "Quota window: 5-hour rolling window",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5-hour"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 小时"
+          }
+        }
+      }
+    },
     "60 秒前": {
       "localizations": {
         "zh-Hans": {
@@ -1213,6 +1230,57 @@
         }
       }
     },
+    "OAuth 应用每周": {
+      "comment": "Quota window: OAuth apps weekly period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth Apps Weekly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth 应用每周"
+          }
+        }
+      }
+    },
+    "Opus 每周": {
+      "comment": "Quota window: Claude Opus weekly period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opus Weekly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opus 每周"
+          }
+        }
+      }
+    },
+    "Sonnet 每周": {
+      "comment": "Quota window: Claude Sonnet weekly period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonnet Weekly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonnet 每周"
+          }
+        }
+      }
+    },
     "Token": {
       "localizations": {
         "zh-Hans": {
@@ -1305,6 +1373,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "https://example.com/usage"
+          }
+        }
+      }
+    },
+    "quota.menu.current": {
+      "comment": "Compact menu bar quota period: current window",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Now"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周期"
+          }
+        }
+      }
+    },
+    "quota.menu.monthly": {
+      "comment": "Compact menu bar quota period: monthly",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "月"
+          }
+        }
+      }
+    },
+    "quota.menu.oauth_weekly": {
+      "comment": "Compact menu bar quota period: OAuth apps weekly",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth Wk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OAuth 周"
+          }
+        }
+      }
+    },
+    "quota.menu.opus_weekly": {
+      "comment": "Compact menu bar quota period: Opus weekly",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opus Wk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opus 周"
+          }
+        }
+      }
+    },
+    "quota.menu.sonnet_weekly": {
+      "comment": "Compact menu bar quota period: Sonnet weekly",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonnet Wk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sonnet 周"
+          }
+        }
+      }
+    },
+    "quota.menu.spend_limit": {
+      "comment": "Compact menu bar quota period: spending limit",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cap"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上限"
+          }
+        }
+      }
+    },
+    "quota.menu.weekly": {
+      "comment": "Compact menu bar quota period: weekly",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周"
+          }
+        }
+      }
+    },
+    "quota.window.days": {
+      "comment": "Quota window duration in days",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 天"
+          }
+        }
+      }
+    },
+    "quota.window.hours": {
+      "comment": "Quota window duration in hours",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-hour"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 小时"
+          }
+        }
+      }
+    },
+    "quota.window.minutes": {
+      "comment": "Quota window duration in minutes",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 分钟"
+          }
+        }
+      }
+    },
+    "quota.window.seconds": {
+      "comment": "Quota window duration in seconds",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld-sec"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 秒"
+          }
+        }
+      }
+    },
+    "status.memory.short": {
+      "comment": "Compact 3-letter menu bar memory label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAM"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内存"
           }
         }
       }
@@ -2251,7 +2523,8 @@
             "value": "All Time"
           }
         }
-      }
+      },
+      "comment": "Time range filter: all recorded history (distinct from All Tools client filter)"
     },
     "全部客户端": {
       "localizations": {
@@ -2267,7 +2540,8 @@
             "value": "All Tools"
           }
         }
-      }
+      },
+      "comment": "Client filter: all tools/clients"
     },
     "共 %@ GB": {
       "localizations": {
@@ -2519,7 +2793,8 @@
             "value": "Memory"
           }
         }
-      }
+      },
+      "comment": "Full label for system memory metric (distinct from status.memory.short)"
     },
     "内存%@，查看趋势": {
       "localizations": {
@@ -2967,7 +3242,8 @@
             "value": "left"
           }
         }
-      }
+      },
+      "comment": "Quota reading label meaning remaining percentage"
     },
     "剩余 %@": {
       "localizations": {
@@ -4139,7 +4415,8 @@
             "value": "Peak"
           }
         }
-      }
+      },
+      "comment": "Receipt/chart label for peak daily value"
     },
     "峰值 %@": {
       "localizations": {
@@ -4251,7 +4528,8 @@
             "value": "Off"
           }
         }
-      }
+      },
+      "comment": "Status label when a feature or monitor is turned off"
     },
     "已复制": {
       "localizations": {
@@ -4721,6 +4999,23 @@
         }
       }
     },
+    "当前周期": {
+      "comment": "Quota window: current billing or usage period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前周期"
+          }
+        }
+      }
+    },
     "当前周期暂无已收录的 AI 用量记录。": {
       "localizations": {
         "zh-Hans": {
@@ -4959,7 +5254,8 @@
             "value": "Manual"
           }
         }
-      }
+      },
+      "comment": "Refresh interval picker option: manual refresh only"
     },
     "手动填写": {
       "localizations": {
@@ -5711,7 +6007,8 @@
             "value": "Weekday"
           }
         }
-      }
+      },
+      "comment": "Chart axis label for day of week"
     },
     "昨天": {
       "localizations": {
@@ -7541,6 +7838,23 @@
         }
       }
     },
+    "每周": {
+      "comment": "Quota window: weekly period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每周"
+          }
+        }
+      }
+    },
     "每周习惯": {
       "localizations": {
         "zh-Hans": {
@@ -7569,6 +7883,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Daily Trend"
+          }
+        }
+      }
+    },
+    "每月": {
+      "comment": "Quota window: monthly period",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每月"
           }
         }
       }
@@ -7665,6 +7996,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sea Salt Mint"
+          }
+        }
+      }
+    },
+    "消费上限": {
+      "comment": "Quota window: spending limit",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spending Limit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消费上限"
           }
         }
       }
@@ -9965,7 +10313,8 @@
             "value": "Connect"
           }
         }
-      }
+      },
+      "comment": "Action button to connect an account or service"
     },
     "连接 API 服务": {
       "localizations": {

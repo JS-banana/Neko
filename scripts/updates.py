@@ -191,6 +191,8 @@ def embed_helper(app, sdk):
         (tools / name).mkdir(parents=True, exist_ok=True)
     run("ditto", sdk / "Sparkle.framework", tools / "Frameworks/Sparkle.framework")
     shutil.copyfile(sdk / "LICENSE", tools / "Resources/Sparkle-LICENSE")
+    for lproj in sorted((ROOT / "MacUpdater").glob("*.lproj")):
+        run("ditto", lproj, tools / "Resources" / lproj.name)
     shutil.copyfile(ROOT / "MacUpdater/Info.plist", tools / "Info.plist")
     run("xcrun", "clang", "-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=15.0",
         "-fobjc-arc", "-O2", "-F", sdk, "-framework", "Sparkle", "-framework", "AppKit",

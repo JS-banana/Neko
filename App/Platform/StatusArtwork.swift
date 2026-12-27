@@ -424,7 +424,7 @@ struct StatusArtwork: Equatable {
             case .cpu(let cpu):
                 return .values("CPU", Format.percent(cpu / 100))
             case .memory(let used, _):
-                return .values(L10n.isChinese ? "内存" : "RAM", Format.gigabytes(used) + " GB")
+                return .values(L10n.shortMemoryLabel, Format.gigabytes(used) + " GB")
             case .network(let up, let down):
                 return .values(
                     "↑ " + Format.speed(up, short: layout.shortUnits),
