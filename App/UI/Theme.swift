@@ -193,36 +193,50 @@ struct SectionTitle: View {
 
 enum Format {
     static func date(_ day: Date, year: Bool = false) -> String {
-        let date = day.formatted(.dateTime.month().day().weekday(.wide).locale(Locale(identifier: "zh_Hans_CN")))
-        return year ? "\(Calendar.current.component(.year, from: day))年" + date : date
+        if L10n.isChinese {
+            let date = day.formatted(.dateTime.month().day().weekday(.wide).locale(L10n.locale))
+            return year ? "\(Calendar.current.component(.year, from: day))年" + date : date
+        }
+        if year {
+            return day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().locale(L10n.locale))
+        }
+        return day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(L10n.locale))
     }
 
     static func shortDate(_ day: Date, monthly: Bool = false) -> String {
+        if monthly {
+            if L10n.isChinese { return "\(Calendar.current.component(.month, from: day))月" }
+            return day.formatted(.dateTime.month(.abbreviated).locale(L10n.locale))
+        }
         let parts = Calendar.current.dateComponents([.month, .day], from: day)
-        return monthly ? "\(parts.month!)月" : "\(parts.month!)/\(parts.day!)"
+        return "\(parts.month!)/\(parts.day!)"
     }
 
     static func range(_ dates: ClosedRange<Date>) -> String {
         let first = dates.lowerBound, last = dates.upperBound
-        if Calendar.current.isDate(first, equalTo: last, toGranularity: .year) {
-            return "\(Calendar.current.component(.year,from:first))年 \(shortDate(first)) – \(shortDate(last))"
+        let sameYear = Calendar.current.isDate(first, equalTo: last, toGranularity: .year)
+        if L10n.isChinese {
+            if sameYear {
+                return "\(Calendar.current.component(.year, from: first))年 \(shortDate(first)) – \(shortDate(last))"
+            }
+            let style = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits).locale(L10n.locale)
+            return first.formatted(style) + " – " + last.formatted(style)
         }
-        let style = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits).locale(
-            Locale(identifier: "zh_CN"))
+        if sameYear {
+            let startStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(L10n.locale)
+            let endStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year().locale(L10n.locale)
+            return first.formatted(startStyle) + " – " + last.formatted(endStyle)
+        }
+        let style = Date.FormatStyle.dateTime.month(.abbreviated).day().year().locale(L10n.locale)
         return first.formatted(style) + " – " + last.formatted(style)
     }
 
     static func clock(_ date: Date) -> String {
-        date.formatted(
-            .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
+        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(L10n.locale))
     }
 
     static func tokens(_ value: Int) -> String {
-        if value < 10_000 { return value.formatted() }
-        let divisor = value >= 100_000_000 ? 100_000_000.0 : 10_000.0
-        let amount = Double(value) / divisor
-        let text = amount.formatted(.number.precision(.fractionLength(0...(amount >= 100 ? 1 : 2))))
-        return text + (divisor == 10_000 ? "万" : "亿")
+        L10n.formatTokens(value)
     }
 
     static func dollars(_ amount: Double) -> String {
@@ -230,7 +244,9 @@ enum Format {
     }
 
     static func requests(_ usage: Usage) -> String {
-        usage.requests.formatted() + (usage.aggregates > 0 ? " 条记录" : " 次请求")
+        usage.aggregates > 0
+            ? L10n.text("\(usage.requests) 条记录")
+            : L10n.text("\(usage.requests) 次请求")
     }
 
     static func cost(_ usage: Usage, missing: String = "—") -> String {
@@ -238,11 +254,15 @@ enum Format {
     }
 
     static func costTitle(_ usage: Usage) -> String {
-        if usage.unpriced > 0 { return usage.partial ? "已知费用" : "暂无报价" }
-        if usage.pricing.reported == usage.requests && usage.requests > 0 { return "日志金额" }
-        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return "客户端估算" }
-        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return "费用折算" }
-        return usage.pricing.longRequests > 0 ? "API 分档估算" : "API 估算"
+        if usage.unpriced > 0 { return usage.partial ? L10n.text("已知费用") : L10n.text("暂无报价") }
+        if usage.pricing.reported == usage.requests && usage.requests > 0 { return L10n.text("日志金额") }
+        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return L10n.text("客户端估算") }
+        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return L10n.text("费用折算") }
+        return usage.pricing.longRequests > 0 ? L10n.text("API 分档估算") : L10n.text("API 估算")
+    }
+
+    static func menuToday(_ value: String) -> String {
+        L10n.text("今 \(value)")
     }
 
     static func percent(_ ratio: Double) -> String {
@@ -337,10 +357,10 @@ struct Segments<Value: Hashable, Label: View>: View {
 extension Format {
     static func tokenReading(_ count: Int) -> (number: String, unit: String) {
         let text = tokens(count)
-        if let suffix = text.last, suffix == "万" || suffix == "亿" {
+        if L10n.isChinese, let suffix = text.last, suffix == "万" || suffix == "亿" {
             return (String(text.dropLast()), String(suffix) + " Token")
         }
-        return (text, "Token")
+        return (text, L10n.isChinese ? "Token" : (count == 1 ? "token" : "tokens"))
     }
 }
 
@@ -354,7 +374,7 @@ struct ScanButton: View {
         toolbar && app.page == .overview && (app.scanError != nil || app.snapshot.incomplete)
     }
     private var title: String {
-        if problem { return "查看用量异常来源" }
+        if problem { return L10n.text("查看用量异常来源") }
         return app.refreshTitle
     }
     private var help: String {
@@ -362,13 +382,15 @@ struct ScanButton: View {
         if problem {
             if let error = app.scanError { lines.append(error) }
             let affected = Agent.allCases.filter { app.snapshot.sources[$0]?.incomplete == true }
-            if !affected.isEmpty { lines.append(affected.map(\.title).joined(separator: "、")) }
-            lines.append("刷新本机用量 · ⌘R")
+            if !affected.isEmpty { lines.append(L10n.list(affected.map(\.title))) }
+            lines.append(L10n.text("刷新本机用量 · ⌘R"))
         }
-        if toolbar && app.page == .limits { lines.append("重读本机快照并查询已授权的账户") }
-        if let time = app.snapshot.scannedAt { lines.append("上次扫描 " + Format.observed(time, now: app.now)) }
+        if toolbar && app.page == .limits { lines.append(L10n.text("重读本机快照并查询已授权的账户")) }
+        if let time = app.snapshot.scannedAt {
+            lines.append(L10n.text("上次扫描 \(Format.observed(time, now: app.now))"))
+        }
         if let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
-            lines.append("最近用量 " + Format.observed(latest, now: app.now))
+            lines.append(L10n.text("最近用量 \(Format.observed(latest, now: app.now))"))
         }
         return lines.joined(separator: "\n")
     }
@@ -396,7 +418,7 @@ struct ScanButton: View {
         .disabled(app.isRefreshing && !problem)
         .help(help)
         .accessibilityLabel(title)
-        .accessibilityValue(app.isRefreshing && !problem ? "正在刷新" : help)
+        .accessibilityValue(app.isRefreshing && !problem ? L10n.text("正在刷新") : help)
         .task(id: app.isRefreshing) {
             if app.isRefreshing {
                 completed = false

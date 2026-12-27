@@ -37,14 +37,14 @@ struct ConnectService: View {
                     } else if local.canQuery {
                         let found = discovery.local.contains(local)
                         Label(
-                            found ? "已找到本机客户端" : "连接时检查本机客户端",
+                            found ? L10n.text("已找到本机客户端") : L10n.text("连接时检查本机客户端"),
                             systemImage: found ? "checkmark.circle.fill" : "desktopcomputer"
                         )
                         .foregroundStyle(found ? Color(.inkTeal) : Color(.muted))
                         Text(
                             local == .agy
-                                ? "使用 Antigravity CLI 当前登录的账号向 Google 查询额度。无需配置状态栏。"
-                                : "使用 Codex 官方客户端向 OpenAI 查询当前 ChatGPT 账号的额度。")
+                                ? L10n.text("使用 Antigravity CLI 当前登录的账号向 Google 查询额度。无需配置状态栏。")
+                                : L10n.text("使用 Codex 官方客户端向 OpenAI 查询当前 ChatGPT 账号的额度。"))
                         Text("连接后立即查询，随后按全局设置刷新（\(app.quotaFrequency)）。")
                             .font(Layout.label).foregroundStyle(Color(.muted))
                     } else {
@@ -63,8 +63,10 @@ struct ConnectService: View {
                             }
                             .keyboardShortcut(.defaultAction)
                         } else {
-                            Button(local.canQuery ? "连接并查询" : "连接") { connect(local, online: local.canQuery) }
-                                .keyboardShortcut(.defaultAction)
+                            Button(local.canQuery ? L10n.text("连接并查询") : L10n.text("连接")) {
+                                connect(local, online: local.canQuery)
+                            }
+                            .keyboardShortcut(.defaultAction)
                         }
                     }
                 } else {
@@ -98,16 +100,19 @@ struct ConnectService: View {
                         (service != .hud || app.accounts.display[service.id].removed
                             || app.connections.contains { $0.local == .hud })
                             && matches(
-                                service.title + " " + service.id + " 本机 快照" + (service == .claude ? " Claude HUD" : ""))
+                                service.title + " " + service.id + " local snapshot 本机 快照"
+                                    + (service == .claude ? " Claude HUD" : ""))
                     }
                     let services = [Provider.deepSeek, .bigModel, .compatible].filter { item in
                         matches(
-                            item.title + " API Key API 密钥 " + (item == .bigModel ? " 智谱 Coding Plan" : "")
+                            item.title + " API Key API 密钥 "
+                                + (item == .bigModel ? " Zhipu 智谱 Coding Plan" : "")
                                 + agentNames(item))
                     }
-                    group("本机已发现", sources: sources.filter(isLocal), services: services.filter(isDetected))
+                    group(L10n.text("本机已发现"), sources: sources.filter(isLocal), services: services.filter(isDetected))
                     group(
-                        "其他服务", sources: sources.filter { !isLocal($0) }, services: services.filter { !isDetected($0) })
+                        L10n.text("其他服务"), sources: sources.filter { !isLocal($0) },
+                        services: services.filter { !isDetected($0) })
                     if sources.isEmpty && services.isEmpty {
                         ContentUnavailableView(
                             "没有匹配的服务", systemImage: "magnifyingglass", description: Text("试试服务名称或接入方式。"))
@@ -150,7 +155,7 @@ struct ConnectService: View {
     }
 
     private func agentNames(_ item: Provider) -> String {
-        Agent.allCases.filter { discovery.agents[item]?.contains($0) == true }.map(\.title).joined(separator: "、")
+        L10n.list(Agent.allCases.filter { discovery.agents[item]?.contains($0) == true }.map(\.title))
     }
 
     @ViewBuilder private func group(_ title: String, sources: [LocalService], services: [Provider]) -> some View {
@@ -162,20 +167,22 @@ struct ConnectService: View {
                         let row = app.connections.first { $0.local == source }
                         let detail =
                             row?.paused == true
-                            ? "已暂停"
+                            ? L10n.text("已暂停")
                             : row?.canRefresh == true
-                                ? "已连接"
-                                : row?.quota != nil ? "本机快照" : source.canQuery ? "连接并查询" : "本机数据"
+                                ? L10n.text("已连接")
+                                : row?.quota != nil
+                                    ? L10n.text("本机快照")
+                                    : source.canQuery ? L10n.text("连接并查询") : L10n.text("本机数据")
                         tile(source.title, detail: detail, agent: source.agent) { local = source }
                     }
                     ForEach(services) { item in
-                        let name = item == .bigModel ? "GLM" : item == .compatible ? "兼容接口" : item.title
+                        let name = item == .bigModel ? "GLM" : item == .compatible ? L10n.text("兼容接口") : item.title
                         let agents = agentNames(item)
                         let count = discovery.agents[item]?.count ?? 0
                         let detail =
                             !item.availableVariables.isEmpty
-                            ? "可用环境变量"
-                            : count > 1 ? "\(count) 个客户端" : agents.isEmpty ? "API 密钥" : agents
+                            ? L10n.text("可用环境变量")
+                            : count > 1 ? L10n.text("\(count) 个客户端") : agents.isEmpty ? L10n.text("API 密钥") : agents
                         tile(
                             name, detail: detail, agent: item == .deepSeek ? .dsh : nil,
                             resource: item == .bigModel ? .zhipu : nil,
@@ -241,7 +248,7 @@ struct ConnectService: View {
     @ViewBuilder private var closeButton: some View {
         let button = Button("关闭", systemImage: "xmark") { dismiss() }
             .labelStyle(.iconOnly).buttonBorderShape(.circle)
-            .help(local == nil && provider == nil ? "关闭 · Esc" : "关闭")
+            .help(local == nil && provider == nil ? L10n.text("关闭 · Esc") : L10n.text("关闭"))
         if local == nil && provider == nil {
             button.keyboardShortcut(.cancelAction)
         } else {
@@ -270,8 +277,8 @@ struct LocalSetup: View {
                 }
                 Text("将命令填入客户端的 statusLine.command。已有状态栏时，把管道前缀放在原命令前，只搭配可信的本机命令使用。")
                 HStack {
-                    Button(copied == false ? "已复制命令" : "复制命令") { copy(pipe: false) }
-                    Button(copied == true ? "已复制前缀" : "复制管道前缀") { copy(pipe: true) }
+                    Button(copied == false ? L10n.text("已复制命令") : L10n.text("复制命令")) { copy(pipe: false) }
+                    Button(copied == true ? L10n.text("已复制前缀") : L10n.text("复制管道前缀")) { copy(pipe: true) }
                 }
                 Text("仅保存额度和观测时间。Neko 不修改客户端配置。从 TokenScope 升级或移动应用后需要重新复制。")
                     .font(Layout.detail).foregroundStyle(Color(.muted))
@@ -336,7 +343,7 @@ struct APIEditor: View {
                     .accessibilityLabel("返回")
                     .help("返回服务列表 · Esc")
                 }
-                Text(previous == nil ? "连接 API 服务" : "编辑 API 账户").font(Layout.heading)
+                Text(previous == nil ? L10n.text("连接 API 服务") : L10n.text("编辑 API 账户")).font(Layout.heading)
                 Spacer()
             }
             Form {
@@ -364,7 +371,9 @@ struct APIEditor: View {
                     }
                 }
                 if variable == nil {
-                    SecureField("API 密钥", text: $key, prompt: Text(changed ? "填写此服务的密钥" : "留空则保留原密钥"))
+                    SecureField(
+                        "API 密钥", text: $key,
+                        prompt: Text(changed ? L10n.text("填写此服务的密钥") : L10n.text("留空则保留原密钥")))
                 }
             }
             if let url = entry.url {
@@ -395,7 +404,7 @@ struct APIEditor: View {
                 } else {
                     Button("取消") { dismiss() }
                 }
-                Button(previous == nil ? "保存并查询" : "保存") {
+                Button(previous == nil ? L10n.text("保存并查询") : L10n.text("保存")) {
                     saving = true
                     Task {
                         defer { saving = false }

@@ -3,10 +3,16 @@ import Testing
 
 @Suite("Share Receipt")
 struct ShareReceiptTests {
-    private func makeReceipt(snapshot: Snapshot, scope: Period, now: Date, options: ShareOptions) -> ShareReceipt {
-        var selection = UsageSelection()
-        selection.selectPeriod(scope)
-        return ShareReceipt(source: ShareSource(snapshot: snapshot, selection: selection, now: now), options: options)
+    private func makeReceipt(
+        snapshot: Snapshot, scope: Period, now: Date, options: ShareOptions,
+        locale: Locale = Locale(identifier: "zh-Hans")
+    ) -> ShareReceipt {
+        L10n.$testLocale.withValue(locale) {
+            var selection = UsageSelection()
+            selection.selectPeriod(scope)
+            return ShareReceipt(
+                source: ShareSource(snapshot: snapshot, selection: selection, now: now), options: options)
+        }
     }
 
     private func makeDay(_ year: Int, _ month: Int, _ day: Int) -> Date {
@@ -278,35 +284,37 @@ struct ShareReceiptTests {
 
     @Test("A focused day uses the captured client, selection, prices and clock until an explicit update")
     func frozenDrillDown() {
-        let today = makeDay(2026, 12, 26)
-        var snapshot = makeSampleSnapshot(today: today)
-        let day = snapshot.days[3].day
-        var selection = UsageSelection()
-        selection.selectPeriod(.week)
-        selection.selectDay(day)
-        selection.client = .claude
-        selection.metric = .cost
-        let source = ShareSource(snapshot: snapshot, selection: selection, now: today)
-        let options = ShareOptions(metric: source.selection.metric)
-        let receipt = ShareReceipt(source: source, options: options)
-        #expect(receipt.heading == "昨日 AI 用量小票")
-        #expect(source.subtitle == "2026.12.25  ·  Claude Code")
-        #expect(receipt.groups.map(\.agent) == [.claude])
-        #expect(receipt.suggestedFilename.contains("2026-12-25"))
-        #expect(receipt.heroValue == "$42.00")
-        #expect(receipt.trendBars.isEmpty)
-        #expect(!source.hasUpdate(snapshot))
-        snapshot.days = []
-        snapshot.rateCardRevision = "new-prices"
-        selection.showToday(for: nil)
-        #expect(source.hasUpdate(snapshot))
-        #expect(ShareReceipt(source: source, options: options) == receipt)
-        #expect(source.report.rateCardRevision != snapshot.rateCardRevision)
-        let updated = source.updated(with: snapshot, now: today.addingTimeInterval(120))
-        #expect(updated.report.selection == day...day)
-        #expect(updated.issuedLabel != source.issuedLabel)
-        #expect(updated.selection.client == .claude)
-        #expect(ShareReceipt(source: updated, options: options).heroValue == "$0.00")
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            let today = makeDay(2026, 12, 26)
+            var snapshot = makeSampleSnapshot(today: today)
+            let day = snapshot.days[3].day
+            var selection = UsageSelection()
+            selection.selectPeriod(.week)
+            selection.selectDay(day)
+            selection.client = .claude
+            selection.metric = .cost
+            let source = ShareSource(snapshot: snapshot, selection: selection, now: today)
+            let options = ShareOptions(metric: source.selection.metric)
+            let receipt = ShareReceipt(source: source, options: options)
+            #expect(receipt.heading == "昨日 AI 用量小票")
+            #expect(source.subtitle == "2026.12.25  ·  Claude Code")
+            #expect(receipt.groups.map(\.agent) == [.claude])
+            #expect(receipt.suggestedFilename.contains("2026-12-25"))
+            #expect(receipt.heroValue == "$42.00")
+            #expect(receipt.trendBars.isEmpty)
+            #expect(!source.hasUpdate(snapshot))
+            snapshot.days = []
+            snapshot.rateCardRevision = "new-prices"
+            selection.showToday(for: nil)
+            #expect(source.hasUpdate(snapshot))
+            #expect(ShareReceipt(source: source, options: options) == receipt)
+            #expect(source.report.rateCardRevision != snapshot.rateCardRevision)
+            let updated = source.updated(with: snapshot, now: today.addingTimeInterval(120))
+            #expect(updated.report.selection == day...day)
+            #expect(updated.issuedLabel != source.issuedLabel)
+            #expect(updated.selection.client == .claude)
+            #expect(ShareReceipt(source: updated, options: options).heroValue == "$0.00")
+        }
     }
 
     @Test("A custom range doesn't widen to a preset when switching metrics or applying privacy")
@@ -412,19 +420,21 @@ struct ShareReceiptTests {
 
     @Test("Model privacy never affects totals or removes the current client, and permits a cost-only receipt")
     func modelPrivacy() {
-        let today = makeDay(2026, 12, 26)
-        let snapshot = makeSampleSnapshot(today: today)
-        var selection = UsageSelection()
-        selection.client = .codex
-        let source = ShareSource(snapshot: snapshot, selection: selection, now: today)
-        let original = ShareReceipt(source: source, options: ShareOptions(metric: .cost))
-        let hidden = ShareReceipt(source: source, options: ShareOptions(metric: .cost, hideModels: true))
-        #expect(original.heroValue == hidden.heroValue)
-        #expect(hidden.heroValue.contains("$"))
-        #expect(hidden.groups.map(\.agent) == [.codex])
-        #expect(hidden.groups.first?.models.isEmpty == true)
-        #expect(!hidden.plainTextSummary().contains("gpt-"))
-        #expect(hidden.plainTextSummary().contains("非实际账单"))
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            let today = makeDay(2026, 12, 26)
+            let snapshot = makeSampleSnapshot(today: today)
+            var selection = UsageSelection()
+            selection.client = .codex
+            let source = ShareSource(snapshot: snapshot, selection: selection, now: today)
+            let original = ShareReceipt(source: source, options: ShareOptions(metric: .cost))
+            let hidden = ShareReceipt(source: source, options: ShareOptions(metric: .cost, hideModels: true))
+            #expect(original.heroValue == hidden.heroValue)
+            #expect(hidden.heroValue.contains("$"))
+            #expect(hidden.groups.map(\.agent) == [.codex])
+            #expect(hidden.groups.first?.models.isEmpty == true)
+            #expect(!hidden.plainTextSummary().contains("gpt-"))
+            #expect(hidden.plainTextSummary().contains("非实际账单"))
+        }
     }
 
     @Test("Small billable use is distinct from free and unknown amounts")

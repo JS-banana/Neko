@@ -8,14 +8,14 @@ nonisolated enum CodexAccount {
 
         var errorDescription: String? {
             switch self {
-            case .missing: "未找到签名有效的官方 Codex，请安装或更新 Codex。"
-            case .unsupported: "当前 Codex 不支持安全查询，请更新后重试。"
-            case .gateway: "无法确认是官方 ChatGPT 服务。请在 Codex 中核对服务商和网关。"
-            case .signedOut: "请先在 Codex 中使用 ChatGPT 账号登录。"
-            case .changed: "查询期间账号、工作区或套餐发生变化，请核对后重试。"
-            case .unavailable: "Codex 查询失败，请检查网络和登录状态后重试。"
-            case .timeout: "Codex 查询超时，请稍后重试。"
-            case .noQuota: "Codex 未返回有效的额度周期，请稍后重试。"
+            case .missing: L10n.text("未找到签名有效的官方 Codex，请安装或更新 Codex。")
+            case .unsupported: L10n.text("当前 Codex 不支持安全查询，请更新后重试。")
+            case .gateway: L10n.text("无法确认是官方 ChatGPT 服务。请在 Codex 中核对服务商和网关。")
+            case .signedOut: L10n.text("请先在 Codex 中使用 ChatGPT 账号登录。")
+            case .changed: L10n.text("查询期间账号、工作区或套餐发生变化，请核对后重试。")
+            case .unavailable: L10n.text("Codex 查询失败，请检查网络和登录状态后重试。")
+            case .timeout: L10n.text("Codex 查询超时，请稍后重试。")
+            case .noQuota: L10n.text("Codex 未返回有效的额度周期，请稍后重试。")
             }
         }
     }

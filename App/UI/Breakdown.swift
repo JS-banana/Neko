@@ -64,7 +64,8 @@ struct Breakdown: View {
                             }
                             VStack(alignment: .leading, spacing: Layout.medium) {
                                 HStack(spacing: Layout.small) {
-                                    Text(row.id).font(Layout.value).lineLimit(1).truncationMode(.middle)
+                                    Text(models ? L10n.modelName(row.id) : row.id).font(Layout.value).lineLimit(1)
+                                        .truncationMode(.middle)
                                     if hasShare {
                                         Text(Format.percent(share)).font(Layout.detail)
                                             .monospacedDigit().foregroundStyle(Color(.muted))
@@ -84,11 +85,15 @@ struct Breakdown: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             values(row.usage)
                         }
-                        .help("\(row.id) · \(Format.requests(row.usage)) · \(row.usage.tokens.total.formatted()) Token")
+                        .help(
+                            L10n.text(
+                                "\(models ? L10n.modelName(row.id) : row.id) · \(Format.requests(row.usage)) · \(row.usage.tokens.total) Token"
+                            )
+                        )
                         if models {
                             VStack(alignment: .leading, spacing: Layout.medium) {
                                 HStack {
-                                    Text("\(row.usage.tokens.total.formatted()) Token").monospacedDigit()
+                                    Text(L10n.text("\(row.usage.tokens.total) Token")).monospacedDigit()
                                         .textSelection(.enabled)
                                     Spacer()
                                     PricingButton(report: report, rows: row.children) {
@@ -117,7 +122,9 @@ struct Breakdown: View {
                                             }
                                             .padding(.horizontal, -Layout.small)
                                             .accessibilityLabel(
-                                                "\(agent.title) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage, missing: "暂无报价")) · 费用明细"
+                                                L10n.text(
+                                                    "\(agent.title) · \(usage.tokens.total) Token · \(Format.cost(usage, missing: L10n.text("暂无报价"))) · 费用明细"
+                                                )
                                             )
                                         }
                                     }
@@ -129,15 +136,17 @@ struct Breakdown: View {
                             let totals = models.mapValues(\.totalUsage)
                             ForEach(metric.orderedModels(totals), id: \.self) { name in
                                 if let usage = totals[name], let children = models[name] {
+                                    let displayName = L10n.modelName(name)
                                     PricingButton(report: report, rows: children) {
                                         HStack(spacing: Layout.medium) {
                                             ModelMark(model: name)
-                                            Text(name).font(.system(.callout, design: .monospaced))
-                                                .lineLimit(1).truncationMode(.middle).help(name)
+                                            Text(displayName).font(.system(.callout, design: .monospaced))
+                                                .lineLimit(1).truncationMode(.middle).help(displayName)
                                             Spacer(minLength: 0)
                                             Text(
-                                                "\(usage.requests.formatted()) "
-                                                    + (usage.aggregates > 0 ? "条" : "次")
+                                                usage.aggregates > 0
+                                                    ? L10n.text("\(usage.requests) 条")
+                                                    : L10n.text("\(usage.requests) 次")
                                             ).font(Layout.detail).monospacedDigit()
                                             values(usage, detail: true)
                                         }
@@ -148,7 +157,9 @@ struct Breakdown: View {
                                     .padding(.leading, Layout.iconTile + Layout.medium - Layout.small)
                                     .padding(.trailing, -Layout.small)
                                     .accessibilityLabel(
-                                        "\(name) · \(usage.tokens.total.formatted()) Token · \(Format.cost(usage, missing: "暂无报价")) · 费用明细"
+                                        L10n.text(
+                                            "\(displayName) · \(usage.tokens.total) Token · \(Format.cost(usage, missing: L10n.text("暂无报价"))) · 费用明细"
+                                        )
                                     )
                                 }
                             }

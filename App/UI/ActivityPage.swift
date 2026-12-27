@@ -56,7 +56,7 @@ struct ActivityPage: View {
                 }
             }
             VStack(alignment: .leading, spacing: Layout.medium) {
-                SectionTitle(title: "每周习惯", detail: "过去 365 天 · " + metric.rawValue)
+                SectionTitle(title: L10n.text("每周习惯"), detail: L10n.text("过去 365 天 · \(metric.title)"))
                 habits
             }
         }
@@ -71,13 +71,14 @@ struct ActivityPage: View {
             VStack(alignment: .leading, spacing: Layout.large) {
                 if let peak, week[bestWeekday] > 0 {
                     HStack(spacing: Layout.section) {
-                        highlight("用量最多", "星期" + labels[bestWeekday], amount(week[bestWeekday]))
+                        highlight(L10n.text("用量最多"), fullWeekdayLabel(bestWeekday), amount(week[bestWeekday]))
                         Divider().frame(height: 56)
-                        highlight("单日峰值", amount(metric.value(peak.value)), Format.date(peak.key, year: true))
+                        highlight(
+                            L10n.text("单日峰值"), amount(metric.value(peak.value)), Format.date(peak.key, year: true))
                     }
                     Chart(week.indices, id: \.self) { i in
                         BarMark(
-                            x: .value("星期", "周" + labels[i]), y: .value(metric.rawValue, week[i]),
+                            x: .value(L10n.text("星期"), shortWeekdayLabel(i)), y: .value(metric.title, week[i]),
                             width: .ratio(0.50)
                         )
                         .foregroundStyle(
@@ -104,8 +105,8 @@ struct ActivityPage: View {
                 } else {
                     Text(
                         metric == .cost && !days.isEmpty
-                            ? "所选范围内费用为零，切换为 Token 可查看用量。"
-                            : "所选指标暂无数据。"
+                            ? L10n.text("所选范围内费用为零，切换为 Token 可查看用量。")
+                            : L10n.text("所选指标暂无数据。")
                     )
                     .foregroundStyle(Color(.muted))
                 }
@@ -113,7 +114,19 @@ struct ActivityPage: View {
         }
     }
 
-    private let labels = ["一", "二", "三", "四", "五", "六", "日"]
+    private static var localizedCalendar: Calendar {
+        var calendar = Calendar.current
+        calendar.locale = L10n.locale
+        return calendar
+    }
+
+    private func fullWeekdayLabel(_ mondayIndex: Int) -> String {
+        Self.localizedCalendar.weekdaySymbols[(mondayIndex + 1) % 7]
+    }
+
+    private func shortWeekdayLabel(_ mondayIndex: Int) -> String {
+        Self.localizedCalendar.shortWeekdaySymbols[(mondayIndex + 1) % 7]
+    }
 
     private func weekdayTotals(_ days: [Date: Usage]) -> [Usage] {
         var week = [Usage](repeating: Usage(), count: 7)
@@ -148,23 +161,25 @@ private struct ActivityMap: View {
     @Binding var hover: Date?
     let select: (Date) -> Void
 
-    private let leading: CGFloat = 34
+    private let leading: CGFloat = 36
     private let top: CGFloat = 22
     private let columns = 53
     private let height: CGFloat = 127
 
     var body: some View {
-        let calendar = Calendar.current
+        var calendar = Calendar.current
+        calendar.locale = L10n.locale
         let offset = (calendar.component(.weekday, from: start) + 5) % 7
         let first = calendar.date(byAdding: .day, value: -offset, to: start)!
         let peak = days.values.map(metric.value).max() ?? 0
         let rowHeight = (height - top) / 7
         let selectedUsage = days[selected] ?? Usage()
+        let weekdayRows = [0, 2, 4, 6].map { ($0, calendar.shortWeekdaySymbols[($0 + 1) % 7]) }
         return VStack(alignment: .trailing, spacing: Layout.small) {
             GeometryReader { geo in
                 let width = max(1, (geo.size.width - leading) / Double(columns))
                 Canvas { context, _ in
-                    for (row, text) in [(0, "周一"), (2, "周三"), (4, "周五"), (6, "周日")] {
+                    for (row, text) in weekdayRows {
                         context.draw(
                             Text(text).font(.caption).foregroundColor(Color(.muted)),
                             at: CGPoint(x: 0, y: top + (Double(row) + 0.5) * rowHeight), anchor: .leading)
@@ -175,9 +190,13 @@ private struct ActivityMap: View {
                         let x = leading + width * CGFloat(column)
                         let monday = calendar.date(byAdding: .day, value: column * 7, to: first)!
                         let month = calendar.component(.month, from: monday)
-                        if month != previousMonth && x - lastMonthX >= 28 && column < columns - 1 {
+                        if month != previousMonth && x - lastMonthX >= 34 && column < columns - 1 {
+                            let label =
+                                L10n.isChinese
+                                ? "\(month)月"
+                                : calendar.shortMonthSymbols[month - 1]
                             context.draw(
-                                Text("\(month)月").font(.caption).foregroundColor(Color(.muted)),
+                                Text(label).font(.caption).foregroundColor(Color(.muted)),
                                 at: CGPoint(x: x, y: 0), anchor: .topLeading)
                             lastMonthX = x
                         }
@@ -225,9 +244,11 @@ private struct ActivityMap: View {
             }.font(.caption).foregroundStyle(Color(.muted))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("年度活动热力图，过去 365 天活跃 \(days.count) 天")
+        .accessibilityLabel(L10n.text("年度活动热力图，过去 365 天活跃 \(days.count) 天"))
         .accessibilityValue(
-            "\(Format.date(selected, year: true))，\(selectedUsage.tokens.total.formatted()) Token，\(Format.cost(selectedUsage))"
+            L10n.text(
+                "\(Format.date(selected, year: true))，\(selectedUsage.tokens.total) Token，\(Format.cost(selectedUsage))"
+            )
         )
         .accessibilityHint("使用下方日期选择器切换日期并查看明细")
     }

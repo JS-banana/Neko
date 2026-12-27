@@ -4,9 +4,9 @@ nonisolated enum QuotaStyle: String, CaseIterable, Codable, Sendable {
     case bars, ring, number
     var title: String {
         switch self {
-        case .bars: "分段条"
-        case .ring: "圆环"
-        case .number: "数字"
+        case .bars: L10n.text("分段条")
+        case .ring: L10n.text("圆环")
+        case .number: L10n.text("数字")
         }
     }
 }
@@ -158,16 +158,18 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
 
     static func shortMenuLabel(_ name: String) -> String {
+        let chinese = L10n.isChinese
         func compactPeriod(_ text: String) -> String {
             switch text {
             case "5 小时": return "5h"
-            case "每周": return "周"
-            case "每月": return "月"
-            case "消费上限": return "上限"
+            case "每周": return chinese ? "周" : "Wk"
+            case "每月": return chinese ? "月" : "Mo"
+            case "消费上限": return chinese ? "上限" : "Cap"
             default:
                 if text.hasSuffix(" 小时") { return text.replacingOccurrences(of: " 小时", with: "h") }
                 if text.hasSuffix(" 天") { return text.replacingOccurrences(of: " 天", with: "d") }
                 if text.hasSuffix(" 分钟") { return text.replacingOccurrences(of: " 分钟", with: "m") }
+                if text.hasSuffix(" 秒") { return text.replacingOccurrences(of: " 秒", with: "s") }
                 return text
             }
         }
@@ -178,9 +180,9 @@ nonisolated struct Connection: Identifiable, Sendable {
             return "\(group) \(compactPeriod(period))"
         }
         switch name {
-        case "Opus 每周": return "Opus 周"
-        case "Sonnet 每周": return "Sonnet 周"
-        case "OAuth 应用每周": return "OAuth 周"
+        case "Opus 每周": return chinese ? "Opus 周" : "Opus Wk"
+        case "Sonnet 每周": return chinese ? "Sonnet 周" : "Sonnet Wk"
+        case "OAuth 应用每周": return chinese ? "OAuth 周" : "OAuth Wk"
         default: return compactPeriod(name)
         }
     }

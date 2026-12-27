@@ -7,12 +7,12 @@ nonisolated enum Period: Hashable, Identifiable, Sendable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .today: "今天"
-        case .yesterday: "昨天"
-        case .week: "7 天"
-        case .month: "30 天"
-        case .all: "全部"
-        case .custom: "自定日期"
+        case .today: L10n.text("今天")
+        case .yesterday: L10n.text("昨天")
+        case .week: L10n.text("7 天")
+        case .month: L10n.text("30 天")
+        case .all: L10n.text("全部")
+        case .custom: L10n.text("自定日期")
         }
     }
 }
@@ -21,6 +21,13 @@ nonisolated enum Metric: String, CaseIterable, Identifiable {
     case tokens = "Token"
     case cost = "费用"
     var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .tokens: L10n.text("Token")
+        case .cost: L10n.text("费用")
+        }
+    }
 
     func value(_ usage: Usage) -> Double {
         self == .tokens ? Double(usage.tokens.total) : usage.cost

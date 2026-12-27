@@ -1,0 +1,199 @@
+import Foundation
+import Testing
+
+struct LocalizationTests {
+    @Test("Core bundle resolves both English and Simplified Chinese tables with plurals")
+    func coreStringsAndPlurals() {
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(L10n.language == "en")
+            #expect(!L10n.isChinese)
+            #expect(Period.today.title == "Today")
+            #expect(Period.week.title == "7 Days")
+            #expect(Period.all.title == "All Time")
+            #expect(Metric.tokens.title == "Tokens")
+            #expect(Metric.cost.title == "Cost")
+            #expect(MenuSpacing.compact.title == "Compact")
+            #expect(MenuSpacing.standard.title == "Standard")
+            #expect(MenuSpacing.relaxed.title == "Relaxed")
+            #expect(QuotaStyle.bars.title == "Bars")
+            #expect(QuotaStyle.ring.title == "Ring")
+            #expect(QuotaStyle.number.title == "Number")
+            #expect(Provider.bigModel.title == "GLM · Balance")
+            #expect(Provider.compatible.title == "Compatible Endpoint")
+            #expect(PricingCatalog.Rejection.source.message == "Missing source rates")
+            #expect(CodexAccount.Failure.missing.localizedDescription.contains("Codex"))
+            #expect(QuotaError.unauthorized.localizedDescription.contains("API key"))
+            #expect(L10n.modelName("未知模型") == "Unknown model")
+            #expect(L10n.modelName("gpt-6.3-astra") == "gpt-6.3-astra")
+            // Plurals
+            #expect(L10n.text("\(1) 天") == "1 day")
+            #expect(L10n.text("\(3) 天") == "3 days")
+            #expect(L10n.text("\(1) 个文件") == "1 file")
+            #expect(L10n.text("\(5) 个文件") == "5 files")
+            #expect(L10n.text("每 \(1) 分钟") == "Every minute")
+            #expect(L10n.text("每 \(5) 分钟") == "Every 5 minutes")
+            #expect(L10n.text("另有 \(1) 个模型") == "1 more model")
+            #expect(L10n.text("另有 \(4) 个模型") == "4 more models")
+            #expect(L10n.text("\(1) 分钟后重置") == "Resets in 1 min")
+            #expect(L10n.text("\(12) 分钟后重置") == "Resets in 12 mins")
+            // Lists & clauses
+            #expect(L10n.list(["Claude Code", "Codex"]) == "Claude Code and Codex")
+            #expect(L10n.joinClauses(["CPU 12%", "RAM 16 GB"]) == "CPU 12%, RAM 16 GB")
+        }
+
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(L10n.language == "zh-Hans")
+            #expect(L10n.isChinese)
+            #expect(Period.today.title == "今天")
+            #expect(Metric.cost.title == "费用")
+            #expect(MenuSpacing.compact.title == "紧凑")
+            #expect(L10n.modelName("未知模型") == "未知模型")
+            #expect(L10n.list(["Claude Code", "Codex"]) == "Claude Code、Codex")
+            #expect(L10n.joinClauses(["CPU 12%", "内存 16 GB"]) == "CPU 12%，内存 16 GB")
+        }
+    }
+
+    @Test("Compact token formatting adapts to English K/M/B and Chinese 万/亿")
+    func compactTokenFormatting() {
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(L10n.formatTokens(0) == "0")
+            #expect(L10n.formatTokens(850) == "850")
+            #expect(L10n.formatTokens(1_700) == "1.7K")
+            #expect(L10n.formatTokens(125_000) == "125K")
+            #expect(L10n.formatTokens(1_250_000) == "1.25M")
+            #expect(L10n.formatTokens(2_320_000_000) == "2.32B")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(L10n.formatTokens(1_700) == "1,700")
+            #expect(L10n.formatTokens(125_000) == "12.5万")
+            #expect(L10n.formatTokens(2_320_000_000) == "23.2亿")
+        }
+    }
+
+    @Test("Quota windows keep canonical IDs across languages while localizing display labels")
+    func quotaWindowCanonicalIdentity() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let limits: [String: Any] = [
+            "five_hour": ["used_percentage": 20],
+            "seven_day": ["used_percentage": 45],
+            "seven_day_opus": ["used_percentage": 10],
+            "seven_day_oauth_apps": ["used_percentage": 5],
+            "spend_limit": ["used_percentage": 30],
+        ]
+        let snapshot = try #require(
+            SnapshotReader.parse(
+                limits, id: "claude", title: "Claude Code", source: "Claude Code 状态栏", fallbackDate: now)
+        )
+        let idsBefore = snapshot.windows.map(\.id)
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(snapshot.windows.map(\.id) == idsBefore)
+            #expect(snapshot.displaySource == "Claude Code status line")
+            #expect(
+                snapshot.windows.map(\.displayName)
+                    == ["5-hour", "Weekly", "Spending Limit", "Opus Weekly", "OAuth Apps Weekly"])
+            #expect(L10n.windowName("Gemini · 5 小时") == "Gemini · 5-hour")
+            #expect(L10n.windowName("Claude / GPT · 每周") == "Claude / GPT · Weekly")
+            #expect(L10n.windowName("MCP · 每月") == "MCP · Monthly")
+            #expect(L10n.windowName("3 小时") == "3-hour")
+            #expect(L10n.windowName("7 天") == "7-day")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(snapshot.windows.map(\.id) == idsBefore)
+            #expect(snapshot.displaySource == "Claude Code 状态栏")
+            #expect(snapshot.windows.map(\.displayName) == ["5 小时", "每周", "消费上限", "Opus 每周", "OAuth 应用每周"])
+        }
+    }
+
+    @Test("UsageSelection backTitle localizes cleanly")
+    func usageSelectionBackTitle() {
+        var selection = UsageSelection()
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        selection.selectPeriod(.week)
+        selection.selectDay(today)
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(selection.backTitle == "Back to 7 Days")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(selection.backTitle == "返回 7 天")
+        }
+        selection.openActivityDay(today)
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(selection.backTitle == "Back to Activity")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(selection.backTitle == "返回年度活动")
+        }
+    }
+
+    @Test("English share receipt formats copy, plurals, unknown model, and cost privacy cleanly")
+    func englishShareReceipt() {
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        var snapshot = Snapshot(scannedAt: today)
+        snapshot.days = [
+            DailyUsage(
+                day: today, agent: .codex, model: "gpt-6.3-astra",
+                usage: Usage(
+                    tokens: Tokens(input: 1_000_000, output: 250_000, read: 500_000, write: 100_000),
+                    requests: 12, cost: 4.25, pricing: Pricing(explained: 12))),
+            DailyUsage(
+                day: today, agent: .pi, model: "未知模型",
+                usage: Usage(tokens: Tokens(input: 500, output: 100), requests: 1, unpriced: 1)),
+        ]
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            let source = ShareSource(snapshot: snapshot, selection: UsageSelection(), now: today)
+            #expect(source.subtitle.hasSuffix("All Tools"))
+            let costReceipt = ShareReceipt(source: source, options: ShareOptions(metric: .cost))
+            #expect(costReceipt.heading == "Today's AI Usage Receipt")
+            #expect(costReceipt.heroEyebrow == "Known Cost")
+            #expect(costReceipt.heroValue == "$4.25")
+            #expect(costReceipt.kpiRows.first(where: { $0.label == "Streak" })?.value == "1 day")
+            #expect(costReceipt.pricingNotice == "* Known costs only; 1 request has no pricing.")
+            #expect(costReceipt.groups.flatMap(\.models).contains { $0.label == "Unknown model" })
+            #expect(costReceipt.plainTextSummary().contains("Tool / Model (Cost)"))
+            #expect(!costReceipt.plainTextSummary().contains("未知模型"))
+
+            let privateReceipt = ShareReceipt(
+                source: source, options: ShareOptions(metric: .cost, hideCost: true, hideModels: true))
+            let text = privateReceipt.plainTextSummary()
+            #expect(privateReceipt.heroEyebrow == "Total Tokens")
+            #expect(privateReceipt.heroValue == "1.85M")
+            #expect(!text.contains("$"))
+            #expect(!text.contains("Cost"))
+            #expect(!text.contains("unpriced"))
+            #expect(!text.contains("gpt-6.3-astra"))
+        }
+    }
+
+    @Test("AppLanguage persists per-app AppleLanguages cleanly and computes restart need")
+    func appLanguagePersistence() throws {
+        let suite = "io.github.js-banana.neko.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(AppLanguage.current(domain: suite, defaults: defaults) == .system)
+        AppLanguage.english.apply(to: defaults)
+        #expect(AppLanguage.current(domain: suite, defaults: defaults) == .english)
+        AppLanguage.simplifiedChinese.apply(to: defaults)
+        #expect(AppLanguage.current(domain: suite, defaults: defaults) == .simplifiedChinese)
+        AppLanguage.system.apply(to: defaults)
+        #expect(AppLanguage.current(domain: suite, defaults: defaults) == .system)
+
+        #expect(AppLanguage.english.requiresRestart(activeLanguage: "zh-Hans", preferredLanguages: ["zh-Hans-CN"]))
+        #expect(!AppLanguage.english.requiresRestart(activeLanguage: "en", preferredLanguages: ["zh-Hans-CN"]))
+        #expect(
+            !AppLanguage.simplifiedChinese.requiresRestart(
+                activeLanguage: "zh-Hans", preferredLanguages: ["zh-Hans-CN"]))
+        #expect(AppLanguage.system.requiresRestart(activeLanguage: "en", preferredLanguages: ["zh-Hans-CN"]))
+        #expect(!AppLanguage.system.requiresRestart(activeLanguage: "en", preferredLanguages: ["en-US"]))
+        #expect(!AppLanguage.system.requiresRestart(activeLanguage: "en", preferredLanguages: ["ja-JP"]))
+    }
+
+    @Test("MenuSpacing persists canonical Chinese raw values regardless of active locale")
+    func menuSpacingPersistenceStable() throws {
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            let encoded = try? JSONEncoder().encode(MenuSpacing.relaxed)
+            #expect(encoded.flatMap { String(data: $0, encoding: .utf8) } == "\"宽松\"")
+            #expect(MenuSpacing.relaxed.title == "Relaxed")
+        }
+    }
+}

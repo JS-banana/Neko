@@ -66,7 +66,7 @@ nonisolated struct ShareSource: Sendable {
         streak = count
     }
 
-    var subtitle: String { dateLabel + "  ·  " + (selection.client?.title ?? "全部客户端") }
+    var subtitle: String { dateLabel + "  ·  " + (selection.client?.title ?? L10n.text("全部客户端")) }
 
     func updated(with snapshot: Snapshot, now: Date) -> ShareSource {
         var original = selection
@@ -159,13 +159,17 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
     let summaryRows: [Row]
     let pricingNotice: String?
     let suggestedFilename: String
-    let footerPrimary = "Neko · macOS 本机 AI 用量统计"
-    let footerSecondary = "本机生成 · 不含对话内容"
-    let stubHeadline = "猫猫已核账 · 留作纪念"
+    let footerPrimary: String
+    let footerSecondary: String
+    let stubHeadline: String
     let stubStamp = "— NEKO —"
-    let previewTitle = "Neko AI 用量小票"
+    let previewTitle: String
 
     init(source: ShareSource, options: ShareOptions) {
+        footerPrimary = L10n.text("Neko · macOS 本机 AI 用量统计")
+        footerSecondary = L10n.text("本机生成 · 不含对话内容")
+        stubHeadline = L10n.text("猫猫已核账 · 留作纪念")
+        previewTitle = L10n.text("Neko AI 用量小票")
         let report = source.report
         let usage = report.total
         let metric = options.effectiveMetric
@@ -175,84 +179,95 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         if single {
             let day = report.selection.lowerBound
             if day == report.today {
-                heading = "今日 AI 用量小票"
+                heading = L10n.text("今日 AI 用量小票")
             } else if day == calendar.date(byAdding: .day, value: -1, to: report.today) {
-                heading = "昨日 AI 用量小票"
+                heading = L10n.text("昨日 AI 用量小票")
             } else {
-                heading = "单日 AI 用量小票"
+                heading = L10n.text("单日 AI 用量小票")
             }
         } else {
             heading =
                 switch report.period {
-                case .week: "近 7 天 AI 用量小票"
-                case .month: "近 30 天 AI 用量小票"
-                case .all: "累计 AI 用量小票"
-                default: "区间 AI 用量小票"
+                case .week: L10n.text("近 7 天 AI 用量小票")
+                case .month: L10n.text("近 30 天 AI 用量小票")
+                case .all: L10n.text("累计 AI 用量小票")
+                default: L10n.text("区间 AI 用量小票")
                 }
         }
-        tagline = usage.requests > 0 ? (single ? "猫猫又记下了忙碌的一天。" : "每一次对话，猫猫都认真记账。") : "猫猫在键盘边打盹。"
-        var meta = [Row(single ? "日期" : "周期", source.dateLabel), Row("出具时间", source.issuedLabel)]
-        if let client = source.selection.client { meta.append(Row("客户端", client.title)) }
+        tagline =
+            usage.requests > 0
+            ? (single ? L10n.text("猫猫又记下了忙碌的一天。") : L10n.text("每一次对话，猫猫都认真记账。"))
+            : L10n.text("猫猫在键盘边打盹。")
+        var meta = [
+            Row(single ? L10n.text("日期") : L10n.text("周期"), source.dateLabel),
+            Row(L10n.text("出具时间"), source.issuedLabel),
+        ]
+        if let client = source.selection.client { meta.append(Row(L10n.text("客户端"), client.title)) }
         metaRows = meta
         suggestedFilename = source.filename
 
         let uncertain = source.incomplete && usage.requests == 0
         let costTitle = Self.costTitle(usage)
         let cost = uncertain ? "—" : Self.formatCost(usage)
-        let disclaimer = uncertain ? "部分来源未能读取" : Self.costDisclaimer(usage)
+        let disclaimer = uncertain ? L10n.text("部分来源未能读取") : Self.costDisclaimer(usage)
         let tokens = uncertain ? "—" : Self.formatTokens(usage.tokens.total)
         if metric == .cost {
             heroEyebrow = costTitle
             heroValue = cost
             heroFootnote = disclaimer
         } else {
-            heroEyebrow = "总 Token 用量"
+            heroEyebrow = L10n.text("总 Token 用量")
             heroValue = tokens
-            heroFootnote = uncertain ? "部分来源未能读取" : Self.number(usage.tokens.total) + " Token"
+            heroFootnote = uncertain ? L10n.text("部分来源未能读取") : L10n.text("\(usage.tokens.total) Token")
         }
         var kpis = [
-            single ? Row("连续活跃", "\(source.streak) 天") : Row("活跃天数", "\(source.activeDays) / \(source.span) 天"),
-            Row(usage.aggregates > 0 ? "有效记录" : "有效请求", Self.number(usage.requests)),
+            single
+                ? Row(L10n.text("连续活跃"), L10n.text("\(source.streak) 天"))
+                : Row(L10n.text("活跃天数"), L10n.text("\(source.activeDays) / \(source.span) 天")),
+            Row(usage.aggregates > 0 ? L10n.text("有效记录") : L10n.text("有效请求"), Self.number(usage.requests)),
         ]
         if let ratio = source.averageRatio(metric) {
-            kpis.append(Row("对比活跃日均", String(format: "%.1f×", locale: Locale(identifier: "en_US_POSIX"), ratio)))
+            kpis.append(
+                Row(L10n.text("对比活跃日均"), String(format: "%.1f×", locale: Locale(identifier: "en_US_POSIX"), ratio)))
         } else if !single && source.streak > 0 {
-            kpis.append(Row("连续活跃", "\(source.streak) 天"))
+            kpis.append(Row(L10n.text("连续活跃"), L10n.text("\(source.streak) 天")))
         }
         kpiRows = uncertain ? [] : kpis
-        trendTitle = report.monthly ? "按月走势" : "每日走势"
+        trendTitle = report.monthly ? L10n.text("按月走势") : L10n.text("每日走势")
         (trendBars, trendDetail, trendLegend) = Self.trend(report, metric: metric, calendar: calendar)
 
-        breakdownLeftHeader = options.hideModels ? "客户端" : "客户端 / 模型"
-        breakdownRightHeader = metric.rawValue
+        breakdownLeftHeader = options.hideModels ? L10n.text("客户端") : L10n.text("客户端 / 模型")
+        breakdownRightHeader = metric.title
         (groups, hiddenAgentCount, hiddenAgentsValueText) = Self.breakdown(
             report.rows, metric: metric, hideModels: options.hideModels)
-        emptyBreakdownMessage = usage.requests > 0 ? nil : "当前周期暂无已收录的 AI 用量记录。"
+        emptyBreakdownMessage = usage.requests > 0 ? nil : L10n.text("当前周期暂无已收录的 AI 用量记录。")
 
         var summary: [Row] = []
         if metric == .cost {
-            summary.append(Row("总 Token", tokens))
+            summary.append(Row(L10n.text("总 Token"), tokens))
         } else if !options.hideCost {
             summary.append(Row(costTitle, cost, detail: disclaimer))
         }
         let counts = usage.tokens
         if !uncertain {
-            summary.append(Row("输入", Self.formatTokens(counts.input)))
-            summary.append(Row("输出", Self.formatTokens(counts.output)))
-            if counts.read > 0 { summary.append(Row("缓存读取", Self.formatTokens(counts.read))) }
-            if counts.write > 0 { summary.append(Row("缓存写入", Self.formatTokens(counts.write))) }
-            if counts.reasoning > 0 { summary.append(Row("推理", Self.formatTokens(counts.reasoning))) }
+            summary.append(Row(L10n.text("输入"), Self.formatTokens(counts.input)))
+            summary.append(Row(L10n.text("输出"), Self.formatTokens(counts.output)))
+            if counts.read > 0 { summary.append(Row(L10n.text("缓存读取"), Self.formatTokens(counts.read))) }
+            if counts.write > 0 { summary.append(Row(L10n.text("缓存写入"), Self.formatTokens(counts.write))) }
+            if counts.reasoning > 0 { summary.append(Row(L10n.text("推理"), Self.formatTokens(counts.reasoning))) }
             if let hit = counts.hitRate {
                 summary.append(
-                    Row("缓存命中率", hit.formatted(.percent.locale(Self.locale).precision(.fractionLength(0...1)))))
+                    Row(
+                        L10n.text("缓存命中率"),
+                        hit.formatted(.percent.locale(Self.locale).precision(.fractionLength(0...1)))))
             }
         }
         summaryRows = summary
         var notes: [String] = []
         if metric == .cost && usage.partial {
-            notes.append("* 表示仅计已知费用，另有 \(usage.unpriced) 条记录缺价。")
+            notes.append(L10n.text("* 表示仅计已知费用，另有 \(usage.unpriced) 条记录缺价。"))
         }
-        if source.incomplete { notes.append("部分本机来源未能完整读取，仅统计已收录的记录。") }
+        if source.incomplete { notes.append(L10n.text("部分本机来源未能完整读取，仅统计已收录的记录。")) }
         pricingNotice = notes.isEmpty ? nil : notes.joined(separator: "\n")
     }
 
@@ -268,15 +283,17 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         if !trendBars.isEmpty, !trendDetail.isEmpty { lines.append("\(trendTitle) · \(trendDetail)") }
         if let emptyBreakdownMessage { lines.append(emptyBreakdownMessage) }
         if !groups.isEmpty {
-            lines += ["", "\(breakdownLeftHeader)（\(breakdownRightHeader)）"]
+            lines += ["", L10n.text("\(breakdownLeftHeader)（\(breakdownRightHeader)）")]
             for group in groups {
                 lines.append("• \(group.title)  \(group.valueText)")
                 for model in group.models { lines.append("  - \(model.label)  \(model.value)") }
                 if let extra = group.hiddenModelsValueText {
-                    lines.append("  - 另有 \(group.hiddenModelCount) 个模型  \(extra)")
+                    lines.append("  - \(L10n.text("另有 \(group.hiddenModelCount) 个模型"))  \(extra)")
                 }
             }
-            if let extra = hiddenAgentsValueText { lines.append("• 另有 \(hiddenAgentCount) 个客户端  \(extra)") }
+            if let extra = hiddenAgentsValueText {
+                lines.append("• \(L10n.text("另有 \(hiddenAgentCount) 个客户端"))  \(extra)")
+            }
         }
         lines.append("")
         for row in summaryRows { append(row) }
@@ -289,18 +306,18 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
     private static func number(_ value: Int) -> String { value.formatted(.number.locale(locale)) }
 
     private static func costTitle(_ usage: Usage) -> String {
-        if usage.unpriced > 0 { return usage.partial ? "已知费用" : "暂无报价" }
-        if usage.pricing.reported == usage.requests && usage.requests > 0 { return "日志记录金额" }
-        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return "客户端估算费用" }
-        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return "折算总费用" }
-        return "API 估算费用"
+        if usage.unpriced > 0 { return usage.partial ? L10n.text("已知费用") : L10n.text("暂无报价") }
+        if usage.pricing.reported == usage.requests && usage.requests > 0 { return L10n.text("日志记录金额") }
+        if usage.pricing.clientEstimated == usage.requests && usage.requests > 0 { return L10n.text("客户端估算费用") }
+        if usage.pricing.reported + usage.pricing.clientEstimated > 0 { return L10n.text("折算总费用") }
+        return L10n.text("API 估算费用")
     }
 
     private static func costDisclaimer(_ usage: Usage) -> String {
-        if usage.requests > 0 && !usage.hasPrice { return "当前模型暂缺公开费率" }
-        if usage.partial { return "含 \(usage.unpriced) 条缺价记录 · 仅计已知金额 · 非实际账单" }
-        if usage.requests > 0 && usage.pricing.reported == usage.requests { return "来自本机用量记录 · 非实际账单" }
-        return "API 等价估算 · 非实际账单"
+        if usage.requests > 0 && !usage.hasPrice { return L10n.text("当前模型暂缺公开费率") }
+        if usage.partial { return L10n.text("含 \(usage.unpriced) 条缺价记录 · 仅计已知金额 · 非实际账单") }
+        if usage.requests > 0 && usage.pricing.reported == usage.requests { return L10n.text("来自本机用量记录 · 非实际账单") }
+        return L10n.text("API 等价估算 · 非实际账单")
     }
 
     private static func trend(_ report: Report, metric: Metric, calendar: Calendar) -> ([TrendBar], String, String?) {
@@ -331,13 +348,13 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         }
         var detail = ""
         if let peakIndex, peak > 0 {
-            let prefix = metric == .cost && report.total.unpriced > 0 ? "已知峰值" : "峰值"
+            let prefix = metric == .cost && report.total.unpriced > 0 ? L10n.text("已知峰值") : L10n.text("峰值")
             detail = prefix + " " + format(values[peakIndex], metric: metric)
         }
         var legend: [String] = []
-        if bars.contains(where: { $0.kind == .unpriced }) { legend.append("虚线表示缺价") }
-        if bars.contains(where: { $0.kind == .partial }) { legend.append("空心柱仅计已知费用") }
-        if bars.contains(where: { $0.kind == .zero }) { legend.append("横线表示零费用") }
+        if bars.contains(where: { $0.kind == .unpriced }) { legend.append(L10n.text("虚线表示缺价")) }
+        if bars.contains(where: { $0.kind == .partial }) { legend.append(L10n.text("空心柱仅计已知费用")) }
+        if bars.contains(where: { $0.kind == .zero }) { legend.append(L10n.text("横线表示零费用")) }
         return (bars, detail, legend.isEmpty ? nil : legend.joined(separator: " · "))
     }
 
@@ -364,7 +381,7 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
                     let a = score(byModel[$0]!), b = score(byModel[$1]!)
                     return a == b ? $0 < $1 : a > b
                 }
-                models = sorted.prefix(limit).map { Row($0, format(byModel[$0]!, metric: metric)) }
+                models = sorted.prefix(limit).map { Row(L10n.modelName($0), format(byModel[$0]!, metric: metric)) }
                 let hidden = sorted.dropFirst(limit)
                 hiddenCount = hidden.count
                 if !hidden.isEmpty { other = format(hidden.reduce(Usage()) { $0 + byModel[$1]! }, metric: metric) }
@@ -396,11 +413,7 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
     }
 
     private static func formatTokens(_ value: Int) -> String {
-        if value < 10_000 { return number(value) }
-        let divisor = value >= 100_000_000 ? 100_000_000.0 : 10_000.0
-        let amount = Double(value) / divisor
-        let text = amount.formatted(.number.locale(locale).precision(.fractionLength(0...(amount >= 100 ? 1 : 2))))
-        return text + (divisor == 10_000 ? "万" : "亿")
+        L10n.formatTokens(value, numberLocale: locale)
     }
 }
 

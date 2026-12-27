@@ -13,6 +13,7 @@ nonisolated struct Quota: Codable, Equatable, Identifiable, Sendable {
         let minutes: Int?
         let scope: String?
         var id: String { (scope ?? "") + ":" + (minutes.map(String.init) ?? name) }
+        var displayName: String { L10n.windowName(name) }
 
         init?(name: String, used: Double?, reset: Date?, minutes: Int? = nil, scope: String? = nil) {
             guard let used, used.isFinite, used >= 0, used <= 100 else { return nil }
@@ -48,11 +49,13 @@ nonisolated struct Quota: Codable, Equatable, Identifiable, Sendable {
         let name: String
         let remaining: Double
         let reset: Date?
+        var displayName: String { L10n.windowName(name) }
     }
 
     let id: String
     let title: String
     let source: String
+    var displaySource: String { L10n.quotaSource(source) }
     // Preserve source values. A provider's label "Pro" is not the Codex enum "pro".
     var plan: String?
     var codexOrigin: CodexOrigin?

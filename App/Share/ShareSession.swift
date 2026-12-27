@@ -125,15 +125,15 @@ final class ShareSession: Identifiable {
         if ShareClipboard.copyImage(card, to: pasteboard) {
             finish()
         } else {
-            finish(Notice(message: "复制图片失败，请重试。", error: true))
+            finish(Notice(message: L10n.text("复制图片失败，请重试。"), error: true))
         }
     }
 
     func copyText(to pasteboard: NSPasteboard = ShareClipboard.destination) {
         if ShareClipboard.copyText(receipt.plainTextSummary(), to: pasteboard) {
-            finish(Notice(message: "已复制文字摘要"))
+            finish(Notice(message: L10n.text("已复制文字摘要")))
         } else {
-            finish(Notice(message: "复制文字失败，请重试。", error: true))
+            finish(Notice(message: L10n.text("复制文字失败，请重试。"), error: true))
         }
     }
 
@@ -145,7 +145,7 @@ final class ShareSession: Identifiable {
             let outcome = try await ShareSaveExporter.savePNG(
                 card.rendered, defaultFilename: receipt.suggestedFilename, window: window)
             guard requested == generation, case .saved(let url) = outcome else { return }
-            finish(Notice(message: "已保存 PNG", url: url))
+            finish(Notice(message: L10n.text("已保存 PNG"), url: url))
         } catch {
             guard requested == generation else { return }
             finish(Notice(message: error.localizedDescription, error: true))

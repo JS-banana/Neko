@@ -106,7 +106,7 @@ struct MenuPanel: View {
             .foregroundStyle(.primary.opacity(hoveringTitle || contrast == .increased ? 1 : 0.82))
             .onHover { hoveringTitle = $0 }
             .padding(.leading, -Layout.small)
-            .accessibilityLabel("打开 Neko").help("打开 Neko · " + app.page.title)
+            .accessibilityLabel("打开 Neko").help(L10n.text("打开 Neko · \(app.page.title)"))
             if app.accounts.loadFailed {
                 Image(systemName: "person.crop.circle.badge.questionmark")
                     .foregroundStyle(Color(.muted)).accessibilityLabel("无法读取账户配置").help("无法读取账户配置")
@@ -192,7 +192,7 @@ struct MenuPanel: View {
                         .help("分享今天全部客户端的用量小票")
                         .accessibilityLabel("分享今日用量小票")
                     }
-                    PanelDisclosure(title: "今天", expanded: $todayExpanded)
+                    PanelDisclosure(title: L10n.text("今天"), expanded: $todayExpanded)
                 }
                 if !items.isEmpty || app.todayReady {
                     Button {
@@ -259,10 +259,11 @@ struct MenuPanel: View {
                                         let models = Dictionary(grouping: rows, by: \.model).mapValues(\.totalUsage)
                                         ForEach(Metric.tokens.orderedModels(models), id: \.self) { name in
                                             if let usage = models[name] {
+                                                let displayName = L10n.modelName(name)
                                                 HStack(spacing: Layout.small) {
                                                     ModelMark(model: name, size: 12)
-                                                    Text(name).font(.system(size: 11, design: .monospaced))
-                                                        .truncationMode(.middle).help(name)
+                                                    Text(displayName).font(.system(size: 11, design: .monospaced))
+                                                        .truncationMode(.middle).help(displayName)
                                                     Spacer(minLength: Layout.tiny)
                                                     Text(Format.tokens(usage.tokens.total))
                                                         .font(Layout.detail).monospacedDigit().fixedSize()
@@ -316,7 +317,7 @@ private struct PanelDisclosure: View {
     @Environment(\.nekoReduceMotion) private var reduceMotion
 
     var body: some View {
-        let action = (expanded ? "收起" : "展开") + title
+        let action = expanded ? L10n.text("收起 \(title)") : L10n.text("展开 \(title)")
         Button {
             withAnimation(reduceMotion ? nil : Layout.ease) { expanded.toggle() }
         } label: {
@@ -343,16 +344,20 @@ private struct PanelWeek: View {
                     Text("最近 7 天").font(Layout.row).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Picker("趋势指标", selection: $app.menuMetric) {
-                        ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(Metric.allCases) { Text($0.title).tag($0) }
                     }
                     .labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).fixedSize()
                     .font(Layout.label).foregroundStyle(Color(.muted))
-                    PanelDisclosure(title: "最近 7 天", expanded: $expanded)
+                    PanelDisclosure(title: L10n.text("最近 7 天"), expanded: $expanded)
                 }
                 if expanded {
                     if report.total.requests == 0 {
-                        Text(app.todayReady ? "最近 7 天暂无用量" : app.isScanning ? "正在扫描…" : "请检查本机来源")
-                            .font(Layout.detail).foregroundStyle(Color(.muted))
+                        Text(
+                            app.todayReady
+                                ? L10n.text("最近 7 天暂无用量")
+                                : app.isScanning ? L10n.text("正在扫描…") : L10n.text("请检查本机来源")
+                        )
+                        .font(Layout.detail).foregroundStyle(Color(.muted))
                     } else {
                         plot
                     }
@@ -373,8 +378,8 @@ private struct PanelWeek: View {
         let highlighted = hover ?? (maximum > 0 ? peak : nil)
         return Chart {
             ForEach(days.indices, id: \.self) { i in
-                let x = PlottableValue.value("日期", Double(i))
-                let y = PlottableValue.value(metric.rawValue, metric.value(usage[i]))
+                let x = PlottableValue.value(L10n.text("日期"), Double(i))
+                let y = PlottableValue.value(metric.title, metric.value(usage[i]))
                 AreaMark(x: x, y: y, stacking: .unstacked)
                     .interpolationMethod(.monotone)
                     .foregroundStyle(
@@ -392,10 +397,14 @@ private struct PanelWeek: View {
                         if i == highlighted {
                             let tokens = Format.tokens(usage[i].tokens.total)
                             let cost = Format.cost(usage[i])
-                            Text(hover == nil ? (metric == .cost ? cost : tokens) : "\(tokens) Token · \(cost)")
-                                .font(Layout.label).monospacedDigit().lineLimit(1).fixedSize()
-                                .padding(.horizontal, Layout.tiny)
-                                .background(Color(.surface).opacity(hover == nil ? 0 : 0.96), in: Capsule())
+                            Text(
+                                hover == nil
+                                    ? (metric == .cost ? cost : tokens)
+                                    : L10n.text("\(tokens) Token · \(cost)")
+                            )
+                            .font(Layout.label).monospacedDigit().lineLimit(1).fixedSize()
+                            .padding(.horizontal, Layout.tiny)
+                            .background(Color(.surface).opacity(hover == nil ? 0 : 0.96), in: Capsule())
                         }
                     }
             }
@@ -416,7 +425,7 @@ private struct PanelWeek: View {
                         app.selection.showWeekDay(day, metric: metric)
                         show(.overview)
                     } label: {
-                        Text(today ? "今天" : Format.shortDate(day))
+                        Text(today ? L10n.text("今天") : Format.shortDate(day))
                             .font(today ? Layout.label : Layout.detail).monospacedDigit()
                             .foregroundStyle(today || hover == i ? Color.primary : Color(.muted))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -428,7 +437,7 @@ private struct PanelWeek: View {
                         if inside { hover = i } else if hover == i { hover = nil }
                     }
                     .accessibilityLabel(Format.date(day))
-                    .accessibilityValue("\(usage[i].tokens.total.formatted()) Token，\(Format.cost(usage[i]))")
+                    .accessibilityValue(L10n.text("\(usage[i].tokens.total) Token，\(Format.cost(usage[i]))"))
                     .accessibilityHint("打开当天的用量明细")
                 }
             }
@@ -493,12 +502,14 @@ private struct PanelSystem: View {
                                             .accessibilityLabel("已用 \(Format.gigabytes(used)) GB，共 \(total) GB")
                                         SystemGraph(monitor: monitor, metric: .memory, compact: true).frame(height: 13)
                                     case .network(let up, let down):
-                                        Text("↑ " + Format.speed(up)).accessibilityLabel("上传 " + Format.speed(up))
-                                        Text("↓ " + Format.speed(down)).accessibilityLabel("下载 " + Format.speed(down))
+                                        Text("↑ " + Format.speed(up)).accessibilityLabel(
+                                            L10n.text("上传 \(Format.speed(up))"))
+                                        Text("↓ " + Format.speed(down)).accessibilityLabel(
+                                            L10n.text("下载 \(Format.speed(down))"))
                                     case .networkGap(let state):
                                         Image(systemName: state.symbol)
                                             .font(Layout.heading).foregroundStyle(Color(.muted))
-                                            .frame(height: 32).accessibilityLabel(state.rawValue)
+                                            .frame(height: 32).accessibilityLabel(state.title)
                                     }
                                 }
                                 .frame(minWidth: metric == .network ? 86 : nil, alignment: .leading)
@@ -522,9 +533,9 @@ private struct PanelSystem: View {
 
     private func help(_ reading: MenuReading) -> String {
         switch reading {
-        case .memory(_, let pressure?): "内存" + Format.pressure(pressure) + "，查看趋势"
-        case .networkGap(let state): state.rawValue
-        default: "查看 \(reading.id.title) 趋势"
+        case .memory(_, let pressure?): L10n.text("内存\(Format.pressure(pressure))，查看趋势")
+        case .networkGap(let state): state.title
+        default: L10n.text("查看 \(reading.id.title) 趋势")
         }
     }
 }
