@@ -221,6 +221,53 @@ struct LocalizationTests {
             #expect(compatConn.alias == nil)
             #expect(compatConn.title == "兼容用量接口")
         }
+
+        // An explicit options.alias must not be hidden even if it matches a default provider label.
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            var opts = AccountOptions()
+            opts.alias = "GLM · Balance"
+            let explicitAliasConn = Connection(id: glmFromZH.id, api: glmFromZH, options: opts)
+            #expect(explicitAliasConn.alias == "GLM · Balance")
+            #expect(explicitAliasConn.title == "GLM · Balance")
+        }
+    }
+
+    @MainActor
+    @Test("Editing an API account after switching language preserves an explicit custom alias")
+    func crossLanguageAPIAccountEditPreservesAlias() async throws {
+        actor MemoryClient: APIAccountClient {
+            func save(_ key: String, for account: APIAccount) throws {}
+            func update(_ old: APIAccount, to account: APIAccount, key: String) throws {}
+            func remove(_ account: APIAccount) throws {}
+            func copyKey(for account: APIAccount, from oldBundleID: String) throws {}
+            func matches(_ secret: String, account: APIAccount) throws -> Bool { false }
+            func query(_ account: APIAccount, background: Bool) async throws -> Quota { throw QuotaError.schema }
+        }
+
+        let suite = "io.github.js-banana.neko.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let accounts = Accounts(client: MemoryClient(), defaults: defaults)
+        let created = APIAccount(provider: .bigModel, name: "GLM · 账户余额")
+        try await accounts.save(created, key: "secret-key")
+        accounts.display[created.id].alias = "Work Account"
+
+        // Re-save with the English default name for the same provider (as happens across a language switch).
+        var edited = created
+        edited.name = "GLM · Balance"
+        try await accounts.save(edited, key: "", replacing: created)
+        #expect(accounts.display[created.id].alias == "Work Account")
+
+        // Reload from persisted defaults and verify alias survives.
+        let reloaded = Accounts(client: MemoryClient(), defaults: defaults)
+        #expect(reloaded.display[created.id].alias == "Work Account")
+
+        // An actual custom rename in APIEditor still clears the old alias.
+        var renamed = edited
+        renamed.name = "Team GLM"
+        try await reloaded.save(renamed, key: "", replacing: edited)
+        #expect(reloaded.display[created.id].alias == nil)
     }
 
     @Test("ShareReceipt freezes localized summary strings and keeps distinct model IDs")

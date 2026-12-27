@@ -110,7 +110,7 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
     var alias: String? {
         if let custom = options.alias {
-            return custom == service || api?.provider.isDefaultName(custom) == true ? nil : custom
+            return custom == service ? nil : custom
         }
         guard let api, !api.provider.isDefaultName(api.name), api.name != service else { return nil }
         return api.name

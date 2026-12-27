@@ -83,7 +83,11 @@ final class Accounts {
                         paused: previousDisplay.paused, visible: previousDisplay.visible)
                 }
             }
-            if account.name != previous.name { display[account.id].alias = nil }
+            let bothDefault =
+                account.provider == previous.provider
+                && previous.provider.isDefaultName(previous.name)
+                && account.provider.isDefaultName(account.name)
+            if account.name != previous.name && !bothDefault { display[account.id].alias = nil }
             if let index = saved.firstIndex(of: previous) { saved[index] = account }
         } else {
             guard !saved.contains(where: { $0.id == account.id }) else { throw QuotaError.configuration }

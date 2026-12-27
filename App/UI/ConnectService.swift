@@ -326,8 +326,16 @@ struct APIEditor: View {
 
     private var account: APIAccount {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String
+        if !title.isEmpty {
+            resolvedName = String(title.prefix(64))
+        } else if let previous, previous.provider == provider, provider.isDefaultName(previous.name) {
+            resolvedName = previous.name
+        } else {
+            resolvedName = provider.title
+        }
         return APIAccount(
-            id: id, provider: provider, name: title.isEmpty ? provider.title : String(title.prefix(64)),
+            id: id, provider: provider, name: resolvedName,
             customURL: provider == .compatible ? address.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
             needsLegacyKey: key.isEmpty && variable == nil ? previous?.needsLegacyKey : nil)
     }
