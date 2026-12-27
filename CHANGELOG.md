@@ -1,5 +1,13 @@
 # Neko changelog
 
+## 0.5.1
+
+- Share usage receipts from the dashboard using the receipt button, toolbar menu, or ⇧⌘S. Receipts capture the selected dates, drill-down day, tool filter, and primary metric. The Today shortcut in the menu bar shares all tools for today without changing dashboard filters.
+- Printing, tear-off, preview, and export share a snapshot of the report from when the receipt opened. Rebuild manually after a background scan or repricing update.
+- Hide costs or model details before sharing, switch the primary metric, and choose a background. Hiding costs switches the receipt to tokens and removes dollar amounts from the image, text summary, and VoiceOver description.
+- Drag down to tear off the receipt or press Space to skip printing. Click the preview to zoom in, copy the image (⌘C) or text summary (⇧⌘C), save a PNG (⌘S), drag the image out, or use macOS sharing. Turn on Skip Print Animation in Settings → Share Receipt, or let Reduce Motion open the panel directly.
+- Receipt cost trends distinguish days with no usage, zero cost, missing prices, and partial pricing. Partial totals include only known costs, and daily-average multipliers are omitted when costs cannot be compared.
+
 ## 0.5.0
 
 - Click the menu bar cat to see today's usage and a seven-day trend. Switch between tokens and cost, then click a day to see which tools and models you used.
