@@ -208,8 +208,11 @@ enum Format {
             if L10n.isChinese { return "\(Calendar.current.component(.month, from: day))月" }
             return day.formatted(.dateTime.month(.abbreviated).locale(L10n.locale))
         }
-        let parts = Calendar.current.dateComponents([.month, .day], from: day)
-        return "\(parts.month!)/\(parts.day!)"
+        if L10n.isChinese {
+            let parts = Calendar.current.dateComponents([.month, .day], from: day)
+            return "\(parts.month!)/\(parts.day!)"
+        }
+        return day.formatted(.dateTime.month(.abbreviated).day().locale(L10n.locale))
     }
 
     static func range(_ dates: ClosedRange<Date>) -> String {
@@ -232,15 +235,26 @@ enum Format {
     }
 
     static func clock(_ date: Date) -> String {
-        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(L10n.locale))
+        date.formatted(
+            Date.VerbatimFormatStyle(
+                format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+                timeZone: .current,
+                calendar: .current
+            )
+        )
     }
 
     static func tokens(_ value: Int) -> String {
         L10n.formatTokens(value)
     }
 
+    static func tokensWithUnit(_ count: Int) -> String {
+        if L10n.isChinese { return tokens(count) + " Token" }
+        return count == 1 ? "1 token" : "\(tokens(count)) tokens"
+    }
+
     static func dollars(_ amount: Double) -> String {
-        "$" + max(0, amount).formatted(.number.precision(.fractionLength(2)))
+        "$" + max(0, amount).formatted(.number.locale(L10n.locale).precision(.fractionLength(2)))
     }
 
     static func requests(_ usage: Usage) -> String {
@@ -266,7 +280,7 @@ enum Format {
     }
 
     static func percent(_ ratio: Double) -> String {
-        ratio.formatted(.percent.precision(.fractionLength(0...1)))
+        ratio.formatted(.percent.locale(L10n.locale).precision(.fractionLength(0...1)))
     }
 }
 

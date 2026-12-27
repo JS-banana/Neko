@@ -33,9 +33,8 @@ struct TrendCard: View {
                 if let hover, report.points.indices.contains(hover) {
                     let point = report.points[hover]
                     Text(
-                        L10n.text(
-                            "\(hoverDate(point.day)) · \(Format.tokens(point.usage.tokens.total)) Token · \(Format.cost(point.usage))"
-                        )
+                        verbatim:
+                            "\(hoverDate(point.day)) · \(Format.tokensWithUnit(point.usage.tokens.total)) · \(Format.cost(point.usage))"
                     )
                     .font(Layout.detail).lineLimit(1).minimumScaleFactor(0.8)
                 } else {
@@ -84,9 +83,8 @@ struct TrendCard: View {
                     if let hover, report.points.indices.contains(hover) {
                         let point = report.points[hover]
                         Text(
-                            L10n.text(
-                                "\(hoverDate(point.day)) · \(Format.tokens(point.usage.tokens.total)) Token · \(Format.cost(point.usage))"
-                            )
+                            verbatim:
+                                "\(hoverDate(point.day)) · \(Format.tokensWithUnit(point.usage.tokens.total)) · \(Format.cost(point.usage))"
                         )
                         .font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
                         .lineLimit(1).minimumScaleFactor(0.8)

@@ -196,4 +196,83 @@ struct LocalizationTests {
             #expect(MenuSpacing.relaxed.title == "Relaxed")
         }
     }
+
+    @Test("Default API account names stay localized across language switches while custom aliases persist")
+    func apiAccountDefaultNamesAcrossLanguages() {
+        let glmFromZH = APIAccount(provider: .bigModel, name: "GLM · 账户余额")
+        let compatibleFromZH = APIAccount(provider: .compatible, name: "兼容用量接口", customURL: "https://example.com/u")
+        let compatibleFromEN = APIAccount(
+            provider: .compatible, name: "Compatible Endpoint", customURL: "https://example.com/u")
+        let custom = APIAccount(provider: .bigModel, name: "Work GLM")
+
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            let glmConn = Connection(id: glmFromZH.id, api: glmFromZH, options: .init())
+            let compatConn = Connection(id: compatibleFromZH.id, api: compatibleFromZH, options: .init())
+            let customConn = Connection(id: custom.id, api: custom, options: .init())
+            #expect(glmConn.alias == nil)
+            #expect(glmConn.title == "GLM")
+            #expect(compatConn.alias == nil)
+            #expect(compatConn.title == "Compatible Endpoint")
+            #expect(customConn.alias == "Work GLM")
+            #expect(customConn.title == "Work GLM")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            let compatConn = Connection(id: compatibleFromEN.id, api: compatibleFromEN, options: .init())
+            #expect(compatConn.alias == nil)
+            #expect(compatConn.title == "兼容用量接口")
+        }
+    }
+
+    @Test("ShareReceipt freezes localized summary strings and keeps distinct model IDs")
+    func shareReceiptFrozenSummaryAndDistinctModelIDs() {
+        let today = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_800_000_000))
+        var snapshot = Snapshot(scannedAt: today)
+        // Coexisting unnamed model ("未知模型") and literal "Unknown model" plus folded agents & models
+        snapshot.days = [
+            DailyUsage(
+                day: today, agent: .codex, model: "未知模型",
+                usage: Usage(tokens: Tokens(input: 5000), requests: 5, cost: 2.0, pricing: Pricing(explained: 5))),
+            DailyUsage(
+                day: today, agent: .codex, model: "Unknown model",
+                usage: Usage(tokens: Tokens(input: 4000), requests: 4, cost: 1.5, pricing: Pricing(explained: 4))),
+            DailyUsage(
+                day: today, agent: .codex, model: "gpt-6.3-astra",
+                usage: Usage(tokens: Tokens(input: 3000), requests: 3, cost: 1.0, pricing: Pricing(explained: 3))),
+        ]
+        for (i, agent) in [Agent.claude, .agy, .pi, .dsh, .kimi].enumerated() {
+            snapshot.days.append(
+                DailyUsage(
+                    day: today, agent: agent, model: "m-\(i)",
+                    usage: Usage(
+                        tokens: Tokens(input: 2000 - i * 100), requests: 2, cost: Double(5 - i) * 0.1,
+                        pricing: Pricing(explained: 2))))
+        }
+
+        let zhReceipt = L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            ShareReceipt(
+                source: ShareSource(snapshot: snapshot, selection: UsageSelection(), now: today),
+                options: ShareOptions(metric: .tokens))
+        }
+        let enReceipt = L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            ShareReceipt(
+                source: ShareSource(snapshot: snapshot, selection: UsageSelection(), now: today),
+                options: ShareOptions(metric: .tokens))
+        }
+
+        // Model IDs stay distinct even when display labels collide in English.
+        let codexEN = enReceipt.groups.first { $0.agent == .codex }
+        #expect(codexEN?.models.map(\.label) == ["Unknown model", "Unknown model"])
+        #expect(Set(codexEN?.models.map(\.id) ?? []).count == 2)
+
+        // Calling plainTextSummary() inside the opposite locale must keep the frozen language!
+        let zhTextInEN = L10n.$testLocale.withValue(Locale(identifier: "en")) { zhReceipt.plainTextSummary() }
+        #expect(zhTextInEN.contains("客户端 / 模型（Token）"))
+        #expect(zhTextInEN.contains("另有 1 个模型"))
+        #expect(zhTextInEN.contains("另有 1 个客户端"))
+
+        let enTextInZH = L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) { enReceipt.plainTextSummary() }
+        #expect(enTextInZH.contains("Tool / Model (Tokens)"))
+        #expect(enTextInZH.contains("1 more model"))
+        #expect(enTextInZH.contains("1 more tool"))
+    }
 }

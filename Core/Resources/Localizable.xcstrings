@@ -33,54 +33,6 @@
         }
       }
     },
-    "%@ Token": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Token"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ tokens"
-          }
-        }
-      }
-    },
-    "%@ Token · %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ Token · %2$@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ tokens · %2$@"
-          }
-        }
-      }
-    },
-    "%@ · %@ Token · %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$@ Token · %3$@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$@ tokens · %3$@"
-          }
-        }
-      }
-    },
     "%@ · %@ · %lld Token": {
       "localizations": {
         "zh-Hans": {
@@ -1385,62 +1337,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "~/.zcode/cli/db/db.sqlite or ~/.zcode/projects"
-          }
-        }
-      }
-    },
-    "··· 另有 %lld 个客户端": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "··· 另有 %lld 个客户端"
-          }
-        },
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "··· %lld more tool"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "··· %lld more tools"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "··· 另有 %lld 个模型": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "··· 另有 %lld 个模型"
-          }
-        },
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "··· %lld more model"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "··· %lld more models"
-                }
-              }
-            }
           }
         }
       }

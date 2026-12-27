@@ -13,6 +13,20 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
         }
     }
 
+    var defaultNames: Set<String> {
+        switch self {
+        case .deepSeek: ["DeepSeek"]
+        case .bigModel: ["GLM", "GLM · 账户余额", "GLM · Balance"]
+        case .glmPlan: ["GLM", "GLM · Coding Plan"]
+        case .compatible: ["兼容用量接口", "兼容接口", "Compatible Endpoint", "Compatible API"]
+        }
+    }
+
+    func isDefaultName(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == title || defaultNames.contains(trimmed)
+    }
+
     var endpoint: String {
         switch self {
         case .deepSeek: "https://api.deepseek.com/user/balance"

@@ -105,8 +105,9 @@ struct ConnectService: View {
                     }
                     let services = [Provider.deepSeek, .bigModel, .compatible].filter { item in
                         matches(
-                            item.title + " API Key API 密钥 "
+                            serviceCardName(item) + " " + item.title + " API Key API 密钥 "
                                 + (item == .bigModel ? " Zhipu 智谱 Coding Plan" : "")
+                                + (item == .compatible ? " Compatible API Compatible Endpoint 兼容接口 兼容用量接口" : "")
                                 + agentNames(item))
                     }
                     group(L10n.text("本机已发现"), sources: sources.filter(isLocal), services: services.filter(isDetected))
@@ -158,6 +159,10 @@ struct ConnectService: View {
         L10n.list(Agent.allCases.filter { discovery.agents[item]?.contains($0) == true }.map(\.title))
     }
 
+    private func serviceCardName(_ item: Provider) -> String {
+        item == .bigModel ? "GLM" : item == .compatible ? L10n.text("兼容接口") : item.title
+    }
+
     @ViewBuilder private func group(_ title: String, sources: [LocalService], services: [Provider]) -> some View {
         if !sources.isEmpty || !services.isEmpty {
             VStack(alignment: .leading, spacing: Layout.medium) {
@@ -176,7 +181,7 @@ struct ConnectService: View {
                         tile(source.title, detail: detail, agent: source.agent) { local = source }
                     }
                     ForEach(services) { item in
-                        let name = item == .bigModel ? "GLM" : item == .compatible ? L10n.text("兼容接口") : item.title
+                        let name = serviceCardName(item)
                         let agents = agentNames(item)
                         let count = discovery.agents[item]?.count ?? 0
                         let detail =
@@ -313,7 +318,8 @@ struct APIEditor: View {
         self.previous = previous
         self.back = back
         _provider = State(initialValue: provider)
-        _name = State(initialValue: previous?.name ?? "")
+        let savedName = previous?.name ?? ""
+        _name = State(initialValue: provider.isDefaultName(savedName) ? "" : savedName)
         _address = State(initialValue: previous?.customURL ?? "")
         _id = State(initialValue: previous?.id ?? UUID().uuidString)
     }
@@ -350,7 +356,7 @@ struct APIEditor: View {
                 Picker("服务", selection: $provider) {
                     ForEach(Provider.allCases) { item in Text(item.title).tag(item) }
                 }.onChange(of: provider) { oldValue, _ in
-                    if name == oldValue.title { name = "" }
+                    if oldValue.isDefaultName(name) { name = "" }
                     key = ""
                     variable = nil
                     error = nil

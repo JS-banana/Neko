@@ -301,7 +301,7 @@
                         day: Calendar.current.startOfDay(for: now), agent: .pi, model: "free",
                         usage: Usage(tokens: Tokens(input: 1700), requests: 1, pricing: Pricing(free: 1)))
                 ]
-                guard model.menuHeadline.description == Format.menuToday("$0.00") else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday(Format.dollars(0)) else { exit(68) }
                 await settle()
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-free-\(theme).png"))
                 model.menuMetric = .tokens
@@ -313,7 +313,7 @@
                     exit(68)
                 }
                 model.preferences.setMenuMode(.cost)
-                guard model.menuHeadline.description == Format.menuToday("$0.00") else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday(Format.dollars(0)) else { exit(68) }
                 model.snapshot.sources[.codex] = SourceStatus(accessible: false)
                 guard model.menuHeadline.isEmpty else { exit(68) }
                 model.snapshot.sources = [:]

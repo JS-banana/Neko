@@ -395,12 +395,12 @@ private struct PanelWeek: View {
                         position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .plot), y: .disabled)
                     ) {
                         if i == highlighted {
-                            let tokens = Format.tokens(usage[i].tokens.total)
+                            let count = usage[i].tokens.total
                             let cost = Format.cost(usage[i])
                             Text(
                                 hover == nil
-                                    ? (metric == .cost ? cost : tokens)
-                                    : L10n.text("\(tokens) Token · \(cost)")
+                                    ? (metric == .cost ? cost : Format.tokens(count))
+                                    : "\(Format.tokensWithUnit(count)) · \(cost)"
                             )
                             .font(Layout.label).monospacedDigit().lineLimit(1).fixedSize()
                             .padding(.horizontal, Layout.tiny)

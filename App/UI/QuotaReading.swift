@@ -45,7 +45,7 @@ extension Format {
 
     static func money(_ value: Double, _ currency: String) -> String {
         let symbol = currency == "USD" ? "$" : currency == "CNY" ? "¥" : currency + " "
-        return symbol + value.formatted(.number.precision(.fractionLength(2)))
+        return symbol + value.formatted(.number.locale(L10n.locale).precision(.fractionLength(2)))
     }
 }
 

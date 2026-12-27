@@ -270,6 +270,7 @@
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko.tests;
 				PRODUCT_NAME = NekoTests;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "NEKO_TESTING $(inherited)";
 			};
 			name = Debug;
 		};
@@ -306,6 +307,7 @@
 			buildSettings = {
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.js-banana.neko.tests;
 				PRODUCT_NAME = NekoTests;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "NEKO_TESTING $(inherited)";
 			};
 			name = Release;
 		};

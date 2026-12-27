@@ -30,7 +30,7 @@ struct Overview: View {
                         HStack(spacing: Layout.medium) {
                             Text("今天").font(Layout.row)
                             if today.requests > 0 || app.todayReady {
-                                Text(L10n.text("\(Format.tokens(today.tokens.total)) Token"))
+                                Text(Format.tokensWithUnit(today.tokens.total))
                                 Text(Format.cost(today))
                             } else {
                                 Text(app.isScanning ? L10n.text("正在扫描…") : L10n.text("待检查来源"))

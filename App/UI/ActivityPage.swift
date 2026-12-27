@@ -38,7 +38,7 @@ struct ActivityPage: View {
                         )
                         .datePickerStyle(.compact).labelsHidden()
                         .help("选择活动日期")
-                        Text("\(Format.tokens(selectedUsage.tokens.total)) Token").font(Layout.value)
+                        Text(Format.tokensWithUnit(selectedUsage.tokens.total)).font(Layout.value)
                         Text(Format.cost(selectedUsage)).font(Layout.value)
                         Spacer(minLength: 0)
                         Button {

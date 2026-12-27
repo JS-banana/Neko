@@ -106,12 +106,13 @@ nonisolated struct ShareOptions: Equatable, Sendable {
 /// All renditions, including the accessible description, use the same redacted fields.
 nonisolated struct ShareReceipt: Equatable, Sendable {
     struct Row: Equatable, Identifiable, Sendable {
+        let id: String
         let label: String
         let value: String
         var detail: String?
-        var id: String { label }
 
-        init(_ label: String, _ value: String, detail: String? = nil) {
+        init(_ label: String, _ value: String, detail: String? = nil, id: String? = nil) {
+            self.id = id ?? label
             self.label = label
             self.value = value
             self.detail = detail
@@ -123,6 +124,7 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         let valueText: String
         let models: [Row]
         let hiddenModelCount: Int
+        let hiddenModelsLabel: String?
         let hiddenModelsValueText: String?
         var id: Agent { agent }
         var title: String { agent.title }
@@ -152,8 +154,10 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
     let trendLegend: String?
     let breakdownLeftHeader: String
     let breakdownRightHeader: String
+    let breakdownSummaryHeader: String
     let groups: [AgentGroup]
     let hiddenAgentCount: Int
+    let hiddenAgentsLabel: String?
     let hiddenAgentsValueText: String?
     let emptyBreakdownMessage: String?
     let summaryRows: [Row]
@@ -238,7 +242,8 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
 
         breakdownLeftHeader = options.hideModels ? L10n.text("客户端") : L10n.text("客户端 / 模型")
         breakdownRightHeader = metric.title
-        (groups, hiddenAgentCount, hiddenAgentsValueText) = Self.breakdown(
+        breakdownSummaryHeader = L10n.text("\(breakdownLeftHeader)（\(breakdownRightHeader)）")
+        (groups, hiddenAgentCount, hiddenAgentsLabel, hiddenAgentsValueText) = Self.breakdown(
             report.rows, metric: metric, hideModels: options.hideModels)
         emptyBreakdownMessage = usage.requests > 0 ? nil : L10n.text("当前周期暂无已收录的 AI 用量记录。")
 
@@ -283,16 +288,16 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         if !trendBars.isEmpty, !trendDetail.isEmpty { lines.append("\(trendTitle) · \(trendDetail)") }
         if let emptyBreakdownMessage { lines.append(emptyBreakdownMessage) }
         if !groups.isEmpty {
-            lines += ["", L10n.text("\(breakdownLeftHeader)（\(breakdownRightHeader)）")]
+            lines += ["", breakdownSummaryHeader]
             for group in groups {
                 lines.append("• \(group.title)  \(group.valueText)")
                 for model in group.models { lines.append("  - \(model.label)  \(model.value)") }
-                if let extra = group.hiddenModelsValueText {
-                    lines.append("  - \(L10n.text("另有 \(group.hiddenModelCount) 个模型"))  \(extra)")
+                if let label = group.hiddenModelsLabel, let extra = group.hiddenModelsValueText {
+                    lines.append("  - \(label)  \(extra)")
                 }
             }
-            if let extra = hiddenAgentsValueText {
-                lines.append("• \(L10n.text("另有 \(hiddenAgentCount) 个客户端"))  \(extra)")
+            if let label = hiddenAgentsLabel, let extra = hiddenAgentsValueText {
+                lines.append("• \(label)  \(extra)")
             }
         }
         lines.append("")
@@ -359,7 +364,7 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
     }
 
     private static func breakdown(_ rows: [DailyUsage], metric: Metric, hideModels: Bool) -> (
-        [AgentGroup], Int, String?
+        [AgentGroup], Int, String?, String?
     ) {
         func score(_ usage: Usage) -> Double {
             metric == .cost && !usage.hasPrice ? -1 : metric.value(usage)
@@ -374,6 +379,7 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
         let groups = ranked.prefix(5).map { agent in
             var models: [Row] = []
             var hiddenCount = 0
+            var hiddenLabel: String?
             var other: String?
             if !hideModels {
                 let byModel = Dictionary(grouping: byAgent[agent]!, by: \.model).mapValues(\.totalUsage)
@@ -381,18 +387,24 @@ nonisolated struct ShareReceipt: Equatable, Sendable {
                     let a = score(byModel[$0]!), b = score(byModel[$1]!)
                     return a == b ? $0 < $1 : a > b
                 }
-                models = sorted.prefix(limit).map { Row(L10n.modelName($0), format(byModel[$0]!, metric: metric)) }
+                models = sorted.prefix(limit).map {
+                    Row(L10n.modelName($0), format(byModel[$0]!, metric: metric), id: $0)
+                }
                 let hidden = sorted.dropFirst(limit)
                 hiddenCount = hidden.count
-                if !hidden.isEmpty { other = format(hidden.reduce(Usage()) { $0 + byModel[$1]! }, metric: metric) }
+                if !hidden.isEmpty {
+                    hiddenLabel = L10n.text("另有 \(hiddenCount) 个模型")
+                    other = format(hidden.reduce(Usage()) { $0 + byModel[$1]! }, metric: metric)
+                }
             }
             return AgentGroup(
                 agent: agent, valueText: format(totals[agent]!, metric: metric), models: models,
-                hiddenModelCount: hiddenCount, hiddenModelsValueText: other)
+                hiddenModelCount: hiddenCount, hiddenModelsLabel: hiddenLabel, hiddenModelsValueText: other)
         }
         let more = ranked.dropFirst(5)
+        let moreLabel = more.isEmpty ? nil : L10n.text("另有 \(more.count) 个客户端")
         let remainder = more.isEmpty ? nil : format(more.reduce(Usage()) { $0 + totals[$1]! }, metric: metric)
-        return (groups, more.count, remainder)
+        return (groups, more.count, moreLabel, remainder)
     }
 
     private static func format(_ usage: Usage, metric: Metric) -> String {

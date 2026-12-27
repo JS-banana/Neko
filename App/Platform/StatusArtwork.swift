@@ -11,11 +11,12 @@ extension Format {
             index += 1
         }
         let digits = index == 0 || amount >= 100 ? 0 : 1
-        return amount.formatted(.number.precision(.fractionLength(0...digits))) + (short ? "" : " ") + units[index]
+        return amount.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...digits)))
+            + (short ? "" : " ") + units[index]
     }
 
     static func gigabytes(_ bytes: UInt64) -> String {
-        (Double(bytes) / 1_073_741_824).formatted(.number.precision(.fractionLength(0...1)))
+        (Double(bytes) / 1_073_741_824).formatted(.number.locale(L10n.locale).precision(.fractionLength(0...1)))
     }
 
     static func pressure(_ value: MemoryPressure) -> String {

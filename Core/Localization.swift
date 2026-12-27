@@ -6,12 +6,12 @@ nonisolated enum L10n {
     /// Resolves `Neko.app` at runtime and `NekoTests.xctest` in hostless unit tests.
     static let bundle: Bundle = Bundle(for: BundleToken.self)
 
-    #if DEBUG
+    #if DEBUG || NEKO_TESTING
         @TaskLocal static var testLocale: Locale?
     #endif
 
     static var language: String {
-        #if DEBUG
+        #if DEBUG || NEKO_TESTING
             if let testLocale {
                 return testLocale.identifier.hasPrefix("zh") ? "zh-Hans" : "en"
             }
@@ -25,7 +25,7 @@ nonisolated enum L10n {
 
     /// Locale aligned with the app's active localization rather than the host region alone.
     static var locale: Locale {
-        #if DEBUG
+        #if DEBUG || NEKO_TESTING
             if let testLocale { return testLocale }
         #endif
         if isChinese { return Locale(identifier: "zh_Hans") }
@@ -35,7 +35,7 @@ nonisolated enum L10n {
     }
 
     private static var activeBundle: Bundle {
-        #if DEBUG
+        #if DEBUG || NEKO_TESTING
             if let testLocale {
                 let code = testLocale.identifier.hasPrefix("zh") ? "zh-Hans" : "en"
                 if let path = bundle.path(forResource: code, ofType: "lproj"),
@@ -65,7 +65,7 @@ nonisolated enum L10n {
     }
 
     static func formatTokens(_ value: Int, numberLocale: Locale? = nil) -> String {
-        let numLocale = numberLocale ?? (isChinese ? locale : Locale(identifier: "en_US"))
+        let numLocale = numberLocale ?? locale
         if isChinese {
             if value < 10_000 { return value.formatted(.number.locale(numLocale)) }
             let divisor = value >= 100_000_000 ? 100_000_000.0 : 10_000.0

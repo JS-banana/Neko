@@ -109,8 +109,11 @@ nonisolated struct Connection: Identifiable, Sendable {
         return api?.provider.title ?? quota?.title ?? "API"
     }
     var alias: String? {
-        let label = options.alias ?? api?.name
-        return label == service || label == api?.provider.title ? nil : label
+        if let custom = options.alias {
+            return custom == service || api?.provider.isDefaultName(custom) == true ? nil : custom
+        }
+        guard let api, !api.provider.isDefaultName(api.name), api.name != service else { return nil }
+        return api.name
     }
     var agent: Agent? { local?.agent ?? (api?.provider == .deepSeek ? .dsh : nil) }
     var title: String { alias ?? service }
@@ -165,6 +168,7 @@ nonisolated struct Connection: Identifiable, Sendable {
             case "每周": return chinese ? "周" : "Wk"
             case "每月": return chinese ? "月" : "Mo"
             case "消费上限": return chinese ? "上限" : "Cap"
+            case "当前周期": return chinese ? "周期" : "Now"
             default:
                 if text.hasSuffix(" 小时") { return text.replacingOccurrences(of: " 小时", with: "h") }
                 if text.hasSuffix(" 天") { return text.replacingOccurrences(of: " 天", with: "d") }
