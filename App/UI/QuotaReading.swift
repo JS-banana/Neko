@@ -2,23 +2,30 @@ import SwiftUI
 
 extension Format {
     static func reset(_ date: Date?, now: Date) -> String {
-        guard let date else { return "未提供重置时间" }
-        guard let minutes = Int(exactly: ceil(date.timeIntervalSince(now) / 60)) else { return "重置时间无效" }
-        if minutes <= 60 { return "\(max(1, minutes)) 分钟后重置" }
-        let calendar = Calendar.current
+        guard let date else { return L10n.text("未提供重置时间") }
+        guard let minutes = Int(exactly: ceil(date.timeIntervalSince(now) / 60)) else { return L10n.text("重置时间无效") }
+        if minutes <= 60 {
+            let count = max(1, minutes)
+            return L10n.text("\(count) 分钟后重置")
+        }
+        var calendar = Calendar.current
+        calendar.locale = L10n.locale
         let days =
             calendar.dateComponents(
                 [.day], from: calendar.startOfDay(for: now),
                 to: calendar.startOfDay(for: date)
             ).day ?? 0
-        let day: String
+        let time = clock(date)
         switch days {
-        case 0: day = "今天"
-        case 1: day = "明天"
-        case 2...6: day = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][calendar.component(.weekday, from: date) - 1]
-        default: day = shortDate(date)
+        case 0: return L10n.text("今天 \(time) 重置")
+        case 1: return L10n.text("明天 \(time) 重置")
+        case 2...6:
+            let day = calendar.shortWeekdaySymbols[calendar.component(.weekday, from: date) - 1]
+            return L10n.text("\(day) \(time) 重置")
+        default:
+            let day = shortDate(date)
+            return L10n.text("\(day) \(time) 重置")
         }
-        return "\(day) \(clock(date)) 重置"
     }
 
     static func observed(_ date: Date, now: Date) -> String {
@@ -28,14 +35,17 @@ extension Format {
 
     static func age(_ date: Date, now: Date) -> String {
         let elapsed = now.timeIntervalSince(date)
-        if elapsed >= 0 && elapsed < 60 { return "刚刚" }
-        if elapsed >= 60 && elapsed < 3600 { return "\(Int(elapsed / 60)) 分钟前" }
+        if elapsed >= 0 && elapsed < 60 { return L10n.text("刚刚") }
+        if elapsed >= 60 && elapsed < 3600 {
+            let minutes = Int(elapsed / 60)
+            return L10n.text("\(minutes) 分钟前")
+        }
         return observed(date, now: now)
     }
 
     static func money(_ value: Double, _ currency: String) -> String {
         let symbol = currency == "USD" ? "$" : currency == "CNY" ? "¥" : currency + " "
-        return symbol + value.formatted(.number.precision(.fractionLength(2)))
+        return symbol + value.formatted(.number.locale(L10n.locale).precision(.fractionLength(2)))
     }
 }
 
@@ -63,7 +73,7 @@ struct PlanBadge: View {
                     RoundedRectangle(cornerRadius: 6).strokeBorder(Color(.tier100Text), lineWidth: 0.8)
                 }
             }
-            .accessibilityLabel("套餐 " + name)
+            .accessibilityLabel(L10n.text("套餐 \(name)"))
     }
 }
 
@@ -176,7 +186,7 @@ struct AccountSummary: View {
                 ForEach(windows) { window in reading(window, quota: quota) }
                 ForEach(allowances.indices, id: \.self) { i in
                     let item = allowances[i]
-                    LabeledContent(item.name) {
+                    LabeledContent(item.displayName) {
                         Text("剩余 \(item.remaining.formatted())").font(Layout.value)
                     }
                     if item.reset != nil {
@@ -200,22 +210,22 @@ struct AccountSummary: View {
                     }
                 }
                 if windows.isEmpty && allowances.isEmpty && quota.balances.isEmpty && quota.balanceLabel == nil {
-                    note("额度已过期，等待更新", symbol: "clock")
+                    note(L10n.text("额度已过期，等待更新"), symbol: "clock")
                 } else if !compact && (quota.isStale(at: now) || row.conflict) {
-                    note("上次观测于 " + Format.observed(quota.observed, now: now), symbol: "clock")
+                    note(L10n.text("上次观测于 \(Format.observed(quota.observed, now: now))"), symbol: "clock")
                 }
-                if row.conflict { note("当前账号待核对，请刷新额度。", symbol: "person.crop.circle.badge.questionmark") }
+                if row.conflict { note(L10n.text("当前账号待核对，请刷新额度。"), symbol: "person.crop.circle.badge.questionmark") }
             } else if busy {
-                note("正在查询额度…", symbol: "arrow.clockwise")
+                note(L10n.text("正在查询额度…"), symbol: "arrow.clockwise")
             } else if row.local == .claude {
-                note("等待 Claude Code 回复后提供额度", symbol: "clock")
+                note(L10n.text("等待 Claude Code 回复后提供额度"), symbol: "clock")
             } else if error == nil {
                 if row.canRefresh {
-                    note("等待刷新", symbol: "clock")
+                    note(L10n.text("等待刷新"), symbol: "clock")
                 } else if row.options.queryApproved == false {
-                    note("仅本机快照 · 暂无额度", symbol: "clock")
+                    note(L10n.text("仅本机快照 · 暂无额度"), symbol: "clock")
                 } else {
-                    note(row.canQuery ? "连接后查询额度" : "等待本机快照", symbol: "clock")
+                    note(row.canQuery ? L10n.text("连接后查询额度") : L10n.text("等待本机快照"), symbol: "clock")
                 }
             }
             if !compact, let error, !(row.quota == nil && busy) {
@@ -266,7 +276,7 @@ private struct WindowReading: View {
             if compact {
                 VStack(alignment: .leading, spacing: Layout.tiny) {
                     HStack(spacing: Layout.small) {
-                        Text(window.name).font(Layout.label).lineLimit(2)
+                        Text(window.displayName).font(Layout.label).lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(minWidth: 40, alignment: .leading)
                         if style == .bars {
@@ -277,8 +287,13 @@ private struct WindowReading: View {
                         }
                         HStack(spacing: Layout.tiny) {
                             warningIcon
-                            Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
-                            number
+                            if L10n.isChinese {
+                                Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
+                                number
+                            } else {
+                                number
+                                Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
+                            }
                         }.fixedSize()
                     }
                     if window.reset != nil { resetTime }
@@ -286,7 +301,7 @@ private struct WindowReading: View {
             } else {
                 VStack(alignment: .leading, spacing: Layout.tiny) {
                     HStack(spacing: Layout.medium) {
-                        Text(window.name).font(Layout.label)
+                        Text(window.displayName).font(Layout.label)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             .frame(minWidth: 44, alignment: .leading)
                         if style == .bars { track.frame(height: 8) } else { Spacer(minLength: 0) }
@@ -296,15 +311,28 @@ private struct WindowReading: View {
                         Spacer(minLength: Layout.tiny)
                         ring
                         warningIcon.padding(.trailing, Layout.tiny)
-                        Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted)).padding(.trailing, Layout.small)
-                        number
+                        if L10n.isChinese {
+                            Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
+                                .padding(.trailing, Layout.small)
+                            number
+                        } else {
+                            number
+                            Text("剩余").font(Layout.detail).foregroundStyle(Color(.muted))
+                                .padding(.leading, Layout.tiny)
+                        }
                     }
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(window.name)
-        .accessibilityValue("剩余 \(percent)，\(reset)" + (exhausted ? "，额度已用尽" : warning != nil ? "，额度偏低" : ""))
+        .accessibilityLabel(window.displayName)
+        .accessibilityValue(
+            L10n.joinClauses([
+                L10n.text("剩余 \(percent)"),
+                reset,
+                exhausted ? L10n.text("额度已用尽") : warning != nil ? L10n.text("额度偏低") : "",
+            ])
+        )
     }
 
     @ViewBuilder private var warningIcon: some View {

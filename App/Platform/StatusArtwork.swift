@@ -11,18 +11,19 @@ extension Format {
             index += 1
         }
         let digits = index == 0 || amount >= 100 ? 0 : 1
-        return amount.formatted(.number.precision(.fractionLength(0...digits))) + (short ? "" : " ") + units[index]
+        return amount.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...digits)))
+            + (short ? "" : " ") + units[index]
     }
 
     static func gigabytes(_ bytes: UInt64) -> String {
-        (Double(bytes) / 1_073_741_824).formatted(.number.precision(.fractionLength(0...1)))
+        (Double(bytes) / 1_073_741_824).formatted(.number.locale(L10n.locale).precision(.fractionLength(0...1)))
     }
 
     static func pressure(_ value: MemoryPressure) -> String {
         switch value {
-        case .normal: "压力正常"
-        case .warning: "压力较高"
-        case .critical: "压力很高"
+        case .normal: L10n.text("压力正常")
+        case .warning: L10n.text("压力较高")
+        case .critical: L10n.text("压力很高")
         }
     }
 }
@@ -399,7 +400,7 @@ struct StatusArtwork: Equatable {
         var description: String {
             switch self {
             case .values(let first, let second): first + " " + second
-            case .gap(let state): state.rawValue
+            case .gap(let state): state.title
             }
         }
     }
@@ -423,7 +424,7 @@ struct StatusArtwork: Equatable {
             case .cpu(let cpu):
                 return .values("CPU", Format.percent(cpu / 100))
             case .memory(let used, _):
-                return .values("内存", Format.gigabytes(used) + " GB")
+                return .values(L10n.shortMemoryLabel, Format.gigabytes(used) + " GB")
             case .network(let up, let down):
                 return .values(
                     "↑ " + Format.speed(up, short: layout.shortUnits),
@@ -435,9 +436,9 @@ struct StatusArtwork: Equatable {
     }
 
     var description: String {
-        (["Neko", loading ? "正在加载" : "", headline.description] + lines.map(\.description)).filter { !$0.isEmpty }
-            .joined(separator: "，")
-            .replacingOccurrences(of: "↑", with: "上传").replacingOccurrences(of: "↓", with: "下载")
+        L10n.joinClauses(["Neko", loading ? L10n.text("正在加载") : "", headline.description] + lines.map(\.description))
+            .replacingOccurrences(of: "↑", with: L10n.text("上传"))
+            .replacingOccurrences(of: "↓", with: L10n.text("下载"))
     }
 
     static let primaryFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
@@ -579,7 +580,7 @@ struct StatusArtwork: Equatable {
                 string(first, Self.compactFont, at: x, center: 5.5, box: box)
                 string(second, Self.compactFont, at: x, center: 16.5, box: box)
             case .gap(let state):
-                let icon = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.rawValue)
+                let icon = NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.title)
                 icon?.draw(
                     in: NSRect(x: x + (box - 16) / 2, y: 3, width: 16, height: 16),
                     from: .zero, operation: .sourceOver, fraction: 0.8, respectFlipped: true, hints: nil)
@@ -666,6 +667,6 @@ struct MenuPreview: View {
             .frame(maxWidth: artwork.layout.width, maxHeight: 22)
             .frame(maxWidth: .infinity, minHeight: 38)
             .background(Color(.inset), in: RoundedRectangle(cornerRadius: Layout.tileCorner))
-            .accessibilityLabel("菜单栏预览，" + artwork.description)
+            .accessibilityLabel(L10n.text("菜单栏预览，\(artwork.description)"))
     }
 }

@@ -45,7 +45,7 @@ nonisolated struct CounterSnapshot: Sendable {
         var sample = SystemSample(time: time, memory: memory, pressure: pressure)
         if let network {
             sample.offline = network.isEmpty
-            sample.networkName = network.count > 1 ? "多个接口" : network.values.first?.name
+            sample.networkName = network.count > 1 ? L10n.text("多个接口") : network.values.first?.name
         }
         guard let previous else { return sample }
         let elapsed = time - previous.time
@@ -155,7 +155,7 @@ actor SystemCounters {
         let suffix = bsdName.dropFirst(2)
         guard bsdName.hasPrefix("en"), !suffix.isEmpty, suffix.allSatisfy(\.isNumber) else { return nil }
         if type == kSCNetworkInterfaceTypeIEEE80211 as String { return "Wi-Fi" }
-        if type == kSCNetworkInterfaceTypeEthernet as String { return "以太网" }
+        if type == kSCNetworkInterfaceTypeEthernet as String { return L10n.text("以太网") }
         return nil
     }
 

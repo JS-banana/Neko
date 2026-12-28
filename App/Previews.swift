@@ -291,7 +291,7 @@
                         usage: Usage(tokens: Tokens(input: 1200, output: 500), requests: 1, unpriced: 1))
                 ]
                 await settle()
-                guard model.menuHeadline.description == "今 —" else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday("—") else { exit(68) }
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-tokens-\(theme).png"))
                 model.menuMetric = .cost
                 await settle()
@@ -301,17 +301,19 @@
                         day: Calendar.current.startOfDay(for: now), agent: .pi, model: "free",
                         usage: Usage(tokens: Tokens(input: 1700), requests: 1, pricing: Pricing(free: 1)))
                 ]
-                guard model.menuHeadline.description == "今 $0.00" else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday(Format.dollars(0)) else { exit(68) }
                 await settle()
                 await capture(panel, window: panel.window, at: directory.appending(path: "menu-free-\(theme).png"))
                 model.menuMetric = .tokens
                 model.preferences.setMenuMode(.tokens)
-                guard model.menuHeadline.description == "今 " + Format.tokens(1700) else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday(Format.tokens(1700)) else { exit(68) }
                 model.snapshot.days = []
                 await settle()
-                guard model.menuHeadline.description == "今 0", panel.frame.height == zeroHeight else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday("0"), panel.frame.height == zeroHeight else {
+                    exit(68)
+                }
                 model.preferences.setMenuMode(.cost)
-                guard model.menuHeadline.description == "今 $0.00" else { exit(68) }
+                guard model.menuHeadline.description == Format.menuToday(Format.dollars(0)) else { exit(68) }
                 model.snapshot.sources[.codex] = SourceStatus(accessible: false)
                 guard model.menuHeadline.isEmpty else { exit(68) }
                 model.snapshot.sources = [:]

@@ -13,6 +13,7 @@
 | 发现、授权、额度过期 | [连接入口](../App/UI/ConnectService.swift)、[查询调度](../Core/Limits/Accounts.swift)、[身份与展示](../Core/Limits/Connection.swift) | [授权](../Tests/ConnectionTests.swift)、[Codex](../Tests/CodexAccountTests.swift)、[快照与钥匙串](../Tests/QuotaTests.swift) |
 | 菜单缺项、读数中断 | [采样需求](../Core/MonitorPreferences.swift)、[监控](../Core/SystemMonitor.swift)、[状态项](../App/Platform/StatusArtwork.swift)、[弹层](../App/UI/MenuPanel.swift) | [采样与布局](../Tests/MonitorTests.swift)、[计数器](../Tests/SystemCounterTests.swift) |
 | 升级或迁移 | [旧数据](../Core/LegacyMigration.swift)、[宿主](../Core/MacUpdates.swift)、[助手](../MacUpdater/main.m)、[发布流程](UPDATES.md) | [迁移](../Tests/MigrationTests.swift)、[更新](../Tests/UpdateTests.swift)、[分发](../scripts/test_updates.py) |
+| 多语言与本地化 | [本地化入口](../Core/Localization.swift)、[词库](../Core/Resources/Localizable.xcstrings)、[菜单栏与文案](../App/UI/Theme.swift) | [多语言测试](../Tests/LocalizationTests.swift)、[小票测试](../Tests/ShareReceiptTests.swift) |
 
 ## 分享小票
 
@@ -74,7 +75,7 @@ Xcode 的 Tokens 目标通过[构建脚本](../scripts/build_tokens.sh)生成 `C
 | 目的 | 方法与限制 |
 | --- | --- |
 | 离线回归 | `make test-pricing` 校验生成表和维护脚本。`make test` 默认跳过钥匙串和上游价格。首次解析依赖可能联网。临时钥匙串用 `TEST_RUNNER_NEKO_TEST_KEYCHAIN=1 make test` |
-| 界面 | `make previews`、`make motion` 用合成数据，输出目录见末行。查浅深色、最小窗口、切号、中断与返回，核对减少动态效果。系统已启用时两轮都可能减少动效 |
+| 界面 | `make previews`、`make motion` 用合成数据，输出目录见末行。可用 `-AppleLanguages '(en)'` 和 `-AppleLanguages '(zh-Hans)'` 分别验证中英文界面与小票排版。查浅深色、最小窗口、切号、中断与返回，核对减少动态效果。系统已启用时两轮都可能减少动效 |
 | 小票 | 检查 `share-*.png`、`share-standard.mp4` 和 `share-reduced.mp4`。自动回放用独立剪贴板。交互预览时同时设 `NEKO_TEST_PASTEBOARD=1` 可隔离复制小票的快捷键和按钮，不改动通用剪贴板。普通启动忽略此变量 |
 | 实机 | `view-`、`artwork-` 回放不能证明系统合成效果。运行 `make debug` 后用 `NEKO_PREVIEWS=interactive .build/DerivedData/Build/Products/Debug/Neko.app/Contents/MacOS/Neko` 保持合成数据窗口打开。确认进程仍在运行再操作，退出后不要通过应用名自动重启。检查菜单栏实际可见性、键鼠、焦点、辅助功能、导入与导出。首次缺失、短时漏采、换网、离线、真实零值要分开验证 |
 | 采样 | `make measure` 用真实整机计数器，关闭用量扫描和额度查询。用同轮 `bar` 减 `off` 记录进程 CPU 和内存增量，注明架构、时长。`NEKO_MEASURE=quick` 用实际菜单栏空间核对状态切换和收起时的采样，并在进程内模拟锁屏、睡眠、唤醒、解锁及用户切换，`NEKO_MEASURE=resident` 跑一小时。实际休眠与换网另测 |

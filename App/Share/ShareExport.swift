@@ -12,9 +12,9 @@ nonisolated enum ShareExportError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .renderFailed: "无法生成分享小票图片。"
-        case .encoderFailed: "无法编码 PNG 图片数据。"
-        case .writeFailed: "写入 PNG 图片失败，请检查磁盘空间与权限。"
+        case .renderFailed: L10n.text("无法生成分享小票图片。")
+        case .encoderFailed: L10n.text("无法编码 PNG 图片数据。")
+        case .writeFailed: L10n.text("写入 PNG 图片失败，请检查磁盘空间与权限。")
         }
     }
 }
@@ -46,7 +46,7 @@ enum ShareCardRenderer {
         let content = ShareCardCanvasView(receipt: receipt, preset: preset)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.colorScheme, .light)
-            .environment(\.locale, Locale(identifier: "zh_Hans_CN"))
+            .environment(\.locale, L10n.locale)
             .environment(\.displayScale, scale)
 
         let renderer = ImageRenderer(content: content)
@@ -165,7 +165,7 @@ enum ShareSaveExporter {
         panel.nameFieldStringValue = "\(ShareTempFiles.sanitizedFilename(defaultFilename)).png"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        panel.prompt = "保存"
+        panel.prompt = L10n.text("保存")
 
         let response: NSApplication.ModalResponse
         if let window {
@@ -195,7 +195,7 @@ struct ShareSystemPickerButton: NSViewRepresentable {
         let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.triggerShare(_:)))
         button.isBordered = false
         button.sendAction(on: [.leftMouseDown])
-        button.setAccessibilityLabel("分享")
+        button.setAccessibilityLabel(L10n.text("分享"))
         button.setAccessibilityIdentifier("shareSystemPicker")
         return button
     }
@@ -271,7 +271,7 @@ struct ShareSystemPickerButton: NSViewRepresentable {
             MainActor.assumeIsolated {
                 guard let transfer = inFlight.removeValue(forKey: key) else { return }
                 if transfer.generation == session.generation {
-                    session.finish(.init(message: "已通过 \(title) 分享"))
+                    session.finish(.init(message: L10n.text("已通过 \(title) 分享")))
                 }
                 if let directory = transfer.directory {
                     // Some sharing extensions read the file shortly after reporting success.

@@ -61,7 +61,12 @@ struct SystemCounterTests {
 
     @Test func onlyPhysicalWiFiAndEthernetContributeTraffic() {
         #expect(SystemCounters.medium(bsdName: "en0", type: "IEEE80211") == "Wi-Fi")
-        #expect(SystemCounters.medium(bsdName: "en12", type: "Ethernet") == "以太网")
+        L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) {
+            #expect(SystemCounters.medium(bsdName: "en12", type: "Ethernet") == "以太网")
+        }
+        L10n.$testLocale.withValue(Locale(identifier: "en")) {
+            #expect(SystemCounters.medium(bsdName: "en12", type: "Ethernet") == "Ethernet")
+        }
         for name in ["lo0", "utun1", "bridge0", "awdl0", "llw0", "vlan0", "en", "en+1", "en0.2"] {
             #expect(SystemCounters.medium(bsdName: name, type: "Ethernet") == nil)
         }
@@ -81,10 +86,12 @@ struct SystemCounterTests {
                 1: .init(name: "Wi-Fi", sent: .max - 100, received: 4_294_967_795),
                 2: .init(name: "以太网", sent: 170, received: 1400),
             ])
-        let rates = next.sample(since: old)
+        let rates = L10n.$testLocale.withValue(Locale(identifier: "zh-Hans")) { next.sample(since: old) }
         #expect(rates.upload == 100)
         #expect(rates.download == 600)
         #expect(rates.networkName == "多个接口")
+        let englishRates = L10n.$testLocale.withValue(Locale(identifier: "en")) { next.sample(since: old) }
+        #expect(englishRates.networkName == "Multiple Interfaces")
         next.network?[2] = .init(name: "以太网", sent: 119, received: 1400)
         #expect(next.sample(since: old).upload == nil)
         #expect(next.sample(since: old).download == nil)

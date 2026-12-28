@@ -4,9 +4,9 @@ nonisolated enum QuotaStyle: String, CaseIterable, Codable, Sendable {
     case bars, ring, number
     var title: String {
         switch self {
-        case .bars: "分段条"
-        case .ring: "圆环"
-        case .number: "数字"
+        case .bars: L10n.text("分段条")
+        case .ring: L10n.text("圆环")
+        case .number: L10n.text("数字")
         }
     }
 }
@@ -109,8 +109,11 @@ nonisolated struct Connection: Identifiable, Sendable {
         return api?.provider.title ?? quota?.title ?? "API"
     }
     var alias: String? {
-        let label = options.alias ?? api?.name
-        return label == service || label == api?.provider.title ? nil : label
+        if let custom = options.alias {
+            return custom == service ? nil : custom
+        }
+        guard let api, !api.provider.isDefaultName(api.name), api.name != service else { return nil }
+        return api.name
     }
     var agent: Agent? { local?.agent ?? (api?.provider == .deepSeek ? .dsh : nil) }
     var title: String { alias ?? service }
@@ -158,16 +161,33 @@ nonisolated struct Connection: Identifiable, Sendable {
     }
 
     static func shortMenuLabel(_ name: String) -> String {
+        let bundle = L10n.activeBundle
+        let locale = L10n.locale
         func compactPeriod(_ text: String) -> String {
             switch text {
-            case "5 小时": return "5h"
-            case "每周": return "周"
-            case "每月": return "月"
-            case "消费上限": return "上限"
+            case "5 小时":
+                return "5h"
+            case "每周":
+                return String(
+                    localized: "quota.menu.weekly", defaultValue: "周",
+                    bundle: bundle, locale: locale, comment: "Compact menu bar quota period: weekly")
+            case "每月":
+                return String(
+                    localized: "quota.menu.monthly", defaultValue: "月",
+                    bundle: bundle, locale: locale, comment: "Compact menu bar quota period: monthly")
+            case "消费上限":
+                return String(
+                    localized: "quota.menu.spend_limit", defaultValue: "上限",
+                    bundle: bundle, locale: locale, comment: "Compact menu bar quota period: spending limit")
+            case "当前周期":
+                return String(
+                    localized: "quota.menu.current", defaultValue: "周期",
+                    bundle: bundle, locale: locale, comment: "Compact menu bar quota period: current window")
             default:
                 if text.hasSuffix(" 小时") { return text.replacingOccurrences(of: " 小时", with: "h") }
                 if text.hasSuffix(" 天") { return text.replacingOccurrences(of: " 天", with: "d") }
                 if text.hasSuffix(" 分钟") { return text.replacingOccurrences(of: " 分钟", with: "m") }
+                if text.hasSuffix(" 秒") { return text.replacingOccurrences(of: " 秒", with: "s") }
                 return text
             }
         }
@@ -178,10 +198,20 @@ nonisolated struct Connection: Identifiable, Sendable {
             return "\(group) \(compactPeriod(period))"
         }
         switch name {
-        case "Opus 每周": return "Opus 周"
-        case "Sonnet 每周": return "Sonnet 周"
-        case "OAuth 应用每周": return "OAuth 周"
-        default: return compactPeriod(name)
+        case "Opus 每周":
+            return String(
+                localized: "quota.menu.opus_weekly", defaultValue: "Opus 周",
+                bundle: bundle, locale: locale, comment: "Compact menu bar quota period: Opus weekly")
+        case "Sonnet 每周":
+            return String(
+                localized: "quota.menu.sonnet_weekly", defaultValue: "Sonnet 周",
+                bundle: bundle, locale: locale, comment: "Compact menu bar quota period: Sonnet weekly")
+        case "OAuth 应用每周":
+            return String(
+                localized: "quota.menu.oauth_weekly", defaultValue: "OAuth 周",
+                bundle: bundle, locale: locale, comment: "Compact menu bar quota period: OAuth apps weekly")
+        default:
+            return compactPeriod(name)
         }
     }
 

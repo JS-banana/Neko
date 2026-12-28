@@ -51,7 +51,7 @@ enum Launcher {
                 let old = UserDefaults.standard.persistentDomain(forName: LegacyMigration.legacyID) ?? [:]
                 try LegacyMigration.migrateSettings(from: old, into: .standard)
             } catch {
-                migrationWarning = "未能迁移旧账户。旧数据已保留，请检查 TokenScope 配置后重新打开 Neko。"
+                migrationWarning = L10n.text("未能迁移旧账户。旧数据已保留，请检查 TokenScope 配置后重新打开 Neko。")
             }
         }
         NekoApp.main()
@@ -221,9 +221,10 @@ final class AppModel {
             guard snapshot.scannedAt != nil else { return .none }
             let usage = todayRows.totalUsage
             guard usage.requests > 0 || todayReady else { return .none }
-            return preferences.menuMode == .tokens
-                ? .text("今 " + Format.tokens(usage.tokens.total), width: MenuMode.tokens.fallbackWidth)
-                : .text("今 " + Format.cost(usage), width: MenuMode.cost.fallbackWidth)
+            let value = preferences.menuMode == .tokens ? Format.tokens(usage.tokens.total) : Format.cost(usage)
+            let text = Format.menuToday(value)
+            let measured = ceil(text.size(withAttributes: [.font: StatusArtwork.primaryFont]).width)
+            return .text(text, width: max(preferences.menuMode.fallbackWidth, measured))
         }
     }
     var menuAlertActive: Bool {
@@ -271,8 +272,16 @@ final class AppModel {
             scheduleQuotas()
         }
     }
+    var language = Launcher.preview ? AppLanguage.system : AppLanguage.current() {
+        didSet {
+            guard !Launcher.preview, language != oldValue else { return }
+            language.apply()
+        }
+    }
     var quotaFrequency: String {
-        quotaInterval == 0 ? "仅手动查询" : "常驻额度每 \(quotaInterval) 分钟，其他额度按需查询"
+        quotaInterval == 0
+            ? L10n.text("仅手动查询")
+            : L10n.text("常驻额度每 \(quotaInterval) 分钟，其他额度按需查询")
     }
 
     var page: Page = .overview {
@@ -461,26 +470,26 @@ final class AppModel {
                 activatePricing(fetched, snapshot: repriced)
             } catch let reason as PricingCatalog.Rejection {
                 if !Task.isCancelled && !suspended {
-                    pricingSyncError = "\(reason.rawValue)，继续使用上次的价格。"
+                    pricingSyncError = L10n.text("\(reason.message)，继续使用上次的价格。")
                 }
                 retry = Task.isCancelled && !suspended
             } catch let recovery as UsageIndex.CacheRestore {
                 pendingCacheRestore = recovery
-                pricingSyncError = "价目缓存恢复失败，请检查磁盘空间和文件权限后重试。"
+                pricingSyncError = L10n.text("价目缓存恢复失败，请检查磁盘空间和文件权限后重试。")
                 retry = Task.isCancelled && !suspended
             } catch {
                 if Task.isCancelled {
                     retry = !suspended
                 } else if !suspended {
-                    pricingSyncError = "价目表更新失败，继续使用上次的价格。"
+                    pricingSyncError = L10n.text("价目表更新失败，继续使用上次的价格。")
                 }
             }
         }
     }
 
     var refreshTitle: String {
-        if popoverVisible { return "刷新本机用量和弹层额度" }
-        return page == .limits ? "刷新额度" : "刷新本机用量"
+        if popoverVisible { return L10n.text("刷新本机用量和弹层额度") }
+        return page == .limits ? L10n.text("刷新额度") : L10n.text("刷新本机用量")
     }
 
     func refreshPage() {
@@ -684,7 +693,7 @@ final class AppModel {
                         migrationWarning = Launcher.migrationWarning
                     } catch {
                         let count = (error as? LegacyMigration.Incomplete)?.count ?? 1
-                        migrationWarning = "\(count) 项旧数据未能迁移，原件已保留。请检查文件格式和权限后刷新。"
+                        migrationWarning = L10n.text("\(count) 项旧数据未能迁移，原件已保留。请检查文件格式和权限后刷新。")
                     }
                 }
                 // Reconcile changes made while reading files. Coalesce repeated changes
@@ -717,7 +726,7 @@ final class AppModel {
                     return true
                 }
             } catch {
-                scanError = "无法更新本机索引，请检查磁盘空间和文件权限后重试。"
+                scanError = L10n.text("无法更新本机索引，请检查磁盘空间和文件权限后重试。")
             }
             return false
         }

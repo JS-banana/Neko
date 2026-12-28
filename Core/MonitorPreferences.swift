@@ -16,6 +16,14 @@ nonisolated enum MenuSpacing: String, Codable, CaseIterable, Identifiable, Senda
     case relaxed = "宽松"
     var id: Self { self }
 
+    var title: String {
+        switch self {
+        case .compact: L10n.text("紧凑")
+        case .standard: L10n.text("标准")
+        case .relaxed: L10n.text("宽松")
+        }
+    }
+
     var sectionGap: CGFloat {
         switch self {
         case .compact: 6
@@ -75,7 +83,7 @@ nonisolated enum StatusHeadline: Equatable, Sendable {
         case .none: return ""
         case .text(let value, _): return value
         case .single(_, let row, _): return speak(row)
-        case .stacked(_, let top, let bottom, _, _): return "\(speak(top))，\(speak(bottom))"
+        case .stacked(_, let top, let bottom, _, _): return L10n.joinClauses([speak(top), speak(bottom)])
         }
     }
 }
@@ -246,6 +254,13 @@ nonisolated struct SampleDemand: Equatable, Sendable {
 nonisolated enum NetworkGap: String, Sendable {
     case offline = "未连接网络"
     case recovering = "正在恢复网速读数"
+
+    var title: String {
+        switch self {
+        case .offline: L10n.text("未连接网络")
+        case .recovering: L10n.text("正在恢复网速读数")
+        }
+    }
 }
 
 // After the first speed reading, changing networks must not move nearby controls.

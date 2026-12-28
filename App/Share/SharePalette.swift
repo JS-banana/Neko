@@ -31,22 +31,22 @@ nonisolated enum ShareBackdropPreset: String, CaseIterable, Identifiable, Hashab
 
     var label: String {
         switch self {
-        case .coralSunset: "珊瑚暮桃"
-        case .honeyAmber: "蜂蜜暖阳"
-        case .nekoIndigo: "猫影靛蓝"
-        case .seafoamTeal: "松烟青瓷"
-        case .apricotCream: "暖杏米纸"
-        case .lavenderMist: "暮色淡紫"
-        case .roseDusk: "晚霞玫瑰"
-        case .pearlGallery: "珍珠展台"
-        case .sageLeaf: "鼠尾草绿"
-        case .mintBreeze: "海盐薄荷"
-        case .skyAzure: "晴空蔚蓝"
-        case .warmTaupe: "暖褐拿铁"
-        case .forestNoir: "深林松柏"
-        case .midnightCat: "午夜猫影"
-        case .plumNoir: "暗调梅紫"
-        case .obsidianInk: "曜石炭黑"
+        case .coralSunset: L10n.text("珊瑚暮桃")
+        case .honeyAmber: L10n.text("蜂蜜暖阳")
+        case .nekoIndigo: L10n.text("猫影靛蓝")
+        case .seafoamTeal: L10n.text("松烟青瓷")
+        case .apricotCream: L10n.text("暖杏米纸")
+        case .lavenderMist: L10n.text("暮色淡紫")
+        case .roseDusk: L10n.text("晚霞玫瑰")
+        case .pearlGallery: L10n.text("珍珠展台")
+        case .sageLeaf: L10n.text("鼠尾草绿")
+        case .mintBreeze: L10n.text("海盐薄荷")
+        case .skyAzure: L10n.text("晴空蔚蓝")
+        case .warmTaupe: L10n.text("暖褐拿铁")
+        case .forestNoir: L10n.text("深林松柏")
+        case .midnightCat: L10n.text("午夜猫影")
+        case .plumNoir: L10n.text("暗调梅紫")
+        case .obsidianInk: L10n.text("曜石炭黑")
         }
     }
 
