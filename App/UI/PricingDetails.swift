@@ -43,20 +43,20 @@ private struct PricingDetails: View {
                     Text(Format.cost(usage)).font(Layout.stat)
                 }
                 if let model {
-                    Text(model).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                    Text(L10n.modelName(model)).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                     if model.lowercased().hasSuffix("k3-256k") {
                         Text("Kimi Code 的 256K 版本按 Kimi K3 公开 API 单价折算。")
                             .font(Layout.detail).foregroundStyle(Color(.muted))
                     }
                 }
                 VStack(spacing: Layout.small) {
-                    if estimated > 0 { item("价目表估算", "\(estimated.formatted()) 次") }
-                    if p.clientEstimated > 0 { item("客户端估算", "\(p.clientEstimated.formatted()) 条") }
-                    if p.reported > 0 { item("日志金额", "\(p.reported.formatted()) 条") }
-                    if usage.unpriced > 0 { item("缺少报价", "\(usage.unpriced.formatted()) 条") }
-                    if p.free > 0 { item("明确免费", "\(p.free.formatted()) 次") }
+                    if estimated > 0 { item(L10n.text("价目表估算"), L10n.text("\(estimated) 次")) }
+                    if p.clientEstimated > 0 { item(L10n.text("客户端估算"), L10n.text("\(p.clientEstimated) 条")) }
+                    if p.reported > 0 { item(L10n.text("日志金额"), L10n.text("\(p.reported) 条")) }
+                    if usage.unpriced > 0 { item(L10n.text("缺少报价"), L10n.text("\(usage.unpriced) 条")) }
+                    if p.free > 0 { item(L10n.text("明确免费"), L10n.text("\(p.free) 次")) }
                     if let average = usage.costPerMillion {
-                        item("每百万 Token", Format.dollars(average))
+                        item(L10n.text("每百万 Token"), Format.dollars(average))
                     }
                 }
                 if p.explained > 0 {
@@ -64,21 +64,23 @@ private struct PricingDetails: View {
                     if p.longRequests > 0 {
                         let allMatched = p.explained == usage.requests - usage.unpriced
                         VStack(spacing: Layout.small) {
-                            item(allMatched ? "普通档估算" : "加价前小计", preciseUSD(usage.cost - p.surcharge))
-                            item("长上下文加价 · \(p.longRequests.formatted()) 次", "+" + preciseUSD(p.surcharge))
-                            item("分档后合计", preciseUSD(usage.cost))
+                            item(
+                                allMatched ? L10n.text("普通档估算") : L10n.text("加价前小计"),
+                                preciseUSD(usage.cost - p.surcharge))
+                            item(L10n.text("长上下文加价 · \(p.longRequests) 次"), "+" + preciseUSD(p.surcharge))
+                            item(L10n.text("分档后合计"), preciseUSD(usage.cost))
                         }
                         Text("按单次请求的含缓存输入判断档位。普通档不含长上下文加价，合计已包含加价。")
                             .font(Layout.detail).foregroundStyle(Color(.muted))
                         Divider()
                     }
                     if p.explained != usage.requests {
-                        Text("缓存与加价拆分仅覆盖与价目表单价一致的 \(p.explained.formatted()) 条记录。")
+                        Text(L10n.text("缓存与加价拆分仅覆盖与价目表单价一致的 \(p.explained) 条记录。"))
                             .font(Layout.detail).foregroundStyle(Color(.muted))
                     }
                     VStack(spacing: Layout.small) {
-                        item("其中缓存读写费用", preciseUSD(p.cacheCost))
-                        item("缓存命中节省估算", Format.dollars(p.cacheSavings))
+                        item(L10n.text("其中缓存读写费用"), preciseUSD(p.cacheCost))
+                        item(L10n.text("缓存命中节省估算"), Format.dollars(p.cacheSavings))
                     }
                     Text("缓存读写已计入总价。节省额按同档普通输入与缓存读取的差价估算。")
                         .font(Layout.detail).foregroundStyle(Color(.muted))
@@ -105,13 +107,13 @@ private struct PricingDetails: View {
                                     Text("缓存写")
                                 }.foregroundStyle(Color(.muted))
                                 if let timed {
-                                    priceRow("非高峰", timed.offPeak, model: model)
-                                    priceRow("高峰", timed.peak, model: model)
+                                    priceRow(L10n.text("非高峰"), timed.offPeak, model: model)
+                                    priceRow(L10n.text("高峰"), timed.peak, model: model)
                                 } else {
-                                    priceRow("普通", rate, model: model)
+                                    priceRow(L10n.text("普通"), rate, model: model)
                                     ForEach(tiers.keys.sorted(), id: \.self) { limit in
                                         if let tier = tiers[limit] {
-                                            priceRow("超过 \(limit.formatted())", tier, model: model)
+                                            priceRow(L10n.text("超过 \(limit)"), tier, model: model)
                                         }
                                     }
                                 }
@@ -126,18 +128,19 @@ private struct PricingDetails: View {
                                 Text("单次输入含缓存。超过多个门槛时，整次请求按其中最高一档计价。")
                             }
                             if !changes, let hour = rate.quotedHour, hour != rate.write {
-                                Text("缓存写入列为短时单价，普通档 1 小时写入为 \(hour.formatted()) 美元 / 百万 Token。")
+                                Text("缓存写入列为短时单价，普通档 1 小时写入为 \(hour.formatted(priceStyle)) 美元 / 百万 Token。")
                                 ForEach(tiers.keys.sorted(), id: \.self) { limit in
                                     if let longer = tiers[limit]?.quotedHour, longer != hour {
-                                        Text("超过 \(limit.formatted()) 时，1 小时写入为 \(longer.formatted()) 美元 / 百万 Token。")
+                                        let threshold = limit.formatted(.number.locale(L10n.locale))
+                                        Text("超过 \(threshold) 时，1 小时写入为 \(longer.formatted(priceStyle)) 美元 / 百万 Token。")
                                     }
                                 }
                             }
                             if p.twelveHourWrites > 0 {
-                                Text("其中 \(p.twelveHourWrites.formatted()) 个 Token 按 12 小时写入价计算。")
+                                Text(L10n.text("其中 \(p.twelveHourWrites) 个 Token 按 12 小时写入价计算。"))
                             }
                             if p.unknownWrites > 0 {
-                                Text("\(p.unknownWrites.formatted()) 个写入 Token 未记录时长，按短时价估算。")
+                                Text(L10n.text("\(p.unknownWrites) 个写入 Token 未记录时长，按短时价估算。"))
                             }
                         }.font(Layout.detail).foregroundStyle(Color(.muted))
                     }
@@ -145,20 +148,22 @@ private struct PricingDetails: View {
                 Divider()
                 let catalogNote =
                     report.hasMatchingRates
-                    ? (catalog == nil ? "内置价目表" : "动态价目表")
-                    : "历史价目表不可用，已隐藏单价"
+                    ? (catalog == nil ? L10n.text("内置价目表") : L10n.text("动态价目表"))
+                    : L10n.text("历史价目表不可用，已隐藏单价")
                 Text("\(catalogNote) · \(report.rateCardRevision) · 按标准 API 费率折算美元。未计订阅费、加速与渠道折扣，实际扣费以账单为准。")
                     .font(Layout.detail).foregroundStyle(Color(.muted))
             }.font(.callout).padding(Layout.large)
         }
-        .frame(width: 370)
+        .frame(width: 400)
         .frame(maxHeight: 460)
         .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize)
     }
 
+    private var priceStyle: FloatingPointFormatStyle<Double> { .number.locale(L10n.locale) }
+
     private func preciseUSD(_ value: Double) -> String {
-        "$" + value.formatted(.number.precision(.fractionLength(2...9)))
+        "$" + value.formatted(priceStyle.precision(.fractionLength(2...9)))
     }
 
     private func item(_ label: String, _ value: String) -> some View {
@@ -172,10 +177,10 @@ private struct PricingDetails: View {
     private func priceRow(_ title: String, _ card: RateCard, model: String) -> some View {
         GridRow {
             Text(title)
-            Text(card.input.formatted())
-            Text(card.output.formatted())
-            Text(card.quotedRead?.formatted() ?? "—")
-            Text(card.shortWritePrice(for: model)?.formatted() ?? "—")
+            Text(card.input.formatted(priceStyle))
+            Text(card.output.formatted(priceStyle))
+            Text(card.quotedRead?.formatted(priceStyle) ?? "—")
+            Text(card.shortWritePrice(for: model)?.formatted(priceStyle) ?? "—")
         }
     }
 }

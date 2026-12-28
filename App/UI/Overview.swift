@@ -30,10 +30,10 @@ struct Overview: View {
                         HStack(spacing: Layout.medium) {
                             Text("今天").font(Layout.row)
                             if today.requests > 0 || app.todayReady {
-                                Text(Format.tokens(today.tokens.total) + " Token")
+                                Text(Format.tokensWithUnit(today.tokens.total))
                                 Text(Format.cost(today))
                             } else {
-                                Text(app.isScanning ? "正在扫描…" : "待检查来源")
+                                Text(app.isScanning ? L10n.text("正在扫描…") : L10n.text("待检查来源"))
                             }
                             Image(systemName: "chevron.right").font(.caption)
                         }
@@ -50,7 +50,7 @@ struct Overview: View {
                     dateControls
                     Spacer(minLength: Layout.tiny)
                     clientFilter
-                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.rawValue) }
+                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.title) }
                         .frame(width: Layout.selectorWidth)
                     Button {
                         app.openShare()
@@ -70,10 +70,14 @@ struct Overview: View {
                         primaryReading
                         if let change = report.relativeChange(app.selection.metric) {
                             let single = report.selection.lowerBound == report.selection.upperBound
-                            let comparison =
-                                single ? (report.selection.lowerBound == report.today ? "较昨日" : "较前一天") : "较上一周期"
                             let sign = change > 0 ? "+" : (change < 0 ? "−" : "")
-                            Text(comparison + " " + sign + Format.percent(abs(change)))
+                            let delta = sign + Format.percent(abs(change))
+                            let text =
+                                single
+                                ? (report.selection.lowerBound == report.today
+                                    ? L10n.text("较昨日 \(delta)") : L10n.text("较前一天 \(delta)"))
+                                : L10n.text("较上一周期 \(delta)")
+                            Text(text)
                                 .font(Layout.label).foregroundStyle(Color(.muted)).monospacedDigit()
                         }
                     }
@@ -97,11 +101,12 @@ struct Overview: View {
 
             VStack(alignment: .leading, spacing: Layout.medium) {
                 HStack {
-                    SectionTitle(title: "用量明细", detail: app.selection.client == nil ? nil : "按模型")
+                    SectionTitle(
+                        title: L10n.text("用量明细"), detail: app.selection.client == nil ? nil : L10n.text("按模型"))
                     Spacer()
                     if app.selection.client == nil {
                         Segments(values: [false, true], selection: $app.selection.byModel) { value in
-                            Text(value ? "模型" : "客户端")
+                            Text(value ? L10n.text("模型") : L10n.text("客户端"))
                         }.frame(width: 160)
                     }
                 }
@@ -109,7 +114,9 @@ struct Overview: View {
                     Breakdown(report: report, metric: app.selection.metric, client: app.selection.client)
                 } else {
                     ContentUnavailableView {
-                        Label(usage.failures > 0 ? "只有零用量失败记录" : "这段时间没有用量记录", systemImage: "calendar")
+                        Label(
+                            usage.failures > 0 ? L10n.text("只有零用量失败记录") : L10n.text("这段时间没有用量记录"),
+                            systemImage: "calendar")
                     } actions: {
                         if app.selection.client != nil {
                             Button("清除客户端筛选") { app.selection.client = nil }
@@ -124,17 +131,19 @@ struct Overview: View {
 
             VStack(alignment: .leading, spacing: Layout.medium) {
                 HStack(spacing: Layout.medium) {
-                    SectionTitle(title: "用量趋势")
+                    SectionTitle(title: L10n.text("用量趋势"))
                     Spacer()
-                    periodPicker("趋势范围", selection: $app.selection.trendPeriod, choices: [.week, .month, .all])
+                    periodPicker(
+                        L10n.text("趋势范围"), selection: $app.selection.trendPeriod, choices: [.week, .month, .all])
                 }
                 TrendCard(report: trend, detailed: true)
             }
             VStack(alignment: .leading, spacing: Layout.medium) {
                 HStack {
-                    SectionTitle(title: "Token 构成")
+                    SectionTitle(title: L10n.text("Token 构成"))
                     Spacer()
-                    periodPicker("构成范围", selection: $app.selection.compositionPeriod, choices: Period.presets)
+                    periodPicker(
+                        L10n.text("构成范围"), selection: $app.selection.compositionPeriod, choices: Period.presets)
                 }
                 Surface {
                     if composition.requests > 0 {
@@ -146,9 +155,11 @@ struct Overview: View {
             }
             VStack(alignment: .leading, spacing: Layout.medium) {
                 HStack {
-                    SectionTitle(title: "年度活动", detail: "过去 365 天 · \(days.count) 个活跃日")
+                    SectionTitle(
+                        title: L10n.text("年度活动"),
+                        detail: L10n.text("过去 365 天 · \(days.count) 个活跃日"))
                     Spacer()
-                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.rawValue) }
+                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.title) }
                         .frame(width: Layout.selectorWidth)
                 }
                 ActivityPage(days: days)
@@ -196,7 +207,9 @@ struct Overview: View {
                 Button("自定日期…", systemImage: "calendar") { chooseDates = true }
             } label: {
                 Text(
-                    app.selection.focus != nil ? (dates.lowerBound == report.today ? "今天" : "当日") : report.period.title
+                    app.selection.focus != nil
+                        ? (dates.lowerBound == report.today ? L10n.text("今天") : L10n.text("当日"))
+                        : report.period.title
                 )
                 .font(.system(size: 13, weight: .semibold))
             }
@@ -227,7 +240,7 @@ struct Overview: View {
                 .padding(.horizontal, Layout.small)
                 .padding(.vertical, 2)
                 .lineLimit(1).minimumScaleFactor(0.56)
-                .accessibilityLabel(Format.cost(usage, missing: "暂无报价"))
+                .accessibilityLabel(Format.cost(usage, missing: L10n.text("暂无报价")))
             }
             .padding(.leading, -Layout.small)
         } else {
@@ -245,8 +258,8 @@ struct Overview: View {
             }
             .buttonStyle(PressFeedback(corner: Layout.tileCorner))
             .padding(.leading, -Layout.small)
-            .help("\(usage.tokens.total.formatted()) Token · 切换为费用")
-            .accessibilityLabel("\(usage.tokens.total.formatted()) Token")
+            .help(L10n.text("\(usage.tokens.total) Token · 切换为费用"))
+            .accessibilityLabel(L10n.text("\(usage.tokens.total) Token"))
             .accessibilityHint("切换为费用")
         }
     }
@@ -264,7 +277,7 @@ struct Overview: View {
             Button {
                 app.selection.metric = .tokens
             } label: {
-                stat("Token", Format.tokens(usage.tokens.total))
+                stat(Metric.tokens.title, Format.tokens(usage.tokens.total))
                     .padding(.horizontal, Layout.small)
                     .frame(minHeight: 24)
                     .contentShape(Rectangle())
@@ -277,10 +290,10 @@ struct Overview: View {
 
     @ViewBuilder private var statistics: some View {
         let usage = report.total
-        stat(usage.aggregates > 0 ? "有效记录" : "请求", usage.requests.formatted())
+        stat(usage.aggregates > 0 ? L10n.text("有效记录") : L10n.text("请求"), usage.requests.formatted())
             .help("只计有用量的生成记录。汇总来源按记录计数。")
         if let ratio = usage.tokens.hitRate {
-            stat("缓存命中率", Format.percent(ratio)).help("缓存读取 ÷（非缓存输入 + 缓存读取 + 缓存写入）")
+            stat(L10n.text("缓存命中率"), Format.percent(ratio)).help("缓存读取 ÷（非缓存输入 + 缓存读取 + 缓存写入）")
         }
     }
 
@@ -299,11 +312,11 @@ struct TokenComposition: View {
     var compact = false
     private var parts: [(String, Int, Color)] {
         let all: [(String, Int, Color)] = [
-            ("输入", tokens.input, Color(.tokenInput)),
-            ("输出", tokens.output, Color(.tokenOutput)),
-            ("缓存读取", tokens.read, Color(.inkCache)),
-            ("缓存写入", tokens.write, Color(.tokenCacheWrite)),
-            ("推理", tokens.reasoning, Color(.tokenReasoning)),
+            (L10n.text("输入"), tokens.input, Color(.tokenInput)),
+            (L10n.text("输出"), tokens.output, Color(.tokenOutput)),
+            (L10n.text("缓存读取"), tokens.read, Color(.inkCache)),
+            (L10n.text("缓存写入"), tokens.write, Color(.tokenCacheWrite)),
+            (L10n.text("推理"), tokens.reasoning, Color(.tokenReasoning)),
         ]
         if compact && tokens.total > 0 {
             let nonZero = all.filter { $0.1 > 0 }
@@ -357,7 +370,7 @@ struct TokenComposition: View {
         }
         .font(Layout.detail)
         .fixedSize()
-        .help("\(title) · \(count.formatted()) · 占全部 Token \(Format.percent(ratio))")
+        .help(L10n.text("\(title) · \(count) · 占全部 Token \(Format.percent(ratio))"))
         .accessibilityElement(children: .combine)
     }
 }
@@ -392,6 +405,6 @@ private struct DateRangePicker: View {
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("应用") { apply(min(start, end)...max(start, end)) }.keyboardShortcut(.defaultAction)
             }
-        }.datePickerStyle(.compact).padding(Layout.large).frame(width: 280)
+        }.datePickerStyle(.compact).padding(Layout.large).frame(width: 300)
     }
 }

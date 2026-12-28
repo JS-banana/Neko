@@ -95,14 +95,14 @@ struct ShareStudioView: View {
 
     private var zoomButton: some View {
         Button(
-            session.zoomed ? "缩小预览" : "放大预览",
+            session.zoomed ? L10n.text("缩小预览") : L10n.text("放大预览"),
             systemImage: session.zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass"
         ) {
             session.zoomed.toggle()
         }
         .labelStyle(.iconOnly)
         .buttonBorderShape(.circle)
-        .help(session.zoomed ? "缩小预览  Esc" : "放大查看小票")
+        .help(session.zoomed ? L10n.text("缩小预览  Esc") : L10n.text("放大查看小票"))
         .accessibilityIdentifier("shareZoom")
         .padding(Layout.regular)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -136,7 +136,7 @@ struct ShareStudioView: View {
                 Button("复制文字摘要", systemImage: "text.alignleft") { session.copyText() }
                 Divider()
                 Button(
-                    session.zoomed ? "缩小预览" : "放大预览",
+                    session.zoomed ? L10n.text("缩小预览") : L10n.text("放大预览"),
                     systemImage: session.zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass"
                 ) {
                     session.zoomed.toggle()
@@ -253,17 +253,17 @@ struct ShareStudioView: View {
                                 get: { session.options.effectiveMetric }, set: { session.options.selectMetric($0) }),
                             height: 28, disabledValue: session.options.hideCost ? .cost : nil
                         ) {
-                            Text($0.rawValue)
+                            Text($0.title)
                         }
                         .frame(width: 136)
-                        .help(session.options.hideCost ? "关闭「隐藏费用」后可突出显示费用" : "只调整这张小票的主指标")
+                        .help(session.options.hideCost ? L10n.text("关闭「隐藏费用」后可突出显示费用") : L10n.text("只调整这张小票的主指标"))
                     }
                     .frame(height: 42)
                     Divider()
-                    SwitchRow("隐藏费用", isOn: $session.options.hideCost).frame(height: 42)
+                    SwitchRow(L10n.text("隐藏费用"), isOn: $session.options.hideCost).frame(height: 42)
                         .help("不在图片和文字摘要中显示任何费用")
                     Divider()
-                    SwitchRow("隐藏模型明细", isOn: $session.options.hideModels).frame(height: 42)
+                    SwitchRow(L10n.text("隐藏模型明细"), isOn: $session.options.hideModels).frame(height: 42)
                         .help("仅保留客户端名称与汇总")
                 }
                 .padding(.horizontal, 14).padding(.vertical, 2)
@@ -330,7 +330,7 @@ struct ShareStudioView: View {
             Text(title).font(.system(size: 13, weight: .medium))
         }
         .foregroundStyle(Color.primary.opacity(contrast == .increased ? 1 : 0.80))
-        .frame(width: 66, height: 34)
+        .frame(width: 74, height: 34)
         .contentShape(Rectangle())
     }
 
@@ -340,7 +340,7 @@ struct ShareStudioView: View {
                 let window = NSApp.keyWindow
                 Task { await session.save(window: window) }
             } label: {
-                secondaryLabel("保存", symbol: "arrow.down.to.line")
+                secondaryLabel(L10n.text("保存"), symbol: "arrow.down.to.line")
             }
             .buttonStyle(PressFeedback())
             .padding(.leading, -6)
@@ -348,12 +348,12 @@ struct ShareStudioView: View {
             .accessibilityLabel("保存为 PNG")
             .help("保存为 PNG…  ⌘S")
             ShareSystemPickerButton(session: session)
-                .frame(width: 66, height: 34)
+                .frame(width: 74, height: 34)
                 .background(
                     .primary.opacity(hoveringShare ? 0.055 : 0), in: RoundedRectangle(cornerRadius: Layout.tileCorner)
                 )
                 .overlay {
-                    secondaryLabel("分享", symbol: "square.and.arrow.up")
+                    secondaryLabel(L10n.text("分享"), symbol: "square.and.arrow.up")
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .onHover { hoveringShare = $0 }
@@ -369,10 +369,12 @@ struct ShareStudioView: View {
                     Image(systemName: session.copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 12.5, weight: session.copied ? .bold : .medium))
                         .frame(width: 15)
-                    Text(session.copied ? "已复制" : "复制图片").font(.system(size: 13, weight: .semibold))
+                    Text(session.copied ? L10n.text("已复制") : L10n.text("复制图片"))
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(colorScheme == .dark ? Color(.canvas) : Color.white)
-                .frame(width: 122, height: 34)
+                .frame(width: 132, height: 34)
                 .background(Color.accentColor, in: shape)
                 .overlay {
                     shape.strokeBorder(
@@ -386,7 +388,7 @@ struct ShareStudioView: View {
             }
             .buttonStyle(ShareCopyStyle())
             .keyboardShortcut("c")
-            .accessibilityLabel(session.copied ? "已复制图片" : "复制图片")
+            .accessibilityLabel(session.copied ? L10n.text("已复制图片") : L10n.text("复制图片"))
             .accessibilityIdentifier("shareCopyImage")
             .help("复制图片  ⌘C")
             .contextMenu {

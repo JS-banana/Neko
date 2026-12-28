@@ -75,6 +75,15 @@ nonisolated struct PricingCatalog: Codable, Equatable, Sendable {
         case conflict = "同名报价冲突"
         case rules = "计价规则缺失"
         case invalid = "价目内容异常"
+
+        var message: String {
+            switch self {
+            case .source: L10n.text("来源报价缺失")
+            case .conflict: L10n.text("同名报价冲突")
+            case .rules: L10n.text("计价规则缺失")
+            case .invalid: L10n.text("价目内容异常")
+            }
+        }
     }
 
     // Pin both sides of a reviewed change. A nil replacement means delisting:

@@ -14,8 +14,8 @@ extension SystemMetric {
     var title: String {
         switch self {
         case .cpu: "CPU"
-        case .memory: "内存"
-        case .network: "网络"
+        case .memory: L10n.text("内存")
+        case .network: L10n.text("网络")
         }
     }
     var symbol: String {
@@ -101,7 +101,7 @@ struct SystemPage: View {
             }
             HStack(alignment: .lastTextBaseline) {
                 if let bytes = app.monitor.latest?.memory {
-                    reading(Format.gigabytes(bytes), unit: "GB", prefix: "已用 ")
+                    reading(Format.gigabytes(bytes), unit: "GB", used: true)
                 } else {
                     Text("采样中").font(Layout.stat)
                 }
@@ -122,8 +122,11 @@ struct SystemPage: View {
                 HStack {
                     title(.network)
                     Spacer()
-                    Text(sample?.offline == true ? "未连接" : sample?.networkName ?? "采样中")
-                        .font(Layout.detail).foregroundStyle(Color(.muted))
+                    Text(
+                        sample?.offline == true
+                            ? L10n.text("未连接") : sample?.networkName ?? L10n.text("采样中")
+                    )
+                    .font(Layout.detail).foregroundStyle(Color(.muted))
                 }
                 if let up = sample?.upload, let down = sample?.download {
                     HStack(spacing: 36) {
@@ -133,8 +136,9 @@ struct SystemPage: View {
                 } else {
                     Text(
                         sample?.offline == true
-                            ? "没有活动的网络接口"
-                            : (app.monitor.hasShownNetwork ? "正在恢复网速读数…" : "正在采样网络流量…")
+                            ? L10n.text("没有活动的网络接口")
+                            : (app.monitor.hasShownNetwork
+                                ? L10n.text("正在恢复网速读数…") : L10n.text("正在采样网络流量…"))
                     )
                     .foregroundStyle(Color(.muted)).frame(height: 34)
                 }
@@ -151,14 +155,18 @@ struct SystemPage: View {
         }.accessibilityAddTraits(.isHeader)
     }
 
-    private func reading(_ string: String, unit: String, prefix: String = "") -> some View {
-        HStack(alignment: .lastTextBaseline, spacing: unit == "%" ? 2 : Layout.small) {
+    private func reading(_ string: String, unit: String, used: Bool = false) -> some View {
+        let label =
+            used
+            ? L10n.text("已用 \(string) \(unit)")
+            : (string + (unit == "%" ? "%" : " " + unit))
+        return HStack(alignment: .lastTextBaseline, spacing: unit == "%" ? 2 : Layout.small) {
             Text(string).font(Layout.reading)
             Text(unit).font(Layout.heroUnit)
         }
         .lineLimit(1).minimumScaleFactor(0.65)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(prefix + string + (unit == "%" ? "%" : " " + unit))
+        .accessibilityLabel(label)
     }
 
     private func speed(_ number: Double, upload: Bool) -> some View {
@@ -177,7 +185,7 @@ struct SystemPage: View {
         .frame(minWidth: 155, alignment: .leading)
         .monospacedDigit().lineLimit(1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(upload ? "上传" : "下载")
+        .accessibilityLabel(upload ? L10n.text("上传") : L10n.text("下载"))
         .accessibilityValue(text)
     }
 
@@ -247,25 +255,31 @@ struct SystemGraph: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(metric.title + (compact ? "，最近 24 秒" : "，最近 60 秒"))
+        .accessibilityLabel(
+            compact ? L10n.text("\(metric.title)，最近 24 秒") : L10n.text("\(metric.title)，最近 60 秒")
+        )
         .accessibilityValue(summary(samples.filter { end - $0.time <= span }))
     }
 
     private func summary(_ samples: [SystemSample]) -> String {
         switch metric {
         case .cpu:
-            if let peak = samples.compactMap(\.cpu).max() { return "峰值 " + Format.percent(peak / 100) }
+            if let peak = samples.compactMap(\.cpu).max() {
+                return L10n.text("峰值 \(Format.percent(peak / 100))")
+            }
         case .memory:
             if let peak = samples.compactMap(\.memory).max() {
-                return "最高已用 " + Format.gigabytes(peak) + " GB"
-                    + (samples.last?.pressure.map { "，" + Format.pressure($0) } ?? "")
+                return L10n.joinClauses([
+                    L10n.text("最高已用 \(Format.gigabytes(peak)) GB"),
+                    samples.last?.pressure.map { Format.pressure($0) } ?? "",
+                ])
             }
         case .network:
             if let down = samples.compactMap(\.download).max(), let up = samples.compactMap(\.upload).max() {
-                return "下载峰值 " + Format.speed(down) + "，上传峰值 " + Format.speed(up)
+                return L10n.text("下载峰值 \(Format.speed(down))，上传峰值 \(Format.speed(up))")
             }
         }
-        return "等待采样"
+        return L10n.text("等待采样")
     }
 }
 

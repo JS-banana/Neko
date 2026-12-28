@@ -54,8 +54,8 @@ final class MacUpdates {
     }
 
     var checkTitle: String {
-        if !canCheck { return "正在检查…" }
-        return updateAvailable ? "查看新版本…" : "检查更新…"
+        if !canCheck { return L10n.text("正在检查…") }
+        return updateAvailable ? L10n.text("查看新版本…") : L10n.text("检查更新…")
     }
 
     func startIfEnabled() {
@@ -77,7 +77,7 @@ final class MacUpdates {
     private func unavailable() {
         canCheck = true
         updateAvailable = false
-        error = "无法启动更新助手。请重新打开应用或检查安装包是否完整。"
+        error = L10n.text("无法启动更新助手。请重新打开应用或检查安装包是否完整。")
     }
 
     private func send(_ command: String) {
@@ -93,7 +93,9 @@ final class MacUpdates {
 
     private func launch() throws {
         let child = Process()
+        let languageArgs = ["-AppleLanguages", "(\(L10n.language))"]
         child.executableURL = executable
+        child.arguments = languageArgs
         #if arch(x86_64)
             // A translated host can pass Rosetta's architecture preference to the
             // constrained updater. Start the helper's signed native slice instead.
@@ -101,7 +103,7 @@ final class MacUpdates {
             var size = MemoryLayout.size(ofValue: translated)
             if sysctlbyname("sysctl.proc_translated", &translated, &size, nil, 0) == 0, translated == 1 {
                 child.executableURL = URL(filePath: "/usr/bin/arch")
-                child.arguments = ["-arm64", executable.path]
+                child.arguments = ["-arm64", executable.path] + languageArgs
             }
         #endif
         let commands = Pipe(), events = Pipe()
@@ -150,9 +152,9 @@ final class MacUpdates {
             defaults.set(lastCheck, forKey: Self.checkedKey)
             error = nil
         case UInt8(ascii: "F"):
-            error = "暂时无法获取或验证更新。请检查网络，或稍后再试。"
+            error = L10n.text("暂时无法获取或验证更新。请检查网络，或稍后再试。")
         case UInt8(ascii: "X"):
-            error = "更新未能下载或安装。请检查网络、磁盘空间和应用所在目录的写入权限。"
+            error = L10n.text("更新未能下载或安装。请检查网络、磁盘空间和应用所在目录的写入权限。")
         default: break
         }
     }

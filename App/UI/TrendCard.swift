@@ -16,12 +16,12 @@ struct TrendCard: View {
     }
 
     private func hoverDate(_ date: Date) -> String {
-        if report.monthly { return date.formatted(.dateTime.year().month().locale(Locale(identifier: "zh_Hans_CN"))) }
+        if report.monthly { return date.formatted(.dateTime.year().month().locale(L10n.locale)) }
         return Format.shortDate(date)
     }
 
     private var title: String {
-        report.monthly ? "按月" : "按日"
+        report.monthly ? L10n.text("按月") : L10n.text("按日")
     }
 
     var body: some View {
@@ -33,8 +33,8 @@ struct TrendCard: View {
                 if let hover, report.points.indices.contains(hover) {
                     let point = report.points[hover]
                     Text(
-                        hoverDate(point.day) + " · "
-                            + Format.tokens(point.usage.tokens.total) + " Token · " + Format.cost(point.usage)
+                        verbatim:
+                            "\(hoverDate(point.day)) · \(Format.tokensWithUnit(point.usage.tokens.total)) · \(Format.cost(point.usage))"
                     )
                     .font(Layout.detail).lineLimit(1).minimumScaleFactor(0.8)
                 } else {
@@ -50,6 +50,9 @@ struct TrendCard: View {
     private var compactLabels: some View {
         let count = report.points.count
         let selected = app.selection.focus ?? report.rangeEnd
+        var calendar = Calendar.current
+        calendar.locale = L10n.locale
+        let weekdays = calendar.veryShortWeekdaySymbols
         return GeometryReader { geo in
             ForEach(report.points.indices, id: \.self) { index in
                 let day = report.points[index].day
@@ -59,7 +62,7 @@ struct TrendCard: View {
                     let weekday = Calendar.current.component(.weekday, from: day)
                     let text =
                         count <= 7 && !report.monthly
-                        ? ["日", "一", "二", "三", "四", "五", "六"][weekday - 1]
+                        ? weekdays[weekday - 1]
                         : Format.shortDate(day, monthly: report.monthly)
                     Text(text).font(.system(size: 12, weight: active ? .semibold : .regular))
                         .foregroundStyle(active ? Color.primary : Color(.muted))
@@ -80,7 +83,8 @@ struct TrendCard: View {
                     if let hover, report.points.indices.contains(hover) {
                         let point = report.points[hover]
                         Text(
-                            "\(hoverDate(point.day)) · \(Format.tokens(point.usage.tokens.total)) Token · \(Format.cost(point.usage))"
+                            verbatim:
+                                "\(hoverDate(point.day)) · \(Format.tokensWithUnit(point.usage.tokens.total)) · \(Format.cost(point.usage))"
                         )
                         .font(Layout.label).monospacedDigit().foregroundStyle(Color(.muted))
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -89,7 +93,7 @@ struct TrendCard: View {
                             .font(Layout.label).foregroundStyle(Color(.muted))
                     }
                     Spacer()
-                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.rawValue) }
+                    Segments(values: Metric.allCases, selection: $app.selection.metric) { Text($0.title) }
                         .frame(width: Layout.selectorWidth)
                 }
                 if report.total.requests == 0 {
@@ -97,7 +101,7 @@ struct TrendCard: View {
                         maxWidth: .infinity, minHeight: Layout.chartHeight)
                 } else if app.selection.metric == .cost && !report.points.contains(where: { $0.usage.cost > 0 }) {
                     ContentUnavailableView(
-                        report.total.unpriced > 0 ? "这段时间有记录缺少报价" : "这段时间费用为零",
+                        report.total.unpriced > 0 ? L10n.text("这段时间有记录缺少报价") : L10n.text("这段时间费用为零"),
                         systemImage: "dollarsign.circle",
                         description: Text("切换为 Token 可查看用量。")
                     )
@@ -118,8 +122,8 @@ struct TrendCard: View {
                 let point = report.points[i]
                 if !detailed {
                     BarMark(
-                        x: .value("日期", String(i)),
-                        y: .value(app.selection.metric.rawValue, app.selection.metric.value(point.usage)),
+                        x: .value(L10n.text("日期"), String(i)),
+                        y: .value(app.selection.metric.title, app.selection.metric.value(point.usage)),
                         width: .ratio(report.points.count <= 10 ? 0.52 : 0.72)
                     )
                     .foregroundStyle(
@@ -131,16 +135,17 @@ struct TrendCard: View {
                     ForEach(report.agents) { agent in
                         let value = point.totals[agent] ?? Usage()
                         BarMark(
-                            x: .value("日期", String(i)),
-                            y: .value(app.selection.metric.rawValue, app.selection.metric.value(value)),
+                            x: .value(L10n.text("日期"), String(i)),
+                            y: .value(app.selection.metric.title, app.selection.metric.value(value)),
                             width: .ratio(report.points.count <= 10 ? 0.49 : 0.74)
                         )
-                        .foregroundStyle(by: .value("客户端", agent.title))
+                        .foregroundStyle(by: .value(L10n.text("客户端"), agent.title))
                         .cornerRadius(report.points.count < 12 ? 4 : 2)
                         .opacity(opacity(i))
                         .accessibilityLabel("\(Format.date(point.day)) \(agent.title)")
                         .accessibilityValue(
-                            app.selection.metric == .cost ? Format.cost(value) : "\(value.tokens.total) Token")
+                            app.selection.metric == .cost
+                                ? Format.cost(value) : L10n.text("\(value.tokens.total) Token"))
                     }
                 }
             }
@@ -195,7 +200,7 @@ struct TrendCard: View {
                             guard let i = index(at: location, frame: frame) else { return }
                             app.selection.selectTrend(report.points[i].day, report: report)
                         }
-                        .help(report.monthly ? "点按查看当月的每日用量" : "点按查看当天明细，再次点按取消筛选")
+                        .help(report.monthly ? L10n.text("点按查看当月的每日用量") : L10n.text("点按查看当天明细，再次点按取消筛选"))
                 }
             }
         }
@@ -203,16 +208,21 @@ struct TrendCard: View {
             ForEach(report.points) { point in
                 let name =
                     report.monthly
-                    ? point.day.formatted(.dateTime.year().month(.wide)) : Format.date(point.day, year: true)
-                let details = report.agents.compactMap { agent -> String? in
-                    guard let usage = point.totals[agent], usage.requests > 0 else { return nil }
-                    return agent.title + " "
-                        + (app.selection.metric == .cost
-                            ? Format.cost(usage) : usage.tokens.total.formatted() + " Token")
-                }.joined(separator: "，")
+                    ? point.day.formatted(.dateTime.year().month(.wide).locale(L10n.locale))
+                    : Format.date(point.day, year: true)
+                let details = L10n.joinClauses(
+                    report.agents.compactMap { agent -> String? in
+                        guard let usage = point.totals[agent], usage.requests > 0 else { return nil }
+                        return agent.title + " "
+                            + (app.selection.metric == .cost
+                                ? Format.cost(usage) : L10n.text("\(usage.tokens.total) Token"))
+                    }
+                )
                 Button(name) { app.selection.selectTrend(point.day, report: report) }
                     .accessibilityValue(
-                        "\(point.usage.tokens.total.formatted()) Token，\(Format.cost(point.usage))，\(details)"
+                        L10n.joinClauses([
+                            L10n.text("\(point.usage.tokens.total) Token"), Format.cost(point.usage), details,
+                        ])
                     )
                     .accessibilityAddTraits(app.selection.focus == point.day ? .isSelected : [])
             }
@@ -221,7 +231,7 @@ struct TrendCard: View {
 
     private func axisLabel(_ value: Double) -> String {
         if app.selection.metric == .tokens { return Format.tokens(Int(value)) }
-        return "$" + value.formatted(.number.precision(.fractionLength(0...(value < 1 ? 3 : 1))))
+        return "$" + value.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...(value < 1 ? 3 : 1))))
     }
 
     private func isHighlighted(_ index: Int) -> Bool {

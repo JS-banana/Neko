@@ -83,7 +83,11 @@ final class Accounts {
                         paused: previousDisplay.paused, visible: previousDisplay.visible)
                 }
             }
-            if account.name != previous.name { display[account.id].alias = nil }
+            let bothDefault =
+                account.provider == previous.provider
+                && previous.provider.isDefaultName(previous.name)
+                && account.provider.isDefaultName(account.name)
+            if account.name != previous.name && !bothDefault { display[account.id].alias = nil }
             if let index = saved.firstIndex(of: previous) { saved[index] = account }
         } else {
             guard !saved.contains(where: { $0.id == account.id }) else { throw QuotaError.configuration }
@@ -109,7 +113,7 @@ final class Accounts {
             try persist()
             errors[account.id] = nil
         } catch {
-            errors[account.id] = "未能复制密钥，旧版密钥已保留。请解锁钥匙串后重试。"
+            errors[account.id] = L10n.text("未能复制密钥，旧版密钥已保留。请解锁钥匙串后重试。")
         }
     }
 
@@ -131,7 +135,7 @@ final class Accounts {
             display.remove(id)
             return true
         } catch {
-            errors[id] = "密钥删除失败，账户已保留。请解锁钥匙串后重试。"
+            errors[id] = L10n.text("密钥删除失败，账户已保留。请解锁钥匙串后重试。")
             return false
         }
     }
@@ -200,7 +204,7 @@ final class Accounts {
             guard !Task.isCancelled else { return false }
             if connection.local == .agy {
                 guard self.agyNextCheck <= .now else {
-                    self.errors[id] = "刚刚查询过，请至少间隔一分钟。"
+                    self.errors[id] = L10n.text("刚刚查询过，请至少间隔一分钟。")
                     return false
                 }
                 self.agyNextCheck = Date.now.addingTimeInterval(60)

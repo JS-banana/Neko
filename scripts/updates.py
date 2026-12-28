@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+CHANGELOG = ROOT / "CHANGELOG.md"
 CONFIG = plistlib.loads((ROOT / "Config/Updates.plist").read_bytes())
 BUNDLE = "io.github.js-banana.neko"
 REPO = "JS-banana/Neko"
@@ -225,6 +226,8 @@ def embed_helper(app, sdk):
         (tools / name).mkdir(parents=True, exist_ok=True)
     run("ditto", sdk / "Sparkle.framework", tools / "Frameworks/Sparkle.framework")
     shutil.copyfile(sdk / "LICENSE", tools / "Resources/Sparkle-LICENSE")
+    for lproj in sorted((ROOT / "MacUpdater").glob("*.lproj")):
+        run("ditto", lproj, tools / "Resources" / lproj.name)
     shutil.copyfile(ROOT / "MacUpdater/Info.plist", tools / "Info.plist")
     run("xcrun", "clang", "-arch", "arm64", "-arch", "x86_64", "-mmacosx-version-min=15.0",
         "-fobjc-arc", "-O2", "-F", sdk, "-framework", "Sparkle", "-framework", "AppKit",
@@ -391,7 +394,7 @@ def verify_signature(public_key, signature, path):
 
 
 def release_notes(version):
-    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    changelog = CHANGELOG.read_text(encoding="utf-8")
     sections = re.split(r"^## (.+)$", changelog, flags=re.MULTILINE)
     if version_parts(version) > version_parts(build_settings()[0]):
         major, minor, patch = version_parts(version)

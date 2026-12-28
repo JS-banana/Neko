@@ -8,6 +8,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import plistlib
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -50,6 +51,20 @@ class PackageTests(unittest.TestCase):
         cls.addClassCleanup(cls.distribution.__exit__, None, None, None)
         cls.signer = cls.sdk / "bin/sign_update"
         cls.seed, cls.public = ephemeral_pair()
+        # PR/local builds retain the configured version after an automatic patch.
+        # Replay its actual notes in the offline tests; never override a planned release.
+        version = cls.info["CFBundleShortVersionString"]
+        if not os.environ.get("NEKO_RELEASE_VERSION") and version == u.build_settings()[0]:
+            text = u.CHANGELOG.read_text(encoding="utf-8")
+            configured = u.version_parts(version)
+            for index, heading in enumerate(re.finditer(r"^## (.+)$", text, re.MULTILINE)):
+                current = u.version_parts(heading[1])
+                if index and current == configured:
+                    changelog = patch.object(u, "CHANGELOG")
+                    changelog.start().read_text.return_value = text[heading.start():]
+                    cls.addClassCleanup(changelog.stop)
+                if current[:2] != configured[:2] or current <= configured:
+                    break
 
     def test_shipped_bundle(self):
         self.assertEqual(u.APP, "Neko.app")
@@ -66,7 +81,12 @@ class PackageTests(unittest.TestCase):
             u.verify_dmg(ARCHIVE.parent / self.names.dmg, app)
             u.verify_license(app, self.info.get("NekoSourceRevision"))
             parser = app / "Contents/Helpers/neko-tokens"
-            self.assertIn("serde_json", (app / "Contents/Resources/TokensNotices.txt").read_text())
+            rust_notices = (app / "Contents/Resources/TokensNotices.txt").read_text()
+            self.assertIn("serde_json", rust_notices)
+            # verify_dmg above compares the entire mounted app with this ZIP.
+            self.assertIn("option-ext 0.2.0 (MPL-2.0) — corresponding crate source:\n"
+                          "https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate",
+                          rust_notices)
             self.assertEqual(set(u.run("lipo", "-archs", parser).stdout.split()), set(u.ARCHS))
             self.assertNotIn(b"/Users/", parser.read_bytes())
             for arch in u.ARCHS:
@@ -89,6 +109,15 @@ class PackageTests(unittest.TestCase):
             actual = helper / "Contents/Frameworks/Sparkle.framework"
             self.assertEqual(u.digest(actual / "Sparkle"), u.digest(original / "Sparkle"))
             self.assertTrue((helper / "Contents/Resources/Sparkle-LICENSE").is_file())
+            helper_info = plistlib.loads((helper / "Contents/Info.plist").read_bytes())
+            self.assertEqual(helper_info.get("CFBundleName"), "Neko Updater")
+            self.assertEqual(helper_info.get("CFBundleDisplayName"), "Neko Updater")
+            for lang, expected_name in [("en", "Neko Updater"), ("zh-Hans", "Neko 更新"), ("zh-Hant", "Neko 更新")]:
+                strings_path = helper / f"Contents/Resources/{lang}.lproj/InfoPlist.strings"
+                self.assertTrue(strings_path.is_file(), f"Missing {strings_path}")
+                parsed = json.loads(u.run("plutil", "-convert", "json", "-o", "-", strings_path).stdout)
+                self.assertEqual(parsed.get("CFBundleName"), expected_name)
+                self.assertEqual(parsed.get("CFBundleDisplayName"), expected_name)
             hashes = set()
             for arch in u.ARCHS:
                 details = u.run("codesign", "-dvvv", "--arch", arch, original).stderr
@@ -194,6 +223,16 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(saved["assets"], new)
             self.assertEqual([call.args for call in gh.call_args_list],
                              [("api", "-X", "DELETE", f"{r.API}/releases/assets/{i}") for i in (10, 11)])
+
+    def test_configured_release_requires_the_first_changelog_section(self):
+        version = u.build_settings()[0]
+        with patch.object(u, "CHANGELOG") as changelog:
+            entry = f"## {version}\n\n- Configured release.\n"
+            changelog.read_text.return_value = entry
+            self.assertEqual(u.release_notes(version), "- Configured release.")
+            changelog.read_text.return_value = "## 9.9.9\n\n- Newer patch.\n\n" + entry
+            with self.assertRaisesRegex(ValueError, "first CHANGELOG"):
+                u.release_notes(version)
 
     def test_release_version_and_build_advance_independently(self):
         self.assertEqual(r.next_version("0.4.0", "11", "0.3.1", "10"), ("0.4.0", "11"))

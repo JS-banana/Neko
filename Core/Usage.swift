@@ -29,12 +29,12 @@ nonisolated enum Agent: String, CaseIterable, Codable, Identifiable, Sendable {
         case .agy: "~/.gemini/antigravity-cli/{conversations,brain}"
         case .pi: "~/.pi/agent/sessions"
         case .dsh: "~/.dsh/sessions"
-        case .zcode: "~/.zcode/cli/db/db.sqlite 或 ~/.zcode/projects"
-        case .kimi: "~/.kimi-code/sessions、~/.kimi/sessions"
+        case .zcode: L10n.text("~/.zcode/cli/db/db.sqlite 或 ~/.zcode/projects")
+        case .kimi: L10n.list(["~/.kimi-code/sessions", "~/.kimi/sessions"])
         case .opencode: "~/.local/share/opencode"
-        case .hermes: "~/.hermes/state.db 及 profiles"
-        case .cursor: "用量导出文件及 ~/.config/tokens/cursor-cache"
-        case .workbuddy: "~/.workbuddy/projects、~/.workbuddy-ai/projects"
+        case .hermes: L10n.text("~/.hermes/state.db 及 profiles")
+        case .cursor: L10n.text("用量导出文件及 ~/.config/tokens/cursor-cache")
+        case .workbuddy: L10n.list(["~/.workbuddy/projects", "~/.workbuddy-ai/projects"])
         case .gemini: "~/.gemini/tmp/*/chats"
         }
     }

@@ -10,18 +10,16 @@
 	<string>Update</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.js-banana.neko.updater</string>
-	<key>CFBundleLocalizations</key>
-	<array>
-		<string>zh-Hans</string>
-		<string>zh-Hant</string>
-		<string>en</string>
-	</array>
+	<key>CFBundleDisplayName</key>
+	<string>Neko Updater</string>
 	<key>CFBundleName</key>
-	<string>Neko 更新</string>
+	<string>Neko Updater</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>LSUIElement</key>

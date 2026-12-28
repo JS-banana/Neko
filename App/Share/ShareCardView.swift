@@ -233,8 +233,11 @@ struct ShareReceiptPaperView: View {
     }
 
     @ViewBuilder private var heroDisplayValue: some View {
-        if let suffix = receipt.heroValue.last, suffix == "万" || suffix == "亿" {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+        if !receipt.heroValue.hasPrefix("$"),
+            let suffix = receipt.heroValue.last,
+            ["万", "亿", "K", "M", "B"].contains(suffix)
+        {
+            HStack(alignment: .firstTextBaseline, spacing: L10n.isChinese ? 3 : 1) {
                 Text(String(receipt.heroValue.dropLast()))
                     .font(.system(size: 44, weight: .heavy, design: .rounded).monospacedDigit())
                 Text(String(suffix))
@@ -368,7 +371,7 @@ struct ShareReceiptPaperView: View {
 
                             ForEach(group.models) { model in
                                 HStack(alignment: .center, spacing: 6) {
-                                    ModelMark(model: model.label, size: 11, ink: ReceiptInk.secondary)
+                                    ModelMark(model: model.id, size: 11, ink: ReceiptInk.secondary)
                                     Text(model.label)
                                         .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                                         .foregroundStyle(ReceiptInk.secondary)
@@ -384,9 +387,9 @@ struct ShareReceiptPaperView: View {
                                 .padding(.leading, 18)
                             }
 
-                            if group.hiddenModelCount > 0, let extra = group.hiddenModelsValueText {
+                            if let hiddenLabel = group.hiddenModelsLabel, let extra = group.hiddenModelsValueText {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text("··· 另有 \(group.hiddenModelCount) 个模型")
+                                    Text(verbatim: "··· \(hiddenLabel)")
                                         .font(.system(size: 10, weight: .regular, design: .monospaced))
                                         .foregroundStyle(ReceiptInk.muted)
                                     Spacer(minLength: 8)
@@ -400,9 +403,9 @@ struct ShareReceiptPaperView: View {
                         }
                     }
 
-                    if receipt.hiddenAgentCount > 0, let extra = receipt.hiddenAgentsValueText {
+                    if let hiddenLabel = receipt.hiddenAgentsLabel, let extra = receipt.hiddenAgentsValueText {
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("··· 另有 \(receipt.hiddenAgentCount) 个客户端")
+                            Text(verbatim: "··· \(hiddenLabel)")
                                 .font(.system(size: 10.2, weight: .medium, design: .monospaced))
                                 .foregroundStyle(ReceiptInk.muted)
                             Spacer(minLength: 8)

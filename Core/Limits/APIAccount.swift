@@ -7,10 +7,24 @@ nonisolated enum Provider: String, CaseIterable, Codable, Identifiable, Sendable
     var title: String {
         switch self {
         case .deepSeek: "DeepSeek"
-        case .bigModel: "GLM · 账户余额"
+        case .bigModel: L10n.text("GLM · 账户余额")
         case .glmPlan: "GLM · Coding Plan"
-        case .compatible: "兼容用量接口"
+        case .compatible: L10n.text("兼容用量接口")
         }
+    }
+
+    var defaultNames: Set<String> {
+        switch self {
+        case .deepSeek: ["DeepSeek"]
+        case .bigModel: ["GLM · 账户余额", "GLM · Balance"]
+        case .glmPlan: ["GLM · Coding Plan"]
+        case .compatible: ["兼容用量接口", "Compatible Endpoint"]
+        }
+    }
+
+    func isDefaultName(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == title || defaultNames.contains(trimmed)
     }
 
     var endpoint: String {
@@ -152,15 +166,15 @@ nonisolated enum QuotaError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .duplicate: "此密钥已连接到相同服务，请查看已有账户。"
-        case .configuration: "请检查 HTTPS 地址和 API Key，地址不能带账号、查询参数或片段。"
-        case .keychain: "无法访问钥匙串。请解锁后重试，或重新添加密钥。"
-        case .unauthorized: "密钥无效或没有查询权限，请核对密钥和套餐。"
-        case .throttled: "查询太频繁，请稍后再试。"
-        case .network: "查询失败，请检查网络和服务状态后重试。"
-        case .schema: "未获得可识别的余额或额度，请检查服务类型和套餐。"
-        case .cliMissing: "未找到 agy。请安装 1.5.22 或更高版本并在终端登录。"
-        case .cliFailed: "agy 未返回额度，请确认 CLI 版本和登录状态。Gemini API Key 不支持此查询。"
+        case .duplicate: L10n.text("此密钥已连接到相同服务，请查看已有账户。")
+        case .configuration: L10n.text("请检查 HTTPS 地址和 API Key，地址不能带账号、查询参数或片段。")
+        case .keychain: L10n.text("无法访问钥匙串。请解锁后重试，或重新添加密钥。")
+        case .unauthorized: L10n.text("密钥无效或没有查询权限，请核对密钥和套餐。")
+        case .throttled: L10n.text("查询太频繁，请稍后再试。")
+        case .network: L10n.text("查询失败，请检查网络和服务状态后重试。")
+        case .schema: L10n.text("未获得可识别的余额或额度，请检查服务类型和套餐。")
+        case .cliMissing: L10n.text("未找到 agy。请安装 1.5.22 或更高版本并在终端登录。")
+        case .cliFailed: L10n.text("agy 未返回额度，请确认 CLI 版本和登录状态。Gemini API Key 不支持此查询。")
         }
     }
 }

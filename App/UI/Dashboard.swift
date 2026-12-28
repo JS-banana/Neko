@@ -8,7 +8,14 @@ enum Page: String, Identifiable, CaseIterable {
     case settings = "设置"
     static let main: [Page] = [.overview, .limits, .system]
     var id: Self { self }
-    var title: String { rawValue }
+    var title: String {
+        switch self {
+        case .overview: L10n.text("用量总览")
+        case .limits: L10n.text("额度")
+        case .system: L10n.text("系统状态")
+        case .settings: L10n.text("设置")
+        }
+    }
     var symbol: String {
         switch self {
         case .overview: "chart.bar.fill"
@@ -234,9 +241,9 @@ struct Dashboard: View {
         let message: String = {
             if let error = app.scanError { return error }
             if !affected.isEmpty {
-                return "\(affected.joined(separator: "、")) 的部分记录未能完整读取，已保留上次统计。"
+                return L10n.text("\(L10n.list(affected)) 的部分记录未能完整读取，已保留上次统计。")
             }
-            return "部分记录未能完整读取，已保留上次统计。"
+            return L10n.text("部分记录未能完整读取，已保留上次统计。")
         }()
         return HStack(spacing: Layout.medium) {
             Image(systemName: "folder.badge.questionmark")
@@ -355,7 +362,7 @@ struct ScanStatus: View {
             } else if let date = app.snapshot.scannedAt {
                 Label("扫描于 \(Format.clock(date))", systemImage: "checkmark.circle").monospacedDigit()
                 if !compact, let latest = app.snapshot.sources.values.compactMap(\.latest).max() {
-                    Text("最近用量 " + Format.observed(latest, now: app.now)).monospacedDigit()
+                    Text(L10n.text("最近用量 \(Format.observed(latest, now: app.now))")).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.9)
                 }
             } else {
