@@ -126,7 +126,8 @@ def draft(folder):
             f"and `{names.sums}` for checksums.\n\nThis build is ad hoc signed and has not been notarized "
             "by Apple. If macOS blocks the first launch, verify the source and follow "
             "[Apple's guidance](https://support.apple.com/102445)."
-            f"\n\nBuild {build} · [CI run](https://github.com/{u.REPO}/actions/runs/{runs[0]})\n\n{marker}")
+            f"\n\nLicense: AGPL-3.0-only · [Corresponding source (exact build revision)](https://github.com/{u.REPO}/tree/{sha})\n"
+            f"\nBuild {build} · [CI run](https://github.com/{u.REPO}/actions/runs/{runs[0]})\n\n{marker}")
     payload = {"tag_name": tag, "target_commitish": sha, "name": "Neko " + tag, "body": body}
     # GET /releases/tags/{tag} can miss a draft. Use the authenticated list.
     pages = json.loads(gh("api", "--paginate", "--slurp", API + "/releases?per_page=100"))

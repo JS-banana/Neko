@@ -28,3 +28,11 @@ for package in sorted(packages.values(), key=lambda item: (item["name"], item["v
 print("neko-tokens • Rust dependencies\n")
 for text, names in groups.items():
     print(", ".join(names), text, "", sep="\n\n")
+
+# MPL-covered registry crates distribute executable code with a source locator.
+for package in sorted(packages.values(), key=lambda item: (item["name"], item["version"])):
+    if (package.get("license") == "MPL-2.0"
+            and package.get("source") == "registry+https://github.com/rust-lang/crates.io-index"):
+        name, version = package["name"], package["version"]
+        print(f"{name} {version} (MPL-2.0) — corresponding crate source:\n"
+              f"https://static.crates.io/crates/{name}/{name}-{version}.crate\n")

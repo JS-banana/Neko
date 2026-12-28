@@ -7,7 +7,7 @@
     <a href="https://github.com/JS-banana/Neko/releases/latest"><strong>Download for Mac</strong></a> ·
     <a href="CHANGELOG.md">Changelog</a>
   </p>
-  <p><sub>macOS 15+ · Apple silicon &amp; Intel · English &amp; Simplified Chinese UI · MIT License</sub></p>
+  <p><sub>macOS 15+ · Apple silicon &amp; Intel · English &amp; Simplified Chinese UI · AGPL-3.0 License</sub></p>
 </div>
 
 <picture>
@@ -95,4 +95,8 @@ make run
 
 The development build has its own index and skips software update checks. It still reads local client records. See [Architecture & testing](docs/ARCHITECTURE.md) (中文) for synthetic previews and verification.
 
-[Usage & pricing (中文)](docs/SOURCES.md) · [Issues](https://github.com/JS-banana/Neko/issues) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT License](LICENSE)
+[Usage & pricing (中文)](docs/SOURCES.md) · [Issues](https://github.com/JS-banana/Neko/issues) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [AGPL-3.0 License](LICENSE)
+
+## License
+
+Copyright © 2026 JS-banana. Neko’s own code is licensed under the [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`). Versions already released under MIT, including [v0.5.1](https://github.com/JS-banana/Neko/blob/v0.5.1/LICENSE), retain their original license. Bundled third-party materials retain their own licenses and [notices](App/Resources/ThirdPartyNotices.txt). [Build instructions](CONTRIBUTING.md#local-setup) and locked dependency versions are in the corresponding source revision. Official downloads identify that exact revision in the release notes, the release manifest, and the bundled `SourceAndLicense.txt`.
