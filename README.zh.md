@@ -7,7 +7,7 @@
     <a href="https://github.com/JS-banana/Neko/releases/latest"><strong>下载 Mac 版</strong></a> ·
     <a href="CHANGELOG.md">更新记录（英文）</a>
   </p>
-  <p><sub>macOS 15+ · Apple 芯片与 Intel · 简体中文界面 · MIT 开源</sub></p>
+  <p><sub>macOS 15+ · Apple 芯片与 Intel · 简体中文界面 · AGPL-3.0 开源</sub></p>
 </div>
 
 <picture>
@@ -95,4 +95,8 @@ make run
 
 开发版使用独立索引，跳过软件更新检查，仍会读取本机客户端记录。合成数据预览和测试方法见[工程与维护](docs/ARCHITECTURE.md)。
 
-[用量与计价](docs/SOURCES.md) · [反馈问题](https://github.com/JS-banana/Neko/issues) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [MIT 许可](LICENSE)
+[用量与计价](docs/SOURCES.md) · [反馈问题](https://github.com/JS-banana/Neko/issues) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md) · [AGPL-3.0 许可](LICENSE)
+
+## 许可
+
+版权所有 © 2026 JS-banana。Neko 自有代码采用 [GNU Affero 通用公共许可证第 3 版（仅第 3 版）](LICENSE)（`AGPL-3.0-only`）。已按 MIT 发布的版本（包括 [v0.5.1](https://github.com/JS-banana/Neko/blob/v0.5.1/LICENSE)）仍保留原许可。随包分发的第三方材料保留各自的许可与[声明](App/Resources/ThirdPartyNotices.txt)。对应源码提交包含[构建说明](CONTRIBUTING.md#local-setup)及锁定的依赖版本。正式下载的发布说明、清单和应用内 `SourceAndLicense.txt` 均标明对应源码提交。

@@ -9,6 +9,8 @@
 
 ## 维护者发布
 
+Neko 自有代码采用 AGPL-3.0-only；旧版按其原始许可继续使用。正式分发前须核对公开的精确源码提交（包括构建、安装脚本及固定依赖输入）和第三方源码/许可，确保对应源码可获取；如上游不再提供所需版本，应先保留并提供对应源码，不能只发布二进制。DMG 与 ZIP 内同一应用均包括 `Contents/Resources/LICENSE`、`SourceAndLicense.txt` 和原有第三方声明；DMG 根目录也提供许可证。源码对应关系由清单、应用信息及发布说明共同给出。未提交改动的本机构建没有精确公开源码链接，不得作为正式发行包。无需公开正式发布私钥或用户数据。
+
 1. 在 [macOS 工作流](../.github/workflows/macOS.yml) 核对 `verify` 和 `draft`。只有上游 `main` 的有效推送会准备草稿。[路径过滤](../.github/workflows/macOS.yml)跳过纯文档变更，所以草稿可能早于当前分支。PR、标签和手动构建不生成草稿。
 2. 在 [Releases](https://github.com/JS-banana/Neko/releases) 核对草稿版本、构建号、说明和四份附件。目标提交、清单的 `sourceCommit` 与 ZIP 内的 `NekoSourceRevision` 必须一致。试装 DMG，用原始 ZIP 做[隔离演练](#本机更新演练)。编辑说明保留末尾 `<!-- neko-ci:… -->`。同版自动草稿可能被后续构建刷新，刷新后重新验收。
 3. 由维护者点击 **Publish release**，保持正式版并设为 Latest，由 GitHub 创建标签。确认[更新清单工作流](../.github/workflows/release.yml)成功，再用上一版实测线上检查、下载、安装、重启、权限与数据保留。

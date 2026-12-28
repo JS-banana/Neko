@@ -64,6 +64,7 @@ class PackageTests(unittest.TestCase):
             u.run("ditto", "-x", "-k", ARCHIVE, work)
             app = Path(work) / u.APP
             u.verify_dmg(ARCHIVE.parent / self.names.dmg, app)
+            u.verify_license(app, self.info.get("NekoSourceRevision"))
             parser = app / "Contents/Helpers/neko-tokens"
             self.assertIn("serde_json", (app / "Contents/Resources/TokensNotices.txt").read_text())
             self.assertEqual(set(u.run("lipo", "-archs", parser).stdout.split()), set(u.ARCHS))
@@ -93,6 +94,30 @@ class PackageTests(unittest.TestCase):
                 details = u.run("codesign", "-dvvv", "--arch", arch, original).stderr
                 hashes.add(next(line.split("=")[1] for line in details.splitlines() if line.startswith("CDHash=")))
             u.verify_code(app, hashes)
+
+    def test_license_embeds_exact_source_and_keeps_upstream_notices(self):
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as work:
+            app = Path(work) / u.APP
+            resources = app / "Contents/Resources"
+            resources.mkdir(parents=True)
+            (resources / "ThirdPartyNotices.txt").write_bytes(
+                (u.ROOT / "App/Resources/ThirdPartyNotices.txt").read_bytes())
+            u.embed_license(app, revision)
+            u.verify_license(app, revision)
+            self.assertIn(b"AGPL-3.0-only", (resources / "SourceAndLicense.txt").read_bytes())
+            self.assertIn(f"/tree/{revision}".encode(), (resources / "SourceAndLicense.txt").read_bytes())
+            self.assertIn(b"GNU AFFERO GENERAL PUBLIC LICENSE", (resources / "LICENSE").read_bytes())
+            with self.assertRaisesRegex(ValueError, "SourceAndLicense"):
+                u.verify_license(app, "b" * 40)
+            (resources / "ThirdPartyNotices.txt").unlink()
+            with self.assertRaisesRegex(ValueError, "ThirdPartyNotices"):
+                u.verify_license(app, revision)
+            local = u.source_notice(None)
+            self.assertIn(b"no exact corresponding public source revision", local)
+            self.assertNotIn(b"/tree/", local)
+            with self.assertRaisesRegex(ValueError, "Invalid source revision"):
+                u.source_notice("main")
 
     def test_both_installers_are_required_and_bound_to_checksums(self):
         with tempfile.TemporaryDirectory() as work:
@@ -232,6 +257,8 @@ class PackageTests(unittest.TestCase):
                 patch.object(u, "source_revision", return_value=sha):
             r.draft(ARCHIVE.parent)
             self.assertEqual(writes, ["POST", "upload"])
+            self.assertIn(f"/tree/{sha}", current["body"])
+            self.assertIn("AGPL-3.0-only", current["body"])
             r.draft(ARCHIVE.parent)
             self.assertEqual(writes, ["POST", "upload"])
             current["target_commitish"] = "2" * 40

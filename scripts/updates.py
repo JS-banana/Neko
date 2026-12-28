@@ -104,6 +104,40 @@ def check_assets(folder):
     return names, info
 
 
+def source_notice(revision):
+    """A source offer that follows the shipped app rather than the mutable default branch."""
+    lines = ["Neko — Copyright (c) 2026 JS-banana", "SPDX-License-Identifier: AGPL-3.0-only",
+             "See LICENSE for the full license text.",
+             "Bundled third-party components retain their original licenses. See ThirdPartyNotices.txt,",
+             "TokensNotices.txt and Contents/Helpers/Update.app/Contents/Resources/Sparkle-LICENSE.",
+             "Previously distributed MIT versions retain their original license.", ""]
+    if revision:
+        require(re.fullmatch("[0-9a-f]{40}", revision), "Invalid source revision")
+        lines.extend(["Corresponding source (including build instructions and dependency pins):",
+                      f"https://github.com/{REPO}/tree/{revision}",
+                      f"https://github.com/{REPO}/archive/{revision}.tar.gz"])
+    else:
+        lines.extend(["Local development build — no exact corresponding public source revision.",
+                      "Do not redistribute this package without providing its corresponding source."])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def embed_license(app, revision):
+    resources = app / "Contents/Resources"
+    shutil.copyfile(ROOT / "LICENSE", resources / "LICENSE")
+    (resources / "SourceAndLicense.txt").write_bytes(source_notice(revision))
+
+
+def verify_license(app, revision):
+    resources = app / "Contents/Resources"
+    for name, expected in (("LICENSE", (ROOT / "LICENSE").read_bytes()),
+                           ("SourceAndLicense.txt", source_notice(revision)),
+                           ("ThirdPartyNotices.txt", (ROOT / "App/Resources/ThirdPartyNotices.txt").read_bytes())):
+        path = resources / name
+        require(path.is_file() and not path.is_symlink() and path.read_bytes() == expected,
+                f"Missing or incorrect application license resource: {name}")
+
+
 def create_dmg(app, image):
     with tempfile.TemporaryDirectory(dir=image.parent) as directory:
         root = Path(directory)
@@ -299,6 +333,8 @@ def package(source, output):
         app = stage / APP
         run("ditto", source, app)
         embed_helper(app, sdk)
+        embed_license(app, revision)
+        verify_license(app, revision)
         settings = dict(CONFIG)
         version, build = candidate_version()
         settings.update(CFBundleShortVersionString=version, CFBundleVersion=build)
